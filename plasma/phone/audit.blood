@@ -36,6 +36,8 @@ fn inspect(v: Obj, inside_of: str, width: f64, mut a: Audit) needs { Kit } {
         let name = told(Kit.spoken(v))
         if box.width < SMALLEST_TAP || box.height < SMALLEST_TAP { a.problems.push("\"$name\" is ${box.width.to_i64()} by ${box.height.to_i64()} points, too small to tap") }
         if name == "" { a.problems.push("a control has no name for VoiceOver") }
+        // A line that is typed in scrolls; its insides are UIKit's.
+        if Kit.is_kind(v, class(c"UITextField")) { return }
     }
     let inside = Kit.subviews(v)
     for i in 0..Kit.count(inside) { inspect(Kit.at(inside, i), path, width, mut a) }

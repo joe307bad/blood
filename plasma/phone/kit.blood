@@ -90,6 +90,11 @@ pub extern service Kit {
     @objc("trailingAnchor") fn trailing(v: Obj) -> Obj
     @objc("centerYAnchor") fn middle(v: Obj) -> Obj
     @objc("imageWithTintColor:renderingMode:") fn tinted(i: Obj, c: Obj, mode: i64) -> Obj
+    @objc("setPlaceholder:") fn set_hint(o: Obj, t: Obj)
+    @objc("setBorderStyle:") fn set_border(o: Obj, style: i64)
+    @objc("setKeyboardType:") fn set_keyboard(o: Obj, kind: i64)
+    @objc("setAutocapitalizationType:") fn set_capitals(o: Obj, kind: i64)
+    @objc("setAutocorrectionType:") fn set_correction(o: Obj, kind: i64)
     @objc("widthAnchor") fn width(v: Obj) -> Obj
     @objc("constraintEqualToAnchor:constant:") fn pin(a: Obj, b: Obj, by: f64) -> Obj
     @objc("setActive:") fn set_active(c: Obj, yes: bool)

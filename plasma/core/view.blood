@@ -58,6 +58,9 @@ pub enum View {
     Meter { label: str, value: f64, most: f64, reads: str, color: Color }
     Press { button: Button }
     /// A row that leads to more about what it names. `spoken` says what its picture means.
+    /// One line that can be typed in, under its name. What it holds is read when something is
+    /// pressed. A screen has one at most.
+    Field { label: str, value: str, hint: str }
     Link { title: str, note: str, symbol: Symbol, color: Color, spoken: Spoken, message: Msg }
     /// Stages something goes through, side by side where there is room.
     Steps { items: Vec<Step> }

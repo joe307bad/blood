@@ -108,3 +108,26 @@ test "each service has its own time to end" {
     s.ended(1, 0, 9000)
     assert s.step(9000) == [.Leave]
 }
+
+const HUB: str = "[machine]\nname = \"hub\"\nlisten = \"100.64.0.1:8437\"\nfolders = [\"/kept:/backups\"]\n[settings]\nPASSWORD = \"{random}\"\nWHERE = \"pg://x:{PASSWORD}@127.0.0.1:{port+1}/{host}:{port}\"\n[[service]]\nname = \"db\"\nfrom = \"postgres:17\"\nfiles = [\"a.sql:/init/a.sql\"]\nrun = [\"pg\", \"say \\\"hi\\\"\"]\nmounts = [\"/var/db:/data\"]\nsettings = true\nstop = 60\n[[service]]\nname = \"copy\"\nimage = \"db\"\nrun = [\"/copy\"]\nafter = [\"db\"]\n"
+
+test "one file gives the recipe, the services and the settings of a machine" {
+    let m = Machine.parse(HUB) catch { e => { assert e.text() == ""; return } }
+    assert m.stop == 65 && m.made.len() == 1 && m.made[0].files == [("a.sql", "/init/a.sql")]
+    let r = m.recipe()
+    assert r.contains("FROM postgres:17 AS made-db\n") && r.contains("COPY files/db/0 /services/db/init/a.sql\n") && r.contains("COPY none /services/db/data/\n") && r.contains("COPY none /backups/\n")
+    // What it writes is what marrow-init reads back.
+    let back = parse(m.services_file()) ?? []
+    assert back == m.services && back[0].secrets == "/settings/env" && back[1].secrets == ""
+    let first = m.settle("", || -> str { "abc" }) ?? ""
+    assert first == "PASSWORD=abc\nWHERE=pg://x:abc@127.0.0.1:8438/100.64.0.1:8437\n"
+    assert (m.settle(first, || -> str { "other" }) ?? "") == first
+}
+
+test "a machine's file can't smuggle anything into the recipe" {
+    for (old, new) in [("a.sql:/init/a.sql", "../secret:/x"), ("a.sql:/init/a.sql", "/etc/shadow:/x"), ("a.sql:/init/a.sql", "a b:/x"), ("postgres:17", "x\\nRUN evil"), ("\"hub\"", "\"--privileged\""), ("8437", "0"), ("{PASSWORD}", "{NOTHING}"), ("stop = 60", "trusted = true"), ("image = \"db\"", "image = \"nope\"")] {
+        let text = HUB.replace(old, new)
+        assert text != HUB
+        assert (try { let _ = Machine.parse(text)?.settle("", || -> str { "abc" })?; true } catch { _ => false }) == false
+    }
+}

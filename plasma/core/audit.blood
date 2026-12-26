@@ -47,6 +47,7 @@ fn view(v: View, depth: u64, mut out: Vec<Finding>) {
             if title == "" { out.push(Finding { rule: "every link has a name", about: "Link" }) }
             if spoken is .Says { text } { if text == "" { out.push(Finding { rule: "pictures say what they mean", about: title.clone() }) } }
         }
+        .Field { label, .. } => if label == "" { out.push(Finding { rule: "every field has a name", about: "Field" }) }
         .Steps { items } => {
             if items.is_empty() || items.len() > 8 { out.push(Finding { rule: "one to eight steps", about: "Steps" }) }
             for i in items { if i.title == "" || i.state == "" { out.push(Finding { rule: "steps say their name and state", about: i.title.clone() }) } }

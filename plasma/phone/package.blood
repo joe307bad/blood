@@ -35,6 +35,7 @@ Package {
             "constraintGreaterThanOrEqualToConstant:", "widthAnchor", "accessibilityLabel", "object_getClassName", "contentView", "bounds", "isHidden", "isKindOfClass:",
             "performSelector:withObject:afterDelay:", "URLContexts", "allObjects", "URL", "absoluteString",
             "centerYAnchor", "imageWithTintColor:renderingMode:",
+            "setPlaceholder:", "setBorderStyle:", "setKeyboardType:", "setAutocapitalizationType:", "setAutocorrectionType:",
             "setViewControllers:", "viewControllers", "setSelectedIndex:", "initWithTitle:image:tag:", "setTabBarItem:",
             "layoutIfNeeded", "sizeThatFits:", "subviews", "text",
         ]

@@ -126,6 +126,9 @@ pub extern service Kit {
     @objc("setAttributedStringValue:") fn set_rich(o: Obj, text: Obj)
     @objc("configurationWithHierarchicalColor:") fn in_color(c: Obj, color: Obj) -> Obj
     @objc("imageWithSymbolConfiguration:") fn configured(i: Obj, how: Obj) -> Obj
+    @objc("setPlaceholderString:") fn set_hint(o: Obj, t: Obj)
+    @objc("setStringValue:") fn set_typed(o: Obj, t: Obj)
+    @objc("stringValue") fn value_of(o: Obj) -> Obj
     @objc("absoluteString") fn address(u: Obj) -> Obj
     @objc("mainBundle") fn bundle(c: Obj) -> Obj
     @objc("resourcePath") fn resources(b: Obj) -> Obj

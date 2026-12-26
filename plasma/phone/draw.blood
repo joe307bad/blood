@@ -127,6 +127,24 @@ fn draw(v: plasma.View, p: Pressables) -> Obj needs { Kit } {
             all
         }
         .Press { button } => press(button, p)
+        .Field { label, value, hint } => {
+            let all = line(true, 6.0)
+            Kit.add_arranged(all, words(label, .Callout, .Secondary))
+            let box = make(c"UITextField")
+            Kit.set_border(box, 3)
+            Kit.set_font(box, Kit.font(class(c"UIFont"), style_name(.Body)))
+            Kit.set_text(box, str_of(value))
+            Kit.set_hint(box, str_of(hint))
+            // For addresses and the like: no capitals, no corrections, the keyboard with slashes.
+            Kit.set_keyboard(box, 3)
+            Kit.set_capitals(box, 0)
+            Kit.set_correction(box, 1)
+            Kit.set_spoken(box, .Some(str_of(label)))
+            Kit.set_active(Kit.at_least(Kit.height(box), SMALLEST_TAP), true)
+            Kit.attach(p.target, Kit.sel(c"plasmaField"), .Some(box), 1)
+            Kit.add_arranged(all, box)
+            all
+        }
         .Link { title, note, symbol: s, color: tone, spoken, message } => {
             let look = Kit.plain(class(c"UIButtonConfiguration"))
             Kit.set_title(look, str_of(title))

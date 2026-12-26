@@ -14,7 +14,8 @@ fn command(menu: Obj, title: std.ffi.CStr, action: std.ffi.CStr, key: std.ffi.CS
     let _ = Kit.add_command(menu, Kit.string(text, title), .Some(Kit.sel(action)), Kit.string(text, key))
 }
 
-/// The menus every Mac app has: about, hide and quit; close and minimize.
+/// The menus every Mac app has: about, hide and quit; the ones for text, without which their keys
+/// do nothing; close and minimize.
 fn menus(app: Obj, name: str) needs { Kit } {
     let bar = make(c"NSMenu")
     let (first, own) = (make(c"NSMenuItem"), Kit.init_titled(Kit.alloc(class(c"NSMenu")), str_of(name)))
@@ -24,6 +25,14 @@ fn menus(app: Obj, name: str) needs { Kit } {
     let _ = Kit.add_command(own, str_of("Quit $name"), .Some(Kit.sel(c"terminate:")), str_of("q"))
     Kit.set_submenu(first, own)
     Kit.add_item_to(bar, first)
+    let (edit, text) = (make(c"NSMenuItem"), Kit.init_titled(Kit.alloc(class(c"NSMenu")), str_of("Edit")))
+    command(text, c"Undo", c"undo:", c"z")
+    command(text, c"Cut", c"cut:", c"x")
+    command(text, c"Copy", c"copy:", c"c")
+    command(text, c"Paste", c"paste:", c"v")
+    command(text, c"Select All", c"selectAll:", c"a")
+    Kit.set_submenu(edit, text)
+    Kit.add_item_to(bar, edit)
     let (second, window) = (make(c"NSMenuItem"), Kit.init_titled(Kit.alloc(class(c"NSMenu")), str_of("Window")))
     command(window, c"Close", c"performClose:", c"w")
     command(window, c"Minimize", c"performMiniaturize:", c"m")
@@ -216,6 +225,9 @@ fn agreed(c: plasma.Confirmation) -> bool needs { Kit } {
     let _ = Kit.add_answer(a, str_of("Cancel"))
     Kit.ask(a) == 1000
 }
+
+/// What the screen's field holds now.
+pub fn typed() -> str needs { Kit } { (Kit.utf8(Kit.value_of(Kit.attached(Kit.app(class(c"NSApplication")), Kit.sel(c"plasmaField")) ?? return "")).to_str() ?? "").clone() }
 
 /// The link that was opened last, once. An app that asks `run` to tell it reads it here.
 pub fn opened_link() -> Option<str> needs { Kit } {

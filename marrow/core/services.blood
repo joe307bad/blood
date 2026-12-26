@@ -56,11 +56,20 @@ fn texts(v: toml.Value, key: str, at: str) -> Vec<str> fails { BadServices } {
 pub fn parse(text: str) -> Vec<Service> fails { BadServices } {
     let doc = toml.parse(text) catch { e => fail BadServices { at: "line ${e.line}", why: e.msg.clone() } }
     only(doc, ["service"], "services.toml")?
+    services_of(doc, [])?
+}
+
+const KEYS: [str; 12] = ["name", "image", "run", "after", "keep", "caps", "mounts", "env", "secrets", "stop", "trusted", "tty"]
+
+/// The services in `doc`. They may have the keys in `more` too, which whoever asks reads.
+fn services_of(doc: toml.Value, more: Vec<str>) -> Vec<Service> fails { BadServices } {
+    let keys = more.clone()
+    for k in KEYS { keys.push(k.clone()) }
     let all: Vec<Service> = []
     for s in doc.get_array("service") ?? [] {
         let name = s.get_str("name") ?? ""
         let at = "service $name"
-        only(s, ["name", "image", "run", "after", "keep", "caps", "mounts", "env", "secrets", "stop", "trusted", "tty"], at)?
+        only(s, keys, at)?
         let plain = name != ""
         for i in 0..name.len() { let b = name.byte(i); if !(b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 45) { plain = false } }
         if !plain { fail BadServices { at, why: "a name is lower-case letters, digits and dashes" } }

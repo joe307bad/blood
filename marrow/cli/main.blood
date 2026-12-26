@@ -1,0 +1,157 @@
+namespace marrow.cli
+
+const USAGE: str = """
+usage: marrow up FILE                      builds the system FILE describes and boots it, or updates it
+       marrow down FILE                    stops it; its data stays
+       marrow status FILE | logs FILE
+       marrow run FILE SERVICE PROG...     runs a program of a service, with its settings, by itself
+       marrow show FILE                    what would be built
+The machine is a Docker container. Its random settings are kept in $$MARROW_DIR, or ~/.marrow.
+"""
+
+@derive(Eq, Show) struct Stop { why: str }
+
+/// Runs a program with exactly these arguments: no shell reads them.
+fn tool(args: Vec<str>, dir: str = "") -> str needs { std.sys.Process } fails { Stop } {
+    let c = std.sys.command(args[0])
+    c.args = args.slice(1, args.len())
+    c.cwd = dir.clone()
+    c.timeout_ns = 900_000_000_000
+    let done = std.sys.Process.run_status(c) catch { e => fail Stop { why: "${args[0]}: $e" } }
+    let good = match done.status { .Code { code } => code == 0, _ => false }
+    if !good { fail Stop { why: "`${args[0]} ${args[1]}` failed: ${done.stderr.trim()}${done.stdout.trim()}" } }
+    done.stdout
+}
+
+fn chance() -> str needs { std.sys.Random } {
+    let out: str = ""
+    let hex = "0123456789abcdef"
+    for b in std.sys.Random.bytes(32) ?? [] { let (hi, lo) = ((b >> 4).to_u64(), (b & 15).to_u64()); out.push(hex[hi..hi + 1]); out.push(hex[lo..lo + 1]) }
+    out
+}
+
+/// `folder` is where the machine's files are, `state` where its settings are kept.
+struct Plan { machine: marrow.core.Machine, folder: str, state: str }
+
+fn plan(file: str) -> Plan needs { std.sys.Fs, std.sys.Env } fails { Stop } {
+    let text = std.sys.Fs.read_text(file) catch { _ => fail Stop { why: "$file can't be read" } }
+    let machine = marrow.core.Machine.parse(text) catch { e => fail Stop { why: "$file: ${e.text()}" } }
+    let own = if file.contains("/") { std.path.parent(file) ?? "." } else { "." }
+    let folder = if machine.root.starts_with("/") { machine.root.clone() } else { "$own/${machine.root}" }
+    let top = std.os.env("MARROW_DIR") ?? "${std.os.env("HOME") ?? "."}/.marrow"
+    let state = "$top/${machine.name}"
+    Plan { machine, folder, state }
+}
+
+/// Settles the settings and keeps them where only this user can read.
+fn settle(p: Plan) -> str needs { std.sys.Fs, std.sys.Random } fails { Stop } {
+    let file = "${p.state}/settings"
+    let kept = std.sys.Fs.read_text(file) ?? ""
+    // Without these the kept data can't be opened, so a failure to make them is one.
+    let made: str = chance()
+    let used = false
+    let text = p.machine.settle(kept, || -> str { used = true; chance() }) catch { e => fail Stop { why: e.text() } }
+    if used && made.len() != 64 { fail Stop { why: "this system gives no random numbers" } }
+    if text != kept {
+        std.sys.Fs.create_dir(std.path.parent(p.state) ?? ".") ?? ()
+        std.sys.Fs.create_dir_mode(p.state, 0o700) ?? ()
+        std.sys.write_text("$file.new", text) catch { e => fail Stop { why: "$file: $e" } }
+        std.sys.Fs.rename("$file.new", file) catch { e => fail Stop { why: "$file: $e" } }
+    }
+    file
+}
+
+fn build(p: Plan) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Stop } {
+    let work = tool(["mktemp", "-d"])?.trim()
+    defer { std.sys.Fs.remove_tree(work) ?? () }
+    let m = p.machine
+    let init = std.os.env("MARROW_INIT") ?? "${p.folder}/target/marrow-init"
+    let _ = tool(["mkdir", "$work/none", "$work/files"])?
+    let _ = tool(["cp", "-L", init, "$work/marrow-init"])?
+    for (name, text) in [("Dockerfile", m.recipe()), ("services.toml", m.services_file())] { std.sys.write_text("$work/$name", text) catch { e => fail Stop { why: "$name: $e" } } }
+    for x in m.made {
+        let _ = tool(["mkdir", "$work/files/${x.name}"])?
+        for i in 0..x.files.len() { let _ = tool(["cp", "-L", "--", "${p.folder}/${x.files[i].0}", "$work/files/${x.name}/$i"])? }
+    }
+    let _ = tool(["chmod", "-R", "a+rX", work.clone()])?
+    let _ = tool(["docker", "build", "-q", "-t", m.name.clone(), work.clone()])?
+}
+
+/// Whether something answers at the machine's address.
+fn answers(m: marrow.core.Machine) -> bool needs { std.sys.Net } {
+    let cut = m.listen.find(":") ?? return true
+    let ip = std.sys.Ipv4Addr.parse(m.listen[..cut]) catch { _ => return true }
+    let port = std.num.parse_u16(m.listen[cut + 1..]) catch { _ => return true }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.v4(ip, port), .Some(std.os.Timespec { sec: 1, nsec: 0 })) catch { _ => return false }
+    std.sys.Net.close_quiet(move fd)
+    true
+}
+
+/// What the machine said, on either of its outputs.
+fn logs(name: str, lines: str) -> str needs { std.sys.Process } fails { Stop } { tool(["sh", "-c", "docker logs --tail \"$$2\" \"$$1\" 2>&1", "sh", name.clone(), lines.clone()])? }
+
+fn up(p: Plan) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let m = p.machine
+    let settings = settle(p)?
+    // Built first: the old one goes on until the new one is there.
+    build(p)?
+    let stop = "${std.num.max(m.stop, 10)}"
+    let _ = tool(["docker", "stop", "-t", stop.clone(), m.name.clone()]) ?? ""
+    let _ = tool(["docker", "rm", m.name.clone()]) ?? ""
+    // Not privileged: it may mount and make control groups of its own, and has none of the
+    // machine's devices.
+    let args: Vec<str> = ["docker", "create", "--name", m.name.clone(), "--network", "host", "--cgroupns", "private", "--restart", "unless-stopped", "--stop-timeout", stop
+        "--cpus", m.cpus.clone(), "--memory", m.memory.clone(), "--log-opt", "max-size=5m", "--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_RESOURCE"
+        "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined", "--security-opt", "systempaths=unconfined"]
+    let has_var = false
+    for f in m.folders { if f.ends_with(":/var") { has_var = true }; args.push("-v"); args.push(f.clone()) }
+    if !has_var { args.push("-v"); args.push("${m.name}:/var") }
+    args.push(m.name.clone())
+    let _ = tool(args)?
+    let _ = tool(["docker", "cp", "-q", settings, "${m.name}:/settings/env"])?
+    let _ = tool(["docker", "start", m.name.clone()])?
+    let from = std.sys.Clock.now()
+    while !answers(m) {
+        // Docker starts one that ended again and again: once is enough to know.
+        let again = tool(["docker", "inspect", "-f", "{{.RestartCount}}", m.name.clone()])?.trim() != "0"
+        if again || std.sys.Clock.now() - from > 60_000_000_000 { fail Stop { why: "${if again { "it ended by itself" } else { "it started, but nothing answers at ${m.listen}" }}:\n${logs(m.name, "20")?}" } }
+        std.sys.Clock.sleep(std.time.millis(200))
+    }
+    std.sys.Stdio.write_out("${m.name} is up${if m.listen == "" { "" } else { " at ${m.listen}" }}, with ${m.services.len()} services\n") ?? ()
+}
+
+/// The program is looked for in the service's own files, and gets its settings.
+fn once(p: Plan, name: str, program: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    for s in p.machine.services {
+        if s.name != name { continue }
+        let args: Vec<str> = ["docker", "run", "--rm", "--network", "none", "--entrypoint", "/services/${s.image}${program[0]}"]
+        if s.secrets != "" { args.push("--env-file"); args.push("${p.state}/settings") }
+        for e in s.env { args.push("-e"); args.push(e.clone()) }
+        args.push(p.machine.name.clone())
+        for i in 1..program.len() { args.push(program[i].clone()) }
+        return tool(args)?
+    }
+    fail Stop { why: "there is no service $name" }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let argv = std.os.args()
+        if argv.len() < 2 { std.sys.Stdio.eprintln(USAGE); return 2 }
+        try {
+            let p = plan(argv[1])?
+            let name = p.machine.name.clone()
+            let said: str = match argv[0] {
+                "up" => { up(p)?; "" }
+                "down" => { let _ = tool(["docker", "stop", "-t", "${std.num.max(p.machine.stop, 10)}", name.clone()])?; "$name is down\n" }
+                "status" => tool(["docker", "ps", "-a", "--filter", "name=^$name$$", "--format", "{{.Names}}: {{.Status}}"])?
+                "logs" => logs(name, "50")?
+                "show" => "${p.machine.recipe()}\n${p.machine.services_file()}"
+                "run" => { if argv.len() < 4 { fail Stop { why: "usage: marrow run FILE SERVICE PROG..." } }; once(p, argv[2], argv.slice(3, argv.len()))? }
+                _ => { std.sys.Stdio.eprintln(USAGE); return 2 }
+            }
+            std.sys.Stdio.write_out(said) ?? ()
+            0
+        } catch { e => { std.sys.Stdio.eprintln("marrow: ${e.why}"); 1 } }
+    }
+}

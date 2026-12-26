@@ -13,6 +13,7 @@ See the [workspace plan](../README.md) for the shared architecture and phases.
 | `marrow.core`, `caps: []` | The services file, and the supervisor as a pure function: events in, actions out |
 | `marrow.init` | PID 1: mounts the system, starts every service as a container with Vessel's `runtime`, reaps, restarts, shuts down |
 | `marrow.net` | The network service: DHCP, keeping the lease, and setting the clock |
+| `marrow.cli` | `marrow up FILE`: builds the system one file describes, and boots it in a container |
 | `marrow.watch` | Times a boot from outside, by typing on the serial console until a shell answers |
 
 [`services.toml`](image/services.toml) lists what runs. A service starts as soon as everything it waits for is ready. A property test puts the supervisor through random services, exits, failures and shutdowns, and checks that none starts early, twice or during a shutdown, and that none is forgotten.
@@ -31,7 +32,7 @@ BurmillaOS is timed on an installed system, not its first boot. Memory is `MemTo
 ### Limits
 
 - For virtual machines: disks are expected at `/dev/vda` (system) and `/dev/vdb` (data), and there is no installer or bootloader setup.
-- No SSH, udev, `cloud-config`, `marrow` command or upgrades yet.
+- No SSH, udev, `cloud-config` or upgrades yet.
 - The console is Alpine's shell and tools, which aren't written in Blood. Neither is the kernel.
 - A service that ignores `SIGTERM` holds up a shutdown for 5 seconds.
 

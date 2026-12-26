@@ -1,0 +1,147 @@
+/// One file that says what a Marrow system is: which services it has, what they are made of, and
+/// the container that is its machine. From it come the recipe that builds the system, and the
+/// `services.toml` its init reads.
+namespace marrow.core
+
+/// Where the files of one service come from.
+@derive(Eq, Show)
+pub struct Made { pub name: str, pub from: str, pub files: Vec<(str, str)> }
+
+@derive(Eq, Show)
+pub struct Machine {
+    pub name: str
+    /// The folder that `files` are below, from the folder of this file.
+    pub root: str = "."
+    /// `HOST:PORT` that the machine answers on, for services that use `{host}` and `{port}`.
+    pub listen: str
+    pub memory: str = "1g"
+    pub cpus: str = "2"
+    /// Seconds from asking the machine to stop until it is ended.
+    pub stop: u64 = 0
+    /// Folders outside, as `/outside:/inside`. `/var` is a volume of its own unless it is here.
+    pub folders: Vec<str> = []
+    /// `NAME=value` for services that ask for them. `{random}` is made once and then kept.
+    pub settings: Vec<(str, str)> = []
+    pub made: Vec<Made> = []
+    pub services: Vec<Service> = []
+}
+
+fn bad(at: str, why: str) -> BadServices { BadServices { at: at.clone(), why: why.clone() } }
+
+fn pair(text: str, at: str) -> (str, str) fails { BadServices } {
+    let i = text.find(":") ?? fail bad(at, "`$text` should be FROM:TO")
+    let (a, b) = (text[..i].clone(), text[i + 1..].clone())
+    if a == "" || !b.starts_with("/") { fail bad(at, "`$text` should be FROM:TO, with a / before TO") }
+    for x in [a.clone(), b.clone()] { if !safe(x) || x.contains("..") { fail bad(at, "`$text` has a character that isn't allowed") } }
+    (a, b)
+}
+
+/// What may stand in a recipe or a command without meaning something else there.
+fn safe(text: str) -> bool {
+    let raw: [u8] = text
+    for b in raw { if !(b >= 97 && b <= 122 || b >= 65 && b <= 90 || b >= 48 && b <= 57 || b == 45 || b == 46 || b == 47 || b == 58 || b == 95 || b == 64) { return false } }
+    text != ""
+}
+
+pub fn Machine.parse(text: str) -> Machine fails { BadServices } {
+    let doc = toml.parse(text) catch { e => fail BadServices { at: "line ${e.line}", why: e.msg.clone() } }
+    only(doc, ["machine", "settings", "service"], "the file")?
+    let head = doc.get("machine") ?? fail bad("the file", "needs [machine]")
+    only(head, ["name", "root", "listen", "memory", "cpus", "folders"], "machine")?
+    let m = Machine { name: head.get_str("name") ?? "", listen: head.get_str("listen") ?? "" }
+    m.root = head.get_str("root") ?? m.root
+    if !safe(m.root) || m.root.starts_with("-") { fail bad("machine", "has no good `root`") }
+    m.memory = head.get_str("memory") ?? m.memory
+    m.cpus = head.get_str("cpus") ?? m.cpus
+    for (what, value) in [("name", m.name.clone()), ("memory", m.memory.clone()), ("cpus", m.cpus.clone())] {
+        if !safe(value) || value.starts_with("-") || value.contains("/") || value.contains(":") { fail bad("machine", "has no good `$what`") }
+    }
+    if m.listen != "" { let _ = m.port()? }
+    for f in texts(head, "folders", "machine")? { let _ = pair(f, "machine")?; m.folders.push(f.clone()) }
+    m.services = services_of(doc, ["from", "files", "settings"])?
+    for s in doc.get_array("service") ?? [] {
+        let name = s.get_str("name") ?? ""
+        let at = "service $name"
+        let files: Vec<(str, str)> = []
+        for f in texts(s, "files", at)? { let p = pair(f, at)?; if p.0.starts_with("/") { fail bad(at, "`${p.0}` should be below `root`") }; files.push(p) }
+        let from = s.get_str("from") ?? ""
+        if from != "" && (!safe(from) || from.starts_with("-")) { fail bad(at, "`from` isn't an image") }
+        let image = s.get_str("image") ?? ""
+        if image != "" && image != name { if from != "" || files.len() > 0 { fail bad(at, "uses the files of $image, so it has none of its own") } } else if from == "" && files.is_empty() { fail bad(at, "needs `from`, `files`, or the `image` of another service") } else { m.made.push(Made { name: name.clone(), from, files }) }
+        for i in 0..m.services.len() { if m.services[i].name == name {
+            if s.get_bool("settings") ?? false { m.services[i].secrets = SETTINGS }
+            m.stop = std.num.max(m.stop, m.services[i].stop_ms / 1000 + 5)
+            if m.services[i].trusted { fail bad(at, "can't be trusted here: the machine around it isn't ours") }
+        } }
+    }
+    for s in m.services { let found = false; for x in m.made { if x.name == s.image { found = true } }; if !found { fail bad("service ${s.name}", "uses the files of ${s.image}, which has none") } }
+    let table = doc.get("settings") ?? return m
+    let toml.Value.Table { entries } = table else { fail bad("settings", "must be a table") }
+    for e in entries { m.settings.push((e.key.clone(), table.get_str(e.key) ?? fail bad("settings", "`${e.key}` should be text"))) }
+    m
+}
+
+const SETTINGS: str = "/settings/env"
+
+fn Machine.port(m: Machine) -> u64 fails { BadServices } {
+    let i = m.listen.find(":") ?? fail bad("machine", "`listen` is HOST:PORT")
+    let port = std.num.parse_u64(m.listen[i + 1..]) catch { _ => fail bad("machine", "`listen` is HOST:PORT") }
+    if port == 0 || port > 65534 || !safe(m.listen) { fail bad("machine", "`listen` is HOST:PORT") }
+    port
+}
+
+/// The settings with their values. `kept` is this function's last answer, whose random values
+/// stay; `random` makes new ones. `{port+1}` is for a second port that only the machine uses.
+pub fn Machine.settle(m: Machine, kept: str, random: || -> str) -> str fails { BadServices } {
+    let done: Vec<(str, str)> = []
+    for (name, value) in m.settings {
+        let v = value.clone()
+        if v == "{random}" {
+            v = ""
+            for line in kept.split("\n") { if line.starts_with("$name=") { v = line[name.len() + 1..].clone() } }
+            if v == "" { v = random() }
+        }
+        if v.contains("{host}") || v.contains("{port") {
+            let port = m.port()?
+            v = v.replace("{host}", m.listen[..m.listen.find(":") ?? 0]).replace("{port+1}", "${port + 1}").replace("{port}", "$port")
+        }
+        for (other, known) in done { v = v.replace("{$other}", known) }
+        if v.contains("{") { fail bad("settings", "`$name` uses something that isn't above it") }
+        done.push((name.clone(), v))
+    }
+    let out: str = ""
+    for (name, v) in done { out.push("$name=$v\n") }
+    out
+}
+
+fn quoted(t: str) -> str { "\"${t.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+fn list(all: Vec<str>) -> str { let out: str = "["; for i in 0..all.len() { if i > 0 { out.push(", ") }; out.push(quoted(all[i])) }; out.push("]"); out }
+
+/// What marrow-init reads in the finished system.
+pub fn Machine.services_file(m: Machine) -> str {
+    let out: str = "# Written by `marrow up`.\n"
+    for s in m.services {
+        out.push("[[service]]\nname = ${quoted(s.name)}\nimage = ${quoted(s.image)}\nrun = ${list(s.run)}\nafter = ${list(s.after)}\nkeep = \"${if s.keep == .Once { "once" } else { "always" }}\"\n")
+        out.push("caps = ${list(s.caps)}\nmounts = ${list(s.mounts)}\nenv = ${list(s.env)}\nsecrets = ${quoted(s.secrets)}\nstop = ${s.stop_ms / 1000}\ntty = ${quoted(s.tty)}\n")
+    }
+    out
+}
+
+/// How to build the system. Next to it are `marrow-init`, `services.toml`, an empty folder `none`,
+/// and each service's files under `files/NAME/`, numbered.
+pub fn Machine.recipe(m: Machine) -> str {
+    let out: str = "# Written by `marrow up`.\n"
+    for x in m.made { if x.from != "" { out.push("FROM ${x.from} AS made-${x.name}\n") } }
+    out.push("FROM scratch\n")
+    for d in ["proc", "sys", "dev", "run", "var", "settings"] { out.push("COPY none /$d/\n") }
+    for f in m.folders { out.push("COPY none ${f[(f.find(":") ?? 0) + 1..]}/\n") }
+    for x in m.made {
+        if x.from != "" { out.push("COPY --from=made-${x.name} / /services/${x.name}/\n") }
+        for d in ["proc", "sys", "dev", "etc"] { out.push("COPY none /services/${x.name}/$d/\n") }
+        for i in 0..x.files.len() { out.push("COPY files/${x.name}/$i /services/${x.name}${x.files[i].1}\n") }
+        // What a service has mounted needs a place in its files.
+        for s in m.services { if s.image == x.name { for t in s.mounts { let p = t.split(":"); if p.len() > 1 { out.push("COPY none /services/${x.name}${p[1]}/\n") } } } }
+    }
+    out.push("COPY services.toml /etc/\nCOPY marrow-init /\nENTRYPOINT [\"/marrow-init\"]\n")
+    out
+}

@@ -64,6 +64,9 @@ pub fn here(this: Obj) -> Option<plasma.Msg> needs { Kit } {
 fn packed(m: plasma.Msg) -> Obj needs { Kit } { Kit.number(class(c"NSNumber"), m.kind.to_u64() << 32 | m.arg & 0xffffffff) }
 fn unpacked(n: Obj) -> plasma.Msg needs { Kit } { let v = Kit.value(n); plasma.Msg { kind: (v >> 32).to_u32(), arg: v & 0xffffffff } }
 
+/// What the screen's field holds now.
+pub fn typed(this: Obj) -> str needs { Kit } { told(Kit.text(Kit.attached(this, Kit.sel(c"plasmaField")) ?? return "")) }
+
 /// The link that opened the app, or that was opened while it ran.
 pub fn link_of(contexts: Obj) -> Option<str> needs { Kit } {
     let all = Kit.everything(contexts)

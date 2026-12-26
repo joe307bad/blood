@@ -1,0 +1,8 @@
+/// `marrow`: builds the system that one file describes, and boots it in a container.
+Package {
+    name: "marrow.cli"
+    src: "."
+    entry: "marrow.cli.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio]
+    deps: [Dep { name: "marrow.core" }]
+}
