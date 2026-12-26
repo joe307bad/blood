@@ -31,9 +31,10 @@ jobs:
           . garden/names.sh; garden import docs/records/*.json && garden status
           photograph() { plasma-window "$APP_NAME" open -n "target/$APP_NAME.app" --args --show "$2" || { sh plasma/why.sh; exit 1; }; sleep 3; screencapture -x "target/shots/garden-mac-$1.png"; pkill -x "$APP_NAME"; sleep 1; }
           dark() { osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1"; sleep 2; }
-          dark true; photograph dark plasma; dark false; photograph light plasma
-          for app in sync vessel marrow garden; do photograph $app $app; done
+          dark true; photograph dark plasma; photograph tickets-dark tickets; dark false; photograph light plasma
+          for app in sync vessel marrow; do photograph $app releases/$app; done
           photograph scenario vessel/isolate; photograph case vessel/isolate/mount
+          photograph tickets tickets; photograph ticket tickets/first-version; photograph releases releases; photograph release releases/vessel
       - name: Run every use case and judge the limits
         if: always()
         run: |

@@ -36,6 +36,8 @@ Package {
             "sidebarWithViewController:", "splitViewItemWithViewController:", "stringWithUTF8String:",
             "centerYAnchor", "systemGreenColor", "systemOrangeColor", "systemRedColor", "tag", "topAnchor", "trailingAnchor",
             "setContentCompressionResistancePriority:forOrientation:", "setLineBreakMode:", "mainBundle", "resourcePath", "UTF8String",
+            "insertSplitViewItem:atIndex:", "removeSplitViewItem:", "setDistribution:", "groupWithItemIdentifier:titles:selectionMode:labels:target:action:",
+            "setSelectedIndex:", "selectedIndex", "setNavigational:",
             "updateWindows", "widthAnchor", "wrappingLabelWithString:",
         ]
         macos: Link { frameworks: ["AppKit"] }

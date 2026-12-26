@@ -96,7 +96,9 @@ name = "A long list can be searched"
 
 [[app.scenario.case]]
 id = "tabs"
-name = "An iPhone app has tabs"
+name = "An app has main views: tabs on an iPhone, a switch on a Mac"
+run = "blood test garden.app"
+expect_output = "failed=0"
 
 [[app.scenario]]
 id = "ship"
@@ -627,3 +629,62 @@ name = "The iPhone app shows the team's newest runs"
 [[app.scenario.case]]
 id = "alert"
 name = "A phone hears when something breaks"
+
+[[app.scenario.case]]
+id = "ask"
+name = "Tests asked for in the app are run once"
+run = "sh garden/e2e/check.sh ask"
+
+[[app.scenario]]
+id = "tickets"
+name = "Nothing is merged before its gates"
+about = "A ticket holds use cases. Garden works out every gate itself."
+
+[[app.scenario.case]]
+id = "gates"
+name = "A ticket is ready only after the last gate"
+run = "sh garden/e2e/check.sh ticket"
+
+[[app.scenario.case]]
+id = "own"
+name = "An application can have gates of its own"
+run = "sh garden/e2e/check.sh gates"
+
+[[app.scenario.case]]
+id = "refuse"
+name = "A ticket can't hold what isn't there"
+run = "sh garden/e2e/check.sh ticket-refuse"
+
+[[app.scenario.case]]
+id = "block"
+name = "GitHub refuses to merge a pull request whose ticket isn't ready"
+
+[[ticket]]
+id = "first-version"
+name = "A first version of every product"
+about = "Plasma, Garden, Sync, Vessel and Marrow, each measured against what it would replace."
+criteria = ["Every product does its main job, tested end to end", "Every product is measured against its rivals", "Products are written in Blood"]
+cases = ["plasma/two-systems/mac", "plasma/two-systems/phone", "plasma/two-systems/only-blood", "sync/copy/complete", "garden/judge/failing", "garden/judge/guardrail"]
+shots = ["docs/shots/garden-mac-dark.png", "docs/shots/garden-phone-light.png", "docs/shots/vessel.png", "docs/shots/marrow.png"]
+pr = "https://github.com/joe307bad/blood/pull/1"
+
+[[ticket.check]]
+gate = "pr-shots"
+passed = true
+why = "found on the pull request"
+at = "2026-12-26T13:44:54.619348374Z"
+pr = "https://github.com/joe307bad/blood/pull/1"
+
+[[ticket]]
+id = "tickets"
+name = "Tickets and gates"
+about = "What must be true before a use case is merged, and who still has to do what."
+criteria = ["A ticket can hold several use cases, across applications", "Every application can have its own gates", "Nobody can tick a gate by hand", "Tickets, tests and releases are separate views, and only tests have a sidebar"]
+cases = ["garden/tickets/gates", "garden/tickets/own", "garden/tickets/refuse", "garden/apps/screens", "garden/apps/ask", "plasma/controls/tabs"]
+
+[[ticket]]
+id = "testflight"
+name = "Merges reach TestFlight"
+about = "Both apps are uploaded when something is merged to main."
+criteria = ["A merge that changes an app uploads it", "A pull request uploads nothing"]
+cases = ["plasma/ship/phone-build", "plasma/ship/testflight-phone", "plasma/ship/testflight-mac"]

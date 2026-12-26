@@ -14,6 +14,9 @@ namespace plasma.phone
     }
 }
 
+/// Another main view was chosen: from now on its screens are the ones on top.
+@c_fn("plasma_phone_tab") pub fn tab(this: Obj, _cmd: Sel, _tabs: Obj, chosen: Obj) { provide { Kit } { Kit.attach(this, Kit.sel(c"plasmaNavigation"), .Some(chosen), 1) } }
+
 /// The app's three callbacks: a window is ready, something was pressed, a place was chosen.
 pub struct Callbacks { pub opened: std.ffi.CFn<fn(Obj, Sel, Obj, Obj, Obj)>, pub pressed: std.ffi.CFn<fn(Obj, Sel, Obj)>, pub chosen: std.ffi.CFn<fn(Obj, Sel, Obj, Obj)> }
 
@@ -31,6 +34,7 @@ pub fn start(c: Callbacks) -> i32 needs { Kit } {
         let _ = Kit.add_count(s, Kit.sel(c"tableView:numberOfRowsInSection:"), Kit.rows_cb(), c"q@:@q")
         let _ = Kit.add_cell(s, Kit.sel(c"tableView:cellForRowAtIndexPath:"), Kit.row_cb(), c"@@:@@")
         let _ = Kit.add_choose(s, Kit.sel(c"tableView:didSelectRowAtIndexPath:"), c.chosen, c"v@:@@")
+        let _ = Kit.add_tab(s, Kit.sel(c"tabBarController:didSelectViewController:"), Kit.tab_cb(), c"v@:@@")
         if Kit.protocol_named(c"UIWindowSceneDelegate") is .Some(p) { let _ = Kit.conform(s, p) }
         Kit.register(s)
     }
@@ -102,8 +106,10 @@ fn bar_button(b: plasma.Button, main: bool, p: Pressables) -> Obj needs { Kit } 
     i
 }
 
-/// Puts the first screen in a new window: the list of places, or the screen itself without any.
-pub fn open(this: Obj, scene: Obj, name: str, s: plasma.Screen) needs { Kit } {
+fn remember(c: Obj, m: plasma.Msg) needs { Kit } { Kit.attach(c, Kit.sel(c"plasmaHere"), .Some(Kit.number(class(c"NSNumber"), m.kind.to_u64() << 32 | m.arg & 0xffffffff)), 1) }
+
+/// The first screen of one main view: its list of places, or the screen itself without any.
+fn first_screen(this: Obj, name: str, s: plasma.Screen) -> Obj needs { Kit } {
     let first = make(c"UIViewController")
     if s.places.is_empty() { fill(this, first, s) } else {
         let cells = make(c"NSMutableArray")
@@ -129,11 +135,39 @@ pub fn open(this: Obj, scene: Obj, name: str, s: plasma.Screen) needs { Kit } {
     }
     let nav = Kit.init_navigation(Kit.alloc(class(c"UINavigationController")), first)
     Kit.set_large(Kit.bar(nav), true)
+    if s.tabs.len() > 0 {
+        let t = s.tabs[s.tab]
+        remember(first, t.message)
+        Kit.set_tab_item(nav, Kit.init_tab(Kit.alloc(class(c"UITabBarItem")), str_of(t.title), symbol(t.symbol), s.tab.to_i64()))
+    }
+    nav
+}
+
+/// Opens the app's window with the first screen of each main view, in the order of their tabs. An
+/// app with one view gives one screen, and gets no tab bar. Only one of them may have places.
+pub fn open(this: Obj, scene: Obj, name: str, screens: Vec<plasma.Screen>) needs { Kit } requires screens.len() > 0 {
+    let roots = make(c"NSMutableArray")
+    for s in screens { Kit.push(roots, first_screen(this, if s.tabs.is_empty() { name } else { s.tabs[s.tab].title }, s)) }
     let w = Kit.init_window(Kit.alloc(class(c"UIWindow")), scene)
-    Kit.set_root(w, nav)
+    if screens.len() == 1 { Kit.set_root(w, Kit.at(roots, 0)) } else {
+        let tabs = make(c"UITabBarController")
+        Kit.set_roots(tabs, roots)
+        Kit.set_delegate(tabs, this)
+        Kit.set_root(w, tabs)
+        Kit.attach(this, Kit.sel(c"plasmaTabs"), .Some(tabs), 1)
+    }
     Kit.attach(this, Kit.sel(c"plasmaWindow"), .Some(w), 1)
-    Kit.attach(this, Kit.sel(c"plasmaNavigation"), .Some(nav), 1)
+    Kit.attach(this, Kit.sel(c"plasmaNavigation"), .Some(Kit.at(roots, 0)), 1)
     Kit.show(w)
+}
+
+/// Turns to main view `i`.
+pub fn turn(this: Obj, i: u64) needs { Kit } {
+    let tabs = Kit.attached(this, Kit.sel(c"plasmaTabs")) ?? return
+    let roots = Kit.roots(tabs)
+    if i >= Kit.count(roots) { return }
+    Kit.set_tab(tabs, i)
+    Kit.attach(this, Kit.sel(c"plasmaNavigation"), .Some(Kit.at(roots, i)), 1)
 }
 
 /// Goes one level deeper, to the screen `m` leads to.
@@ -141,7 +175,7 @@ pub fn enter(this: Obj, m: plasma.Msg, s: plasma.Screen, animated: bool) needs {
     let nav = Kit.attached(this, Kit.sel(c"plasmaNavigation")) ?? return
     let c = make(c"UIViewController")
     Kit.set_title_mode(Kit.item(c), 2)
-    Kit.attach(c, Kit.sel(c"plasmaHere"), .Some(Kit.number(class(c"NSNumber"), m.kind.to_u64() << 32 | m.arg & 0xffffffff)), 1)
+    remember(c, m)
     fill(this, c, s)
     Kit.go(nav, c, animated)
 }

@@ -83,6 +83,13 @@ pub extern service Kit {
     @objc("sidebarWithViewController:") fn sidebar_item(c: Obj, vc: Obj) -> Obj
     @objc("splitViewItemWithViewController:") fn content_item(c: Obj, vc: Obj) -> Obj
     @objc("addSplitViewItem:") fn add_split(c: Obj, i: Obj)
+    @objc("insertSplitViewItem:atIndex:") fn insert_split(c: Obj, i: Obj, at: i64)
+    @objc("removeSplitViewItem:") fn remove_split(c: Obj, i: Obj)
+    @objc("setDistribution:") fn set_distribution(s: Obj, how: i64)
+    @objc("groupWithItemIdentifier:titles:selectionMode:labels:target:action:") fn tab_group(c: Obj, name: Obj, titles: Obj, mode: i64, labels: Obj, target: Option<Obj>, action: Sel) -> Obj
+    @objc("setSelectedIndex:") fn set_tab(g: Obj, i: i64)
+    @objc("selectedIndex") fn tab(g: Obj) -> i64
+    @objc("setNavigational:") fn set_navigational(i: Obj, yes: bool)
     @objc("setMinimumThickness:") fn set_min_thickness(i: Obj, points: f64)
     @objc("setMaximumThickness:") fn set_max_thickness(i: Obj, points: f64)
 

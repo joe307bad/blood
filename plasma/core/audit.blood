@@ -47,6 +47,10 @@ fn view(v: View, depth: u64, mut out: Vec<Finding>) {
             if title == "" { out.push(Finding { rule: "every link has a name", about: "Link" }) }
             if spoken is .Says { text } { if text == "" { out.push(Finding { rule: "pictures say what they mean", about: title.clone() }) } }
         }
+        .Steps { items } => {
+            if items.is_empty() || items.len() > 8 { out.push(Finding { rule: "one to eight steps", about: "Steps" }) }
+            for i in items { if i.title == "" || i.state == "" { out.push(Finding { rule: "steps say their name and state", about: i.title.clone() }) } }
+        }
         .Divider | .Gap => {}
     }
 }
@@ -55,6 +59,9 @@ pub fn audit(s: Screen) -> Vec<Finding> {
     let out: Vec<Finding> = []
     if s.tools.len() > MAX_TOOLS { out.push(Finding { rule: "at most $MAX_TOOLS toolbar buttons", about: s.title.clone() }) }
     if s.places.len() > 0 && s.selected >= s.places.len() { out.push(Finding { rule: "the sidebar shows where you are", about: s.title.clone() }) }
+    if s.tabs.len() == 1 || s.tabs.len() > 5 { out.push(Finding { rule: "two to five main views, or none", about: s.title.clone() }) }
+    if s.tabs.len() > 0 && s.tab >= s.tabs.len() { out.push(Finding { rule: "the tabs show where you are", about: s.title.clone() }) }
+    for t in s.tabs { if t.title == "" || t.title.contains(" ") { out.push(Finding { rule: "a tab's name is one word", about: t.title.clone() }) } }
     let above: u64 = 0
     for i in 0..s.places.len() {
         let p = s.places[i]
@@ -82,7 +89,9 @@ test "each run-time rule is caught" {
     s.body.push(.Image { symbol: .Leaf, color: .Good, spoken: .Says { text: "" } })
     s.body.push(.Group { title: "Empty", items: [] })
     s.body.push(.Meter { label: "x", value: 3.0, most: 2.0, reads: "", color: .Bad })
-    assert audit(s).len() == 10
+    s.body.push(.Steps { items: [Step { title: "", symbol: .Check, color: .Good, state: "" }] })
+    s.tabs.push(Tab { title: "All of it", symbol: .List, message: Msg { kind: 1 } })
+    assert audit(s).len() == 13
 }
 
 test "title case knows its small words" {

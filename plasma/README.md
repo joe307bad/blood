@@ -26,8 +26,8 @@ App packages hold no FFI, so they can't reach AppKit or UIKit around Plasma.
 |---|---|---|
 | Every rule refuses a program that breaks it (11 of them), and a correct one compiles | `sh plasma/refusals/check.sh` | anywhere |
 | Wording at run time: short, title-case button names and so on, on every Garden screen | `blood test` | anywhere |
-| Layout: nothing clipped, controls at least 44 points, a VoiceOver name on each, at the smallest, usual and largest text | `sh plasma/phone/photograph.sh APP ID OUT` | a Mac, on a simulated iPhone |
-| Launch time and memory against Apple's apps | `garden run -f plasma/garden.toml` | a Mac |
+| Layout: nothing clipped, controls at least 44 points, a VoiceOver name on each, on every screen of the app at the smallest, usual and largest text | `sh plasma/phone/photograph.sh APP ID OUT` | a Mac, on a simulated iPhone |
+| Launch time and memory against Apple's apps | `garden run plasma` | a Mac |
 
 Medians on GitHub's macOS 26 runner ([record](../docs/records/plasma.json)):
 
@@ -40,20 +40,17 @@ These apps do more than Garden does. The comparison shows that Plasma adds littl
 
 ## TestFlight
 
-Pushing a tag such as `testflight-1` builds Garden for iPhone, signs it and uploads it for internal testers. It needs, once:
+Every merge to `main` that changes the apps uploads Garden for iPhone and Garden for Mac, for internal testers ([`main.yml`](../.github/workflows/main.yml)). The checks must pass first, and a small Linux job decides whether there is anything to upload, so no Mac time is spent finding out. It needs, once:
 
-1. An app record in App Store Connect with your bundle ID. Set the ID as the repository variable `GARDEN_BUNDLE_ID` if it isn't `dev.blood.garden`.
+1. An app record in App Store Connect with **both the iOS and the macOS platform**. If its bundle ID isn't `dev.blood.garden`, set yours as the repository variable `GARDEN_BUNDLE_ID`.
 2. An App Store Connect API key. Apple's cloud signing for distribution most likely needs the **Admin** role.
-3. Four secrets, set from your own terminal:
+3. Four secrets: `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, and the key itself, from the machine that has it:
 
 ```sh
-gh secret set APPLE_TEAM_ID
-gh secret set ASC_KEY_ID
-gh secret set ASC_ISSUER_ID
-gh secret set ASC_KEY_P8 < AuthKey_XXXXXXXXXX.p8
+gh secret set ASC_KEY_P8 --repo joe307bad/blood < ~/Downloads/AuthKey_XXXXXXXXXX.p8
 ```
 
-The upload has not been run yet: it can't be without those.
+The Mac app is sandboxed, as TestFlight requires, with one exception: it may use `~/.garden`, where the command line keeps its database. Internal testing accepts that. App Store review may not, and a public release would need a shared app group instead.
 
 ## The design
 

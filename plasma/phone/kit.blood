@@ -28,6 +28,8 @@ pub extern service Kit {
     fn add_choose(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, Obj)>, types: std.ffi.CStr) -> bool = "class_addMethod"
     @c_symbol("plasma_phone_ready") fn ready_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, Option<Obj>) -> bool>
     @c_symbol("plasma_phone_rows") fn rows_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, i64) -> i64>
+    fn add_tab(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, Obj)>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("plasma_phone_tab") fn tab_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, Obj)>
     @c_symbol("plasma_phone_row") fn row_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, Obj) -> Obj>
 
     @objc("alloc") fn alloc(c: Obj) -> Obj
@@ -55,6 +57,11 @@ pub extern service Kit {
     @objc("pushViewController:animated:") fn go(n: Obj, c: Obj, animated: bool)
     @objc("popToRootViewControllerAnimated:") fn pop_all(n: Obj, animated: bool) -> Option<Obj>
     @objc("topViewController") fn top_controller(n: Obj) -> Obj
+    @objc("setViewControllers:") fn set_roots(t: Obj, all: Obj)
+    @objc("viewControllers") fn roots(t: Obj) -> Obj
+    @objc("setSelectedIndex:") fn set_tab(t: Obj, i: u64)
+    @objc("initWithTitle:image:tag:") fn init_tab(i: Obj, title: Obj, image: Option<Obj>, tag: i64) -> Obj
+    @objc("setTabBarItem:") fn set_tab_item(c: Obj, i: Obj)
     @objc("navigationBar") fn bar(n: Obj) -> Obj
     @objc("setPrefersLargeTitles:") fn set_large(b: Obj, yes: bool)
     @objc("navigationItem") fn item(c: Obj) -> Obj

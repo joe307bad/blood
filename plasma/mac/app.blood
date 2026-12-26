@@ -4,7 +4,10 @@ namespace plasma.mac
 /// The folder of files that came with the app.
 pub fn app_folder() -> str needs { Kit } { Kit.utf8(Kit.resources(Kit.bundle(class(c"NSBundle")))).to_str() ?? "." }
 
-struct Window { window: Obj, delegate: Obj, table: Obj, page: Obj, queue: Obj }
+/// `tools` describes the toolbar as it is now, so it is only built again when it would differ.
+struct Window { window: Obj, delegate: Obj, table: Obj, page: Obj, queue: Obj, split: Obj, side: Obj, tabs: Option<Obj>, has_side: bool, tools: str, fixed: u64 }
+
+const TAB: i64 = 1000000
 
 fn command(menu: Obj, title: std.ffi.CStr, action: std.ffi.CStr, key: std.ffi.CStr) needs { Kit } {
     let text = class(c"NSString")
@@ -70,14 +73,13 @@ fn fill_sidebar(delegate: Obj, s: plasma.Screen) needs { Kit } {
 }
 
 /// Builds the window around an empty page. AppKit gives the sidebar and toolbar their glass.
-fn open_window(s: plasma.Screen, mut p: Pressables) -> Window needs { Kit } {
+fn open_window(p: Pressables) -> Window needs { Kit } {
     let delegate = make(c"PlasmaDelegate")
     let table = make(c"NSTableView")
     Kit.set_style(table, 3)
     Kit.set_header(table, .None)
     Kit.set_row_size(table, 2)
     Kit.add_column(table, Kit.init_named(Kit.alloc(class(c"NSTableColumn")), str_of("place")))
-    fill_sidebar(delegate, s)
     Kit.set_delegate(table, delegate)
     Kit.set_source(table, delegate)
 
@@ -102,22 +104,62 @@ fn open_window(s: plasma.Screen, mut p: Pressables) -> Window needs { Kit } {
     Kit.set_active(Kit.pin(Kit.leading(page), Kit.leading(clip), 0.0), true)
     Kit.set_active(Kit.pin(Kit.width(page), Kit.width(clip), 0.0), true)
 
-    let (names, items) = (make(c"NSMutableArray"), make(c"NSMutableDictionary"))
-    for n in ["NSToolbarToggleSidebarItem", "NSToolbarSidebarTrackingSeparatorItemIdentifier", "NSToolbarFlexibleSpaceItem"] { Kit.push(names, str_of(n)) }
-    for b in s.tools { tool(b, false, names, items, mut p) }
-    for b in s.primary() { tool(b, true, names, items, mut p) }
-    Kit.attach(delegate, Kit.sel(c"plasmaNames"), .Some(names), 1)
-    Kit.attach(delegate, Kit.sel(c"plasmaItems"), .Some(items), 1)
-    let bar = Kit.init_named(Kit.alloc(class(c"NSToolbar")), str_of("main"))
-    Kit.set_delegate(bar, delegate)
-    Kit.set_display(bar, 2)
-    Kit.set_toolbar(w, bar)
     Kit.set_toolbar_style(w, 3)
-    Kit.reload(table)
-    Window { window: w, delegate, table, page, queue: p.queue }
+    Window { window: w, delegate, table, page, queue: p.queue, split, side, tabs: .None, has_side: true, tools: "", fixed: 0 }
 }
 
-fn tool(b: plasma.Button, main: bool, names: Obj, items: Obj, mut p: Pressables) needs { Kit } {
+/// Everything that decides what the toolbar holds.
+fn tools_of(s: plasma.Screen) -> str {
+    let out: str = "${s.places.is_empty()} ${s.back} ${s.tabs}"
+    for b in s.tools { out.push(" $b") }
+    for b in s.primary() { out.push(" main $b") }
+    out
+}
+
+/// Gives the window the sidebar and toolbar that `s` asks for.
+fn arrange(mut w: Window, s: plasma.Screen, mut p: Pressables) needs { Kit } {
+    if s.places.is_empty() == w.has_side {
+        w.has_side = !w.has_side
+        if w.has_side { Kit.insert_split(w.split, w.side, 0) } else { Kit.remove_split(w.split, w.side) }
+    }
+    fill_sidebar(w.delegate, s)
+    Kit.reload(w.table)
+    let wanted = tools_of(s)
+    if wanted != w.tools {
+        w.tools = wanted
+        p.buttons.clear()
+        let (names, items) = (make(c"NSMutableArray"), make(c"NSMutableDictionary"))
+        if w.has_side { for n in ["NSToolbarToggleSidebarItem", "NSToolbarSidebarTrackingSeparatorItemIdentifier"] { Kit.push(names, str_of(n)) } }
+        if s.back is .Some(m) { Kit.set_navigational(tool(plasma.Button.icon(.Back, "Back", m), false, names, items, mut p), true) }
+        Kit.push(names, str_of("NSToolbarFlexibleSpaceItem"))
+        w.tabs = .None
+        if s.tabs.len() > 0 {
+            let titles = make(c"NSMutableArray")
+            for t in s.tabs { Kit.push(titles, str_of(t.title)) }
+            let name = str_of("tabs")
+            // One is always chosen.
+            let g = Kit.tab_group(class(c"NSToolbarItemGroup"), name, titles, 0, titles, .Some(p.queue), Kit.sel(c"addObject:"))
+            Kit.set_label(g, str_of("View"))
+            Kit.set_tag(g, TAB)
+            Kit.push(names, name)
+            Kit.put(items, g, name)
+            Kit.push(names, str_of("NSToolbarFlexibleSpaceItem"))
+            w.tabs = .Some(g)
+        }
+        for b in s.tools { let _ = tool(b, false, names, items, mut p) }
+        for b in s.primary() { let _ = tool(b, true, names, items, mut p) }
+        w.fixed = p.buttons.len()
+        Kit.attach(w.delegate, Kit.sel(c"plasmaNames"), .Some(names), 1)
+        Kit.attach(w.delegate, Kit.sel(c"plasmaItems"), .Some(items), 1)
+        let bar = Kit.init_named(Kit.alloc(class(c"NSToolbar")), str_of("main"))
+        Kit.set_delegate(bar, w.delegate)
+        Kit.set_display(bar, 2)
+        Kit.set_toolbar(w.window, bar)
+    } else { p.buttons.truncate(w.fixed) }
+    if w.tabs is .Some(g) { Kit.set_tab(g, s.tab.to_i64()) }
+}
+
+fn tool(b: plasma.Button, main: bool, names: Obj, items: Obj, mut p: Pressables) -> Obj needs { Kit } {
     let name = str_of("tool-${p.buttons.len()}")
     let i = Kit.init_tool(Kit.alloc(class(c"NSToolbarItem")), name)
     Kit.set_label(i, str_of(b.title()))
@@ -129,6 +171,7 @@ fn tool(b: plasma.Button, main: bool, names: Obj, items: Obj, mut p: Pressables)
     wire(i, b, mut p)
     Kit.push(names, name)
     Kit.put(items, i, name)
+    i
 }
 
 fn show_page(w: Window, s: plasma.Screen, old: Option<Obj>, mut p: Pressables) -> Obj needs { Kit } {
@@ -155,7 +198,7 @@ fn agreed(c: plasma.Confirmation) -> bool needs { Kit } {
 }
 
 /// Runs a Mac app: `draw` turns its state into a screen, `on` changes the state when something is
-/// pressed. Returns when the window is closed. Toolbar buttons are fixed at the start.
+/// pressed. Returns when the window is closed.
 pub fn run<S>(name: str, move state: S, draw: |S| -> plasma.Screen, on: |mut S, move plasma.Msg| -> ()) needs { Kit } {
     define_classes()
     let app = Kit.app(class(c"NSApplication"))
@@ -163,8 +206,8 @@ pub fn run<S>(name: str, move state: S, draw: |S| -> plasma.Screen, on: |mut S, 
     menus(app, name)
     let s = draw(state)
     let p = Pressables { queue: make(c"NSMutableArray"), buttons: [] }
-    let w = open_window(s, mut p)
-    let fixed = p.buttons.len()
+    let w = open_window(p)
+    arrange(mut w, s, mut p)
     let body = show_page(w, s, .None, mut p)
     Kit.finish_launching(app)
     Kit.center(w.window)
@@ -175,9 +218,13 @@ pub fn run<S>(name: str, move state: S, draw: |S| -> plasma.Screen, on: |mut S, 
     let at = s.selected
     while Kit.visible(w.window) {
         let pool = Kit.pool_push()
-        if Kit.next_event(app, 0xffffffffffffffff, Kit.distant_future(class(c"NSDate")), Kit.at(mode, 0), true) is .Some(e) { Kit.send_event(app, e) }
-        Kit.update_windows(app)
         let changed = false
+        let until = if s.follow is .Some(_) { Kit.date_in(class(c"NSDate"), 2.0) } else { Kit.distant_future(class(c"NSDate")) }
+        if Kit.next_event(app, 0xffffffffffffffff, until, Kit.at(mode, 0), true) is .Some(e) { Kit.send_event(app, e) } else if s.follow is .Some(m) {
+            on(mut state, m)
+            changed = true
+        }
+        Kit.update_windows(app)
         let row = Kit.selected_row(w.table)
         if row >= 0 && row.to_u64() != at && row.to_u64() < s.places.len() {
             at = row.to_u64()
@@ -186,6 +233,11 @@ pub fn run<S>(name: str, move state: S, draw: |S| -> plasma.Screen, on: |mut S, 
         }
         for i in 0..Kit.count(w.queue) {
             let tag = Kit.tag(Kit.at(w.queue, i))
+            if tag == TAB {
+                let t = Kit.tab(Kit.at(w.queue, i))
+                if t >= 0 && t.to_u64() < s.tabs.len() { on(mut state, s.tabs[t.to_u64()].message); changed = true }
+                continue
+            }
             if tag < 1 || tag.to_u64() > p.buttons.len() { continue }
             let hit = p.buttons[tag.to_u64() - 1]
             let go = if hit.confirm is .Some(c) { agreed(c) } else { true }
@@ -193,12 +245,14 @@ pub fn run<S>(name: str, move state: S, draw: |S| -> plasma.Screen, on: |mut S, 
         }
         Kit.clear(w.queue)
         if changed {
-            s = draw(state)
-            at = s.selected
-            p.buttons.truncate(fixed)
-            fill_sidebar(w.delegate, s)
-            Kit.reload(w.table)
-            body = show_page(w, s, .Some(body), mut p)
+            let next = draw(state)
+            // Drawing again scrolls back to the top, so not without a reason.
+            if next != s {
+                s = next
+                at = s.selected
+                arrange(mut w, s, mut p)
+                body = show_page(w, s, .Some(body), mut p)
+            } else if w.tabs is .Some(g) { Kit.set_tab(g, s.tab.to_i64()) }
         }
         Kit.pool_pop(pool)
     }

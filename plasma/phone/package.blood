@@ -33,6 +33,7 @@ Package {
             "topViewController", "trailingAnchor", "unsignedLongLongValue", "view",
             "popToRootViewControllerAnimated:", "plainButtonConfiguration", "setImagePadding:", "setBaseForegroundColor:", "setContentInsets:", "setContentHorizontalAlignment:",
             "constraintGreaterThanOrEqualToConstant:", "widthAnchor", "accessibilityLabel", "object_getClassName", "contentView", "bounds", "isHidden", "isKindOfClass:",
+            "setViewControllers:", "viewControllers", "setSelectedIndex:", "initWithTitle:image:tag:", "setTabBarItem:",
             "layoutIfNeeded", "sizeThatFits:", "subviews", "text",
         ]
     }

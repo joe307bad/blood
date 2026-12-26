@@ -17,6 +17,7 @@ pub fn Confirmation.new(question: str, detail: str, confirm: str) -> Confirmatio
 pub fn Confirmation.parts(c: Confirmation) -> (str, str, str) { (c.question.clone(), c.detail.clone(), c.confirm.clone()) }
 
 /// Something a person can press. Its fields are private, so the constructors' rules always hold.
+@derive(Eq, Show)
 pub struct Button { priv title: str, priv symbol: Option<Symbol>, priv message: Msg, priv confirm: Option<Confirmation>, priv enabled: bool }
 
 pub fn Button.new(title: str, message: Msg) -> Button requires title != "" {
@@ -45,6 +46,7 @@ pub fn Primary.none() -> Primary { Primary { button: .None } }
 
 /// A screen's contents. No case takes a colour value, a font size, a frame or a glass effect:
 /// glass belongs to navigation and toolbars, which the renderer gives it.
+@derive(Eq, Show)
 pub enum View {
     Text { text: str, style: TextStyle, color: Color }
     Image { symbol: Symbol, color: Color, spoken: Spoken }
@@ -57,6 +59,8 @@ pub enum View {
     Press { button: Button }
     /// A row that leads to more about what it names. `spoken` says what its picture means.
     Link { title: str, note: str, symbol: Symbol, color: Color, spoken: Spoken, message: Msg }
+    /// Stages something goes through, side by side where there is room.
+    Steps { items: Vec<Step> }
     Divider
     /// Takes the room left over in a row.
     Gap
@@ -65,14 +69,32 @@ pub enum View {
 pub fn text(words: str, style: TextStyle) -> View { View.Text { text: words.clone(), style, color: .Label } }
 pub fn note(words: str) -> View { View.Text { text: words.clone(), style: .Callout, color: .Secondary } }
 
+/// One stage: its name, and its state as a picture that is also said.
+@derive(Eq, Show)
+pub struct Step { pub title: str, pub symbol: Symbol, pub color: Color, pub state: str }
+
+/// One of the app's main views: a tab bar on iPhone, a switch in the toolbar on a Mac.
+@derive(Eq, Show)
+pub struct Tab { pub title: str, pub symbol: Symbol, pub message: Msg }
+
 /// One destination in the sidebar (Mac) or the list (iPhone). It leads somewhere: `message`
 /// should select, never act. `level` 1 and 2 sit under the place before them; an iPhone lists only
 /// level 0, and the deeper ones are reached through a screen's links.
+@derive(Eq, Show)
 pub struct Place { pub title: str, pub symbol: Symbol, pub message: Msg, pub level: u64 = 0, pub color: Color = .Accent, pub spoken: Spoken = .Decorative }
 
+@derive(Eq, Show)
 pub struct Screen {
     pub title: str
     pub subtitle: str = ""
+    /// The app's main views, the same on every screen, and which one this belongs to.
+    pub tabs: Vec<Tab> = []
+    pub tab: u64 = 0
+    /// Where Back leads on a Mac. An iPhone knows by itself.
+    pub back: Option<Msg> = .None
+    /// Sent every two seconds on a Mac while this shows, for things that change by themselves.
+    pub follow: Option<Msg> = .None
+    /// Without places there is no sidebar.
     pub places: Vec<Place> = []
     pub selected: u64 = 0
     pub tools: Vec<Button> = []

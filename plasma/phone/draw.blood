@@ -146,6 +146,19 @@ fn draw(v: plasma.View, p: Pressables) -> Obj needs { Kit } {
             Kit.on_press(v, p.target, Kit.sel(c"plasmaPress:"), 64)
             v
         }
+        .Steps { items } => {
+            // Below each other: side by side they wouldn't fit at any text size.
+            let all = line(true, 10.0)
+            for i in items {
+                let row = line(false, 12.0)
+                Kit.add_arranged(row, draw(plasma.View.Image { symbol: i.symbol, color: i.color, spoken: .Decorative }, p))
+                Kit.add_arranged(row, words(i.title, .Body, .Label))
+                Kit.set_is_spoken(row, true)
+                Kit.set_spoken(row, .Some(str_of("${i.title}: ${i.state}")))
+                Kit.add_arranged(all, row)
+            }
+            all
+        }
         .Divider => { let d = make(c"UIView"); Kit.set_background(d, Kit.color_line(class(c"UIColor"))); Kit.set_active(Kit.exactly(Kit.height(d), 0.5), true); d }
         .Gap => { let g = make(c"UIView"); Kit.set_hug(g, 1.0, 0); g }
     }

@@ -18,13 +18,16 @@ open_app() {
   exit 1
 }
 shot() { name=$1; shift; xcrun simctl terminate "$phone" "$id" 2>/dev/null || true; open_app "$name" "$@"; sleep 4; xcrun simctl io "$phone" screenshot "$out/$name.png"; }
-shot garden-phone-places
+shot garden-phone-tickets
+shot garden-phone-ticket -PlasmaOpen tickets/first-version
+shot garden-phone-places -PlasmaOpen tests
+shot garden-phone-release -PlasmaOpen releases/vessel
 shot garden-phone-app -PlasmaOpen vessel
 shot garden-phone-scenario -PlasmaOpen vessel/isolate
 shot garden-phone-case -PlasmaOpen vessel/isolate/mount
-shot garden-phone-light -PlasmaOpen sync
-xcrun simctl ui "$phone" appearance dark; shot garden-phone-dark -PlasmaOpen sync
-xcrun simctl ui "$phone" appearance light; xcrun simctl ui "$phone" content_size accessibility-extra-large; shot garden-phone-large-text -PlasmaOpen sync
+shot garden-phone-light -PlasmaOpen releases/sync
+xcrun simctl ui "$phone" appearance dark; shot garden-phone-dark -PlasmaOpen releases/sync
+xcrun simctl ui "$phone" appearance light; xcrun simctl ui "$phone" content_size accessibility-extra-large; shot garden-phone-large-text -PlasmaOpen releases/sync
 # The guidelines that depend on layout: every screen, at the smallest, usual and largest text.
 bad=0
 for size in extra-small large accessibility-extra-extra-extra-large; do
