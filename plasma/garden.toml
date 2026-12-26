@@ -18,7 +18,7 @@ name = "launch to window"
 metric = "printed"
 before = "pkill -9 -x Garden; sleep 0.5"
 run = "plasma-window Garden open -n target/Garden.app"
-samples = 15
+samples = 30
 warmup = 2
 
 [[benchmark.baseline]]

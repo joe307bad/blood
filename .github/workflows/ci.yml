@@ -30,12 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned Blood release
-        run: |
-          v=0.0.23; f=blood-$v-macos-arm64.tar.gz
-          curl -fsSLO "https://github.com/anomalyco/blood/releases/download/v$v/$f"
-          echo "f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355  $f" | shasum -a 256 -c -
-          mkdir -p "$RUNNER_TEMP/blood" && tar -xzf "$f" -C "$RUNNER_TEMP/blood" && rm "$f"
-          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+        run: sh .github/blood.sh
       - name: Build
         run: |
           blood pkg fetch && mkdir -p target/bin shots
@@ -48,11 +43,17 @@ jobs:
         run: |
           garden import docs/records/*.json && garden list
           for look in light dark; do
-            [ $look = dark ] && defaults write -g AppleInterfaceStyle Dark
+            osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $([ $look = dark ] && echo true || echo false)" && sleep 2
             plasma-window Garden open -n target/Garden.app || { sh plasma/why.sh; exit 1; }; sleep 3
             screencapture -x "shots/garden-mac-$look.png"; pkill -x Garden; sleep 1
           done
-          defaults delete -g AppleInterfaceStyle
+      - name: Photograph Garden on a simulated iPhone
+        run: |
+          blood build garden.icon.main -o target/icon && target/icon shots/icon.png
+          sh plasma/phone/bundle.sh garden.phone garden_main Garden dev.blood.garden 0.1.0 1 sim target/phone shots/icon.png docs/records/vessel.json docs/records/plasma.json
+          sh plasma/phone/photograph.sh target/phone/Garden.app dev.blood.garden shots
+      - name: Build Garden for a real iPhone
+        run: sh plasma/phone/bundle.sh garden.phone garden_main Garden dev.blood.garden 0.1.0 1 device target/device shots/icon.png docs/records/vessel.json
       - name: Verify Plasma against Apple's own apps
         run: GARDEN_INSTANCE=github-macos-26 garden run -f plasma/garden.toml --candidate "${GITHUB_SHA:0:7}" --json shots/plasma.json || echo "gate said no"
       - if: always()
