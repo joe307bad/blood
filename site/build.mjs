@@ -1,7 +1,7 @@
 // Builds the site into dist/, or serves it while you write: `npm run dev`.
 // SITE_URL is where it will live, such as https://example.org/blood/. Pictures for shared links
 // need it, because the sites that show them ask for a full address.
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile, readdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { build, createServer } from 'vite'
@@ -30,7 +30,9 @@ if (dev) {
   await vite.listen()
   vite.printUrls()
 } else {
-  await rm('dist', { recursive: true, force: true })
+  // Emptied, not replaced: a server may be serving this very folder.
+  await mkdir('dist', { recursive: true })
+  for (const f of await readdir('dist')) await rm(join('dist', f), { recursive: true })
   await build({ logLevel: 'warn' })
   const entry = JSON.parse(await readFile('dist/.vite/manifest.json', 'utf8'))['src/client.js']
   await rm('dist/.vite', { recursive: true })
