@@ -7,7 +7,15 @@ phone=$(xcrun simctl create Plasma "iPhone 17 Pro" "$runtime"); trap 'xcrun simc
 xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b >/dev/null
 xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3
 xcrun simctl install "$phone" "$app"
-shot() { name=$1; shift; xcrun simctl terminate "$phone" "$id" 2>/dev/null || true; xcrun simctl launch --stderr="$out/$name.log" "$phone" "$id" "$@"; sleep 4; xcrun simctl io "$phone" screenshot "$out/$name.png"; }
+# A simulator that has just started can refuse at first. If it keeps refusing, say why.
+open_app() {
+  name=$1; shift
+  for _ in 1 2 3 4 5 6; do xcrun simctl launch --stderr="$out/$name.log" "$phone" "$id" "$@" && return 0; sleep 5; done
+  xcrun simctl spawn "$phone" log show --last 1m --style compact --predicate "eventMessage CONTAINS '$id' OR process == 'Garden'" | grep -i 'error\|fail\|den\|invalid\|reason\|crash\|dyld' | tail -40
+  find "$HOME/Library/Logs/DiagnosticReports" -name 'Garden*' -exec head -c 7000 {} \;
+  exit 1
+}
+shot() { name=$1; shift; xcrun simctl terminate "$phone" "$id" 2>/dev/null || true; open_app "$name" "$@"; sleep 4; xcrun simctl io "$phone" screenshot "$out/$name.png"; }
 shot garden-phone-places
 shot garden-phone-light -PlasmaOpen 1
 xcrun simctl ui "$phone" appearance dark; shot garden-phone-dark -PlasmaOpen 1

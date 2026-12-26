@@ -18,7 +18,7 @@
 <key>UISceneConfigurationName</key><string>Main</string><key>UISceneDelegateClassName</key><string>PlasmaScene</string>
 </dict></array></dict></dict>
 <key>ITSAppUsesNonExemptEncryption</key><false/>
-<key>DTPlatformName</key><string>iphoneos</string><key>DTPlatformVersion</key><string>@SDK_VERSION@</string>
+<key>DTPlatformName</key><string>@SDK_KIND@</string><key>DTPlatformVersion</key><string>@SDK_VERSION@</string>
 <key>DTSDKName</key><string>@SDK@</string><key>DTSDKBuild</key><string>@SDK_BUILD@</string><key>DTPlatformBuild</key><string>@SDK_BUILD@</string>
 <key>DTXcode</key><string>@XCODE@</string><key>DTXcodeBuild</key><string>@XCODE_BUILD@</string>
 <key>DTCompiler</key><string>com.apple.compilers.llvm.clang.1_0</string><key>BuildMachineOSBuild</key><string>@OS_BUILD@</string>

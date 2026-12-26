@@ -53,8 +53,10 @@ jobs:
           sh plasma/phone/bundle.sh garden.phone garden_main Garden dev.blood.garden 0.1.0 1 sim target/phone shots/icon.png docs/records/vessel.json docs/records/plasma.json
           sh plasma/phone/photograph.sh target/phone/Garden.app dev.blood.garden shots
       - name: Build Garden for a real iPhone
+        if: always()
         run: sh plasma/phone/bundle.sh garden.phone garden_main Garden dev.blood.garden 0.1.0 1 device target/device shots/icon.png docs/records/vessel.json
-      - name: Verify Plasma against Apple's own apps
+      - if: always()
+        name: Verify Plasma against Apple's own apps
         run: GARDEN_INSTANCE=github-macos-26 garden run -f plasma/garden.toml --candidate "${GITHUB_SHA:0:7}" --json shots/plasma.json || echo "gate said no"
       - if: always()
         uses: actions/upload-artifact@v4

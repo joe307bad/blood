@@ -23,11 +23,12 @@ sdk_version=$(xcrun --sdk "$sdk" --show-sdk-version); xcode=$(xcodebuild -versio
 sdk_build=$(xcrun --sdk "$sdk" --show-sdk-build-version); os_build=$(sw_vers -buildVersion)
 xcode_number=$(xcodebuild -version | awk '/^Xcode/{split($2,v,"."); printf "%02d%d%d", v[1], v[2], v[3]}')
 sed -e "s/@NAME@/$name/g" -e "s/@ID@/$id/g" -e "s/@VERSION@/$version/g" -e "s/@BUILD@/$build/g" -e "s/@PLATFORM@/$platform/g" \
-  -e "s/@SDK@/$sdk$sdk_version/g" -e "s/@SDK_VERSION@/$sdk_version/g" -e "s/@SDK_BUILD@/$sdk_build/g" -e "s/@XCODE@/$xcode_number/g" \
+  -e "s/@SDK_KIND@/$sdk/g" -e "s/@SDK@/$sdk$sdk_version/g" -e "s/@SDK_VERSION@/$sdk_version/g" -e "s/@SDK_BUILD@/$sdk_build/g" -e "s/@XCODE@/$xcode_number/g" \
   -e "s/@XCODE_BUILD@/$xcode/g" -e "s/@OS_BUILD@/$os_build/g" "$here/Info.plist" > "$app/Info.plist"
 /usr/libexec/PlistBuddy -c "Merge $work/icon.plist" "$app/Info.plist"
 plutil -lint "$app/Info.plist"
 cp "$here/PrivacyInfo.xcprivacy" "$app/"
 for f in "$@"; do mkdir -p "$app/records"; cp "$f" "$app/records/"; done
-codesign -s - --force "$app"
+codesign -s - --force --generate-entitlement-der "$app"
+codesign --verify --verbose "$app"; xcrun otool -l "$app/$name" | grep -A4 "LC_MAIN\|LC_BUILD_VERSION"
 echo "$app"
