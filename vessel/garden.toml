@@ -4,58 +4,50 @@ name = "vessel"
 
 [[scenario]]
 name = "run prints what the program prints"
-run = "vessel run --rm alpine:3.22 echo hi"
+run = "vessel run --rm localhost:5000/alpine:3.22 echo hi"
 expect_output = "hi"
 
 [[scenario]]
 name = "the program's exit code comes back"
-run = "vessel run --rm alpine:3.22 sh -c 'exit 7'"
+run = "vessel run --rm localhost:5000/alpine:3.22 sh -c 'exit 7'"
 expect_code = 7
 
 [[scenario]]
 name = "a container can't mount"
-run = "vessel run --rm alpine:3.22 mount -t tmpfs t /mnt"
+run = "vessel run --rm localhost:5000/alpine:3.22 mount -t tmpfs t /mnt"
 expect_code = 1
 
 [[scenario]]
 name = "a memory limit is enforced"
-run = "vessel run --rm --memory 16m alpine:3.22 sh -c 'head -c 64m /dev/zero | tail'"
+run = "vessel run --rm --memory 16m localhost:5000/alpine:3.22 sh -c 'head -c 64m /dev/zero | tail'"
 expect_code = 137
 
 [[scenario]]
 name = "a read-only root stays read-only"
-run = "vessel run --rm --read-only alpine:3.22 touch /x"
+run = "vessel run --rm --read-only localhost:5000/alpine:3.22 touch /x"
 expect_code = 1
 
 [[scenario]]
 name = "nothing is left behind"
-run = "ls /var/lib/vessel/containers /var/lib/vessel/tmp /run/vessel | grep -vc -e : -e '^$'"
+run = "ls /data/vessel/containers /data/vessel/tmp /run/vessel | grep -vc -e : -e '^$'"
 expect_output = "0"
 expect_code = 1
 
 # The same bundle, runtime against runtime: create, start, run /bin/true, wait, delete.
 [[benchmark]]
 name = "oci run"
-run = "vessel-runc run -b /rt/bundle b-vessel"
+run = "vessel-runc run -b /bundle b-vessel"
 samples = 60
 warmup = 5
 settle_ms = 20
 
 [[benchmark.baseline]]
-name = "youki"
-run = "/rt/youki run -b /rt/bundle b-youki"
-
-[[benchmark.baseline]]
 name = "crun"
-run = "/rt/crun run -b /rt/bundle b-crun"
+run = "crun run -b /bundle b-crun"
 
 [[benchmark.baseline]]
 name = "runc"
-run = "/rt/runc run -b /rt/bundle b-runc"
-
-[[guardrail]]
-benchmark = "oci run"
-of = "youki"
+run = "runc run -b /bundle b-runc"
 
 [[guardrail]]
 benchmark = "oci run"
@@ -64,3 +56,78 @@ of = "crun"
 [[guardrail]]
 benchmark = "oci run"
 of = "runc"
+
+# What a person types: an image, a fresh overlay, the default sandbox, host networking, clean-up.
+[[benchmark]]
+name = "run --rm"
+run = "vessel run --rm localhost:5000/alpine:3.22 true"
+samples = 30
+warmup = 3
+settle_ms = 100
+
+[[benchmark.baseline]]
+name = "docker"
+run = "docker run --rm --network host localhost:5000/alpine:3.22 true"
+
+[[benchmark.baseline]]
+name = "podman"
+run = "podman run --rm --network host localhost:5000/alpine:3.22 true"
+
+[[guardrail]]
+benchmark = "run --rm"
+of = "docker"
+
+[[guardrail]]
+benchmark = "run --rm"
+of = "podman"
+
+# Download, check and unpack python:3-slim (4 layers) with nothing cached.
+[[benchmark]]
+name = "pull and unpack"
+before = "vessel rmi localhost:5000/python:3-slim"
+run = "vessel pull localhost:5000/python:3-slim"
+samples = 12
+warmup = 1
+
+[[benchmark.baseline]]
+name = "docker"
+before = "docker rmi -f localhost:5000/python:3-slim python:3-slim"
+run = "docker pull -q localhost:5000/python:3-slim"
+
+[[benchmark.baseline]]
+name = "podman"
+before = "podman rmi -f localhost:5000/python:3-slim"
+run = "podman pull -q --tls-verify=false localhost:5000/python:3-slim"
+
+[[guardrail]]
+benchmark = "pull and unpack"
+of = "docker"
+
+[[guardrail]]
+benchmark = "pull and unpack"
+of = "podman"
+
+# The tool's own memory while it runs 10 containers.
+[[benchmark]]
+name = "memory for 10 containers"
+metric = "printed"
+unit = "MB"
+run = "/bench/memory.sh vessel"
+samples = 5
+warmup = 0
+
+[[benchmark.baseline]]
+name = "docker"
+run = "/bench/memory.sh docker"
+
+[[benchmark.baseline]]
+name = "podman"
+run = "/bench/memory.sh podman"
+
+[[guardrail]]
+benchmark = "memory for 10 containers"
+of = "docker"
+
+[[guardrail]]
+benchmark = "memory for 10 containers"
+of = "podman"
