@@ -564,7 +564,7 @@ about = "Sync, its Postgres and the backups are services of Marrow, in container
 
 [[app.scenario.case]]
 id = "beside"
-name = "It runs in a container, beside other systems, and loses nothing"
+name = "One file boots it in a container; it loses nothing, and devices follow it to a new address"
 run = "sh garden/e2e/marrow.sh"
 expect_output = "marrow: ok"
 
@@ -858,5 +858,5 @@ cases = ["marrow/own/week"]
 id = "marrow-hub"
 name = "Garden's hub runs on Marrow and Vessel"
 about = "Our own infrastructure on our own system. Docker only holds the outermost container."
-criteria = ["Devices keep their links when the hub moves over", "A restart, a crash and a power cut lose nothing", "A week beside the old hub without a manual fix", "It uses no more memory than the old hub", "The worker moves too, once Vessel can do what its tests need"]
+criteria = ["One file builds and boots all of it", "The app sets the hub's address, and keeps its key when the hub moves", "A restart, a crash and a power cut lose nothing", "A week beside the old hub without a manual fix", "It uses no more memory than the old hub", "The worker moves too, once Vessel can do what its tests need"]
 cases = ["marrow/hub/beside", "marrow/hub/worker"]
