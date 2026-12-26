@@ -64,7 +64,8 @@ jobs:
         env: { ASC_KEY_P8: "${{ secrets.ASC_KEY_P8 }}", GH_TOKEN: "${{ github.token }}", LAST: "${{ needs.plan.outputs.last }}" }
         run: |
           . garden/names.sh
-          umask 077; export ASC_KEY_FILE="$RUNNER_TEMP/key.p8"; printf '%s\n' "$ASC_KEY_P8" > "$ASC_KEY_FILE"; unset ASC_KEY_P8
+          # Only the key is private: Apple refuses an app whose files not everyone can read.
+          export ASC_KEY_FILE="$RUNNER_TEMP/key.p8"; (umask 077; printf '%s\n' "$ASC_KEY_P8" > "$ASC_KEY_FILE"); unset ASC_KEY_P8
           trap 'rm -f "$ASC_KEY_FILE"' EXIT
           failed=
           if ! gh release view "$TAG" >/dev/null 2>&1; then
