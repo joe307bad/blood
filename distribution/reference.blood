@@ -66,6 +66,7 @@ pub fn Reference.parse(name: str) -> Reference fails { Error } {
         let first: str = rest[..slash].clone()
         if first.contains(".") || first.contains(":") || first == "localhost" {
             rest = rest[slash + 1..].clone()
+            if !plain(first, ".:-") || first.starts_with(".") { fail .BadName { name: name.clone(), why: "bad registry" } }
             if first != "docker.io" { registry = first }
         }
     }

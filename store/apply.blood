@@ -103,6 +103,7 @@ pub fn Applier.apply(mut a: Applier, op: layer.Op, data: [u8]) needs { sys.Kerne
                 e => fail at("symlink", path, e)
             }
             own(dir, name, owner) catch { e => fail at("chown", path, e) }
+            sys.Kernel.set_mtime(dir, name, owner.mtime) catch { e => fail at("set the time of", path, e) }
         }
         .Hardlink { path, target } => {
             let from = open_dir(a.root, std.path.parent(target) ?? "") catch { e => fail at("open", target, e) }

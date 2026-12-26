@@ -24,6 +24,9 @@ pub fn list_images(root: str) -> Vec<Image> needs { sys.Kernel } fails { Error }
     out
 }
 
+/// No layer may unpack to more than this, whatever its few compressed bytes claim.
+const MAX_LAYER: u64 = 64 << 30
+
 /// Fetches `reference` and unpacks the layers this store doesn't have yet, several at a time.
 pub fn pull(root: str, reference: distribution.Reference) -> Image
     needs { sys.Kernel, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Error } {
@@ -67,7 +70,7 @@ fn unpack(mut from: http.HttpStream, mut a: Applier, d: distribution.Descriptor,
     let zipped = d.media_type.ends_with("gzip")
     let packed = std.crypto.Sha256.new()
     let plain = std.crypto.Sha256.new()
-    let gz = std.compress.gzip.Decoder.new()
+    let gz = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: MAX_LAYER })
     let plan = layer.Planner.new()
     let out: Vec<u8> = []
     let got: u64 = 0
