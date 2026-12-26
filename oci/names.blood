@@ -20,11 +20,13 @@ const RLIMITS: [str; 16] = [
 
 pub const LAST_CAPABILITY: u64 = 40
 
-/// The bit set for `names`. Names this kernel ABI doesn't know are skipped, as the spec asks.
-pub fn capability_bits(names: Vec<str>) -> u64 {
+/// The bit set for `names`. An unknown name is refused, as the spec asks, not skipped.
+pub fn capability_bits(names: Vec<str>) -> u64 fails { Unsupported } {
     let bits: u64 = 0
     for name in names {
-        for i in 0..41u64 { if CAPABILITIES[i] == name { bits |= 1 << i } }
+        let before = bits
+        for i in 0..41u64 { if CAPABILITIES[i] == name { bits |= 1 << i; before = ~bits } }
+        if before == bits { fail Unsupported { what: "capability", value: name.clone() } }
     }
     bits
 }

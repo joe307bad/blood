@@ -26,8 +26,9 @@ test "mount options split into flags, propagation and data" {
     assert MountPlan.from_options(["ro", "rw"]).flags == 0
 }
 
-test "capability names map to their bits and unknown ones are skipped" {
-    assert capability_bits(["CAP_CHOWN", "CAP_CHECKPOINT_RESTORE", "CAP_FUTURE"]) == 1 | 1 << 40
+test "capability names map to their bits and unknown ones are refused" {
+    assert capability_bits(["CAP_CHOWN", "CAP_CHOWN", "CAP_CHECKPOINT_RESTORE"])? == 1 | 1 << 40
+    assert (try capability_bits(["CAP_FUTURE"])).is_err()
     assert rlimit_number("RLIMIT_NOFILE")? == 7
     assert (try rlimit_number("RLIMIT_NOPE")).is_err()
 }

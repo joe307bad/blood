@@ -25,6 +25,8 @@ pub struct Launch {
     /// Stop just before the program runs, until `start`.
     pub hold: bool = false
     pub now_ms: u64 = 0
+    /// The config as read, kept beside the record for the commands that follow.
+    pub config: std.bytes.Bytes
 }
 
 /// A container that has been launched and not yet handed over or cleaned up.
@@ -61,10 +63,17 @@ pub fn check_id(id: str) fails { Error } {
     if !fine { fail bad("container id", id, "only letters, digits, _ + - . are allowed") }
 }
 
-pub fn load_config(bundle: str) -> oci.Config needs { sys.Kernel } fails { Error } {
-    let text = sys.read_file("$bundle/config.json") catch { e => fail at("read", "$bundle/config.json", e) }
-    oci.Config.parse(text) catch { e => fail bad("parse", "$bundle/config.json", e.format()) }
+/// The text of a bundle's config: parse it with `parse_config`, and hand it to `Launch` too.
+pub fn read_config(bundle: str) -> std.bytes.Bytes needs { sys.Kernel } fails { Error } {
+    sys.read_file("$bundle/config.json") catch { e => fail at("read", "$bundle/config.json", e) }
 }
+
+pub fn parse_config(text: [u8]) -> oci.Config fails { Error } {
+    oci.Config.parse(text) catch { e => fail bad("parse", "config.json", e.format()) }
+}
+
+/// The config `id` was created from. Edits to the bundle since then don't count.
+pub fn config_of(root: str, id: str) -> oci.Config needs { sys.Kernel } fails { Error } { parse_config(read_config("$root/$id")?)? }
 
 fn state_text(version: str, id: str, status: str, pid: i32, bundle: str, notes: Map<str, str>) -> str {
     std.json.encode(oci.State { oci_version: version.clone(), id: id.clone(), status: status.clone(), pid, bundle: bundle.clone(), annotations: notes.clone() })
@@ -83,9 +92,10 @@ fn process_stat(pid: i32) -> Option<(u8, u64)> needs { sys.Kernel } {
 
 fn validate(c: oci.Config) fails { Error } {
     if !c.oci_version.starts_with("1.") { fail bad("config", "ociVersion ${c.oci_version}", "not supported") }
-    let .Some(p) = c.process else { fail bad("config", "process", "missing") }
-    if p.args.is_empty() { fail bad("config", "process.args", "empty") }
-    if !p.cwd.starts_with("/") { fail bad("config", "process.cwd", "not an absolute path") }
+    if c.process is .Some(p) {
+        if p.args.is_empty() { fail bad("config", "process.args", "empty") }
+        if !p.cwd.starts_with("/") { fail bad("config", "process.cwd", "not an absolute path") }
+    }
     if c.root is .None { fail bad("config", "root", "missing") }
     for m in c.mounts { if m.destination == "" { fail bad("config", "mounts", "a mount has no destination") } }
 }
@@ -104,10 +114,14 @@ fn write_id_maps(pid: i32, l: oci.Linux) needs { sys.Kernel } fails { Error } {
 pub fn launch(c: oci.Config, o: Launch) -> Container needs { sys.Kernel } fails { Error } {
     check_id(o.id)?
     validate(c)?
-    let .Some(p) = c.process else { fail bad("config", "process", "missing") }
+    // The spec lets a container be created without a process; only starting it is an error.
+    if c.process is .None { if !o.hold { fail bad("config", "process", "missing") } }
+    let p: oci.Process = if c.process is .Some(have) { have.clone() } else { oci.Process {} }
     let l: oci.Linux = if c.linux is .Some(have) { have.clone() } else { oci.Linux {} }
     let flags = new_namespaces(l)?
     if p.terminal && o.console_socket == "" { fail bad("terminal", "", "needs --console-socket") }
+
+    let own = Privileges.resolve(p, l.seccomp)?
 
     let dir = "${o.root}/${o.id}"
     sys.mkdir_all(o.root, 0o700) catch { e => fail at("create", o.root, e) }
@@ -138,6 +152,8 @@ pub fn launch(c: oci.Config, o: Launch) -> Container needs { sys.Kernel } fails 
     if o.hold {
         let fifo = "$dir/exec.fifo"
         sys.Kernel.mknod(sys.AT_FDCWD, fifo, sys.S_IFIFO | 0o622, 0) catch { e => { sys.Kernel.close(report.1); fail at("create", fifo, e) } }
+        // mknod's mode passes through the umask, and a user namespace's root is nobody special here.
+        sys.Kernel.chmod(sys.AT_FDCWD, fifo, 0o622) catch { e => { sys.Kernel.close(report.1); fail at("chmod", fifo, e) } }
         wires.gate = sys.Kernel.open(sys.AT_FDCWD, fifo, sys.O_PATH | sys.O_CLOEXEC, 0) catch { e => { sys.Kernel.close(report.1); fail at("open", fifo, e) } }
     }
     if p.terminal { wires.console = sys.Kernel.connect_unix(o.console_socket) catch { e => { sys.Kernel.close(report.1); fail at("connect", o.console_socket, e) } } }
@@ -152,7 +168,7 @@ pub fn launch(c: oci.Config, o: Launch) -> Container needs { sys.Kernel } fails 
     let pid = sys.Kernel.clone(flags & ~sys.CLONE_NEWCGROUP, group) catch { e => { sys.Kernel.close(report.1); fail at("clone", "", e) } }
     if pid == 0 {
         let inside = if flags & sys.CLONE_NEWPID != 0 { 1 } else { sys.Kernel.getpid() }
-        let e: Error = try { child(c, l, p, o.bundle, flags, wires, state_text(c.oci_version, o.id, "created", inside, o.bundle, c.annotations))?; bad("exec", "", "returned") } catch { e => e }
+        let e: Error = try { child(c, l, p, own, o.bundle, flags, wires, state_text(c.oci_version, o.id, "created", inside, o.bundle, c.annotations))?; bad("exec", "", "returned") } catch { e => e }
         sys.write_all(wires.report, e.text()) ?? ()
         sys.Kernel.exit(1)
     }
@@ -165,7 +181,7 @@ pub fn launch(c: oci.Config, o: Launch) -> Container needs { sys.Kernel } fails 
         sys.Kernel.close(go.0)
         let ready: Result<(), Error> = try {
             if flags & sys.CLONE_NEWUSER != 0 { write_id_maps(pid, l)? }
-            let state = state_text(c.oci_version, o.id, "creating", pid, o.bundle, c.annotations)
+            let state = state_text(c.oci_version, o.id, "created", pid, o.bundle, c.annotations)
             run_hooks(hooks.prestart, state)?
             run_hooks(hooks.create_runtime, state)?
         }
@@ -187,6 +203,7 @@ pub fn launch(c: oci.Config, o: Launch) -> Container needs { sys.Kernel } fails 
     let started = if process_stat(pid) is .Some(s) { s.1 } else { 0 }
     let record = Record { oci_version: c.oci_version.clone(), id: o.id.clone(), pid, started, bundle: o.bundle.clone(), cgroup: cgroup.path_of(), created_ms: o.now_ms, annotations: c.annotations.clone() }
     sys.write_file("$dir/state.json", std.json.encode(record), 0o600) catch { e => fail at("write", "$dir/state.json", e) }
+    sys.write_file("$dir/config.json", o.config, 0o600) catch { e => fail at("write", "$dir/config.json", e) }
     if o.pid_file != "" { sys.write_file(o.pid_file, "$pid", 0o644) catch { e => fail at("write", o.pid_file, e) } }
     Container { pid, dir, cgroup }
 }
@@ -218,8 +235,8 @@ pub fn state(root: str, id: str) -> oci.State needs { sys.Kernel } fails { Error
     oci.State { oci_version: r.oci_version.clone(), id: r.id.clone(), status, pid, bundle: r.bundle.clone(), annotations: r.annotations.clone() }
 }
 
-fn hooks_of(bundle: str) -> oci.Hooks needs { sys.Kernel } {
-    let c = try { load_config(bundle)? } catch { Error { .. } => return oci.Hooks {} }
+fn hooks_of(root: str, id: str) -> oci.Hooks needs { sys.Kernel } {
+    let c = try { config_of(root, id)? } catch { Error { .. } => return oci.Hooks {} }
     if c.hooks is .Some(h) { h.clone() } else { oci.Hooks {} }
 }
 
@@ -234,18 +251,20 @@ pub fn start(root: str, id: str) needs { sys.Kernel } fails { Error } {
     let _ = sys.Kernel.read(gate, mut seen, 1) catch { e => fail at("start", id, e) }
     sys.Kernel.close(gate)
     sys.Kernel.unlink(sys.AT_FDCWD, fifo, 0) catch { e => fail at("start", id, e) }
-    after_start(r)
+    // The gate is open either way, so a container with nothing to run ends up stopped.
+    if config_of(root, id)?.process is .None { fail bad("start", id, "the config has no process") }
+    after_start(root, r)
 }
 
 /// Poststart hooks can't stop a running container, so their failures are dropped, as the spec asks.
-pub fn after_start(r: Record) needs { sys.Kernel } {
-    let h = hooks_of(r.bundle)
+pub fn after_start(root: str, r: Record) needs { sys.Kernel } {
+    let h = hooks_of(root, r.id)
     if h.poststart.is_empty() { return }
     try { run_hooks(h.poststart, state_text(r.oci_version, r.id, "running", r.pid, r.bundle, r.annotations))? } catch { Error { .. } => return }
 }
 
-pub fn after_stop(r: Record) needs { sys.Kernel } {
-    let h = hooks_of(r.bundle)
+/// Takes the hooks as an argument because the record is gone by the time they run.
+pub fn after_stop(r: Record, h: oci.Hooks) needs { sys.Kernel } {
     for one in h.poststop {
         try { run_hooks([one.clone()], state_text(r.oci_version, r.id, "stopped", 0, r.bundle, r.annotations))? } catch { Error { .. } => { continue } }
     }
@@ -272,10 +291,11 @@ pub fn delete(root: str, id: str, force: bool) needs { sys.Kernel } fails { Erro
         if !force && status != "created" { fail bad("delete", id, "the container is $status") }
         sys.Kernel.kill(r.pid, sys.SIGKILL) ?? ()
     }
+    let h = hooks_of(root, id)
     let group = Cgroup.adopt(r.cgroup)
     group.remove()
     remove_record("$root/$id")
-    after_stop(r)
+    after_stop(r, h)
 }
 
 pub fn set_frozen(root: str, id: str, frozen: bool) needs { sys.Kernel } fails { Error } {
@@ -303,8 +323,9 @@ pub fn exec(root: str, id: str, p: oci.Process, console_socket: str) -> i32 need
     let status = status_of(root, r)
     if status != "running" { fail bad("exec", id, "the container is $status") }
     if p.args.is_empty() { fail bad("exec", id, "no program to run") }
-    let c = load_config(r.bundle)?
+    let c = config_of(root, id)?
     let l: oci.Linux = if c.linux is .Some(have) { have.clone() } else { oci.Linux {} }
+    let own = Privileges.resolve(p, l.seccomp)?
     let joined: Vec<i32> = []
     let bits: Vec<u64> = []
     defer close_all(joined)
@@ -331,7 +352,7 @@ pub fn exec(root: str, id: str, p: oci.Process, console_socket: str) -> i32 need
     defer sys.Kernel.close(report.0)
     let pid = sys.Kernel.clone(0, group) catch { e => { sys.Kernel.close(report.1); fail at("clone", "", e) } }
     if pid == 0 {
-        let e: Error = try { exec_child(p, l, joined, bits, console)?; bad("exec", "", "returned") } catch { e => e }
+        let e: Error = try { exec_child(p, own, joined, bits, console)?; bad("exec", "", "returned") } catch { e => e }
         sys.write_all(report.1, e.text()) ?? ()
         sys.Kernel.exit(1)
     }
@@ -345,13 +366,13 @@ pub fn exec(root: str, id: str, p: oci.Process, console_socket: str) -> i32 need
 
 fn close_all(fds: Vec<i32>) needs { sys.Kernel } { for fd in fds { sys.Kernel.close(fd) } }
 
-fn exec_child(p: oci.Process, l: oci.Linux, joined: Vec<i32>, bits: Vec<u64>, console: i32) needs { sys.Kernel } fails { Error } {
+fn exec_child(p: oci.Process, own: Privileges, joined: Vec<i32>, bits: Vec<u64>, console: i32) needs { sys.Kernel } fails { Error } {
     sys.Kernel.unblock_signals() catch { e => fail at("signals", "", e) }
     for i in 0..joined.len() { sys.Kernel.setns(joined[i], bits[i]) catch { e => fail at("join namespace", "${bits[i]}", e) } }
     sys.Kernel.setsid() catch { e => fail at("setsid", "", e) }
     if p.terminal { open_console(p, console)? }
     sys.Kernel.chdir(p.cwd) catch { e => fail at("chdir", p.cwd, e) }
     sys.Kernel.close_from(3, true) catch { e => fail at("close descriptors", "", e) }
-    drop_privileges(p, l.seccomp)?
+    drop_privileges(p, own)?
     become(p)?
 }

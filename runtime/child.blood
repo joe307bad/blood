@@ -109,24 +109,13 @@ fn open_console(p: oci.Process, socket: i32) needs { sys.Kernel } fails { Error 
 }
 
 /// Limits, identity, capabilities and the syscall filter, in the order that keeps each possible.
-fn drop_privileges(p: oci.Process, filter: Option<oci.Seccomp>) needs { sys.Kernel } fails { Error } {
-    for r in p.rlimits {
-        let n = oci.rlimit_number(r.kind) catch { e => fail bad(e.what, e.value, "unknown") }
-        sys.Kernel.set_rlimit(n, r.soft, r.hard) catch { e => fail at("set", r.kind, e) }
-    }
-    let program: Option<std.bytes.Bytes> = .None
-    let filter_flags: u64 = 0
-    if filter is .Some(f) {
-        filter_flags = f.flag_bits() catch { e => fail bad(e.what, e.value, "not supported") }
-        program = .Some(oci.encode_insns(f.compile() catch { e => fail bad(e.what, e.value, "not supported") }))
-    }
+fn drop_privileges(p: oci.Process, own: Privileges) needs { sys.Kernel } fails { Error } {
+    for r in own.limits { sys.Kernel.set_rlimit(r.resource, r.soft, r.hard) catch { e => fail at("set limit", "${r.resource}", e) } }
     // Without no_new_privs, loading a filter takes CAP_SYS_ADMIN: load it before dropping that.
-    if !p.no_new_privileges { if program is .Some(code) { install(code, filter_flags)? } }
-    let caps = p.capabilities
-    if caps is .Some(c) {
-        let keep = oci.capability_bits(c.bounding)
+    if !p.no_new_privileges { if own.filter is .Some(code) { install(code, own.filter_flags)? } }
+    if own.capabilities is .Some(c) {
         for bit in 0..oci.LAST_CAPABILITY + 1 {
-            if keep & (1 << bit) != 0 { continue }
+            if c.bounding & (1 << bit) != 0 { continue }
             try { let _ = sys.Kernel.prctl(sys.PR_CAPBSET_DROP, bit, 0)? } catch {
                 std.os.Errno { code } if code == sys.EINVAL => { break }
                 e => fail at("drop capability", "$bit", e)
@@ -136,18 +125,16 @@ fn drop_privileges(p: oci.Process, filter: Option<oci.Seccomp>) needs { sys.Kern
     }
     if p.user.umask is .Some(m) { let _ = sys.Kernel.umask(m) }
     sys.Kernel.set_user(p.user.uid, p.user.gid, p.user.additional_gids) catch { e => fail at("set user", "${p.user.uid}:${p.user.gid}", e) }
-    if caps is .Some(c) {
-        let inheritable = oci.capability_bits(c.inheritable)
-        sys.Kernel.capset(oci.capability_bits(c.effective), oci.capability_bits(c.permitted), inheritable) catch { e => fail at("set capabilities", "", e) }
-        let ambient = oci.capability_bits(c.ambient)
+    if own.capabilities is .Some(c) {
+        sys.Kernel.capset(c.effective, c.permitted, c.inheritable) catch { e => fail at("set capabilities", "", e) }
         for bit in 0..oci.LAST_CAPABILITY + 1 {
-            if ambient & (1 << bit) == 0 { continue }
+            if c.ambient & (1 << bit) == 0 { continue }
             let _ = sys.Kernel.prctl(sys.PR_CAP_AMBIENT, sys.PR_CAP_AMBIENT_RAISE, bit) catch { e => fail at("raise ambient capability", "$bit", e) }
         }
     }
     if p.no_new_privileges {
         let _ = sys.Kernel.prctl(sys.PR_SET_NO_NEW_PRIVS, 1, 0) catch { e => fail at("no_new_privs", "", e) }
-        if program is .Some(code) { install(code, filter_flags)? }
+        if own.filter is .Some(code) { install(code, own.filter_flags)? }
     }
 }
 
@@ -157,6 +144,7 @@ fn install(program: std.bytes.Bytes, flags: u64) needs { sys.Kernel } fails { Er
 
 /// Becomes `p.args`, looking a bare name up in the container's `PATH`. Returns only by failing.
 fn become(p: oci.Process) needs { sys.Kernel } fails { Error } {
+    if p.args.is_empty() { fail bad("exec", "", "the config has no process") }
     let name = p.args[0].clone()
     if name.contains("/") { sys.Kernel.exec(name, p.args, p.env) catch { e => fail at("exec", name, e) } }
     let path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -178,9 +166,11 @@ fn wait_for_close(fd: i32) needs { sys.Kernel } fails { Error } {
 }
 
 /// The whole child side. Returns only by failing.
-pub fn child(c: oci.Config, l: oci.Linux, p: oci.Process, bundle: str, flags: u64, wires: Wires, state: str) needs { sys.Kernel } fails { Error } {
+pub fn child(c: oci.Config, l: oci.Linux, p: oci.Process, own: Privileges, bundle: str, flags: u64, wires: Wires, state: str) needs { sys.Kernel } fails { Error } {
     // `run` blocks signals to read them from a descriptor; the program must not inherit that.
     sys.Kernel.unblock_signals() catch { e => fail at("signals", "", e) }
+    // Opened while the host's /proc is still in sight: the container may not have one.
+    let own_fds = if wires.gate >= 0 { sys.Kernel.open(sys.AT_FDCWD, "/proc/self/fd", sys.O_PATH | sys.O_DIRECTORY | sys.O_CLOEXEC, 0) catch { e => fail at("open", "/proc/self/fd", e) } } else { -1 }
     if wires.go >= 0 { wait_for_close(wires.go)? }
     if flags & sys.CLONE_NEWUSER != 0 { sys.Kernel.set_user(0, 0, []) catch { e => fail at("become root", "", e) } }
     sys.Kernel.setsid() catch { e => fail at("setsid", "", e) }
@@ -211,13 +201,13 @@ pub fn child(c: oci.Config, l: oci.Linux, p: oci.Process, bundle: str, flags: u6
     if wires.gate >= 0 {
         let _ = sys.Kernel.write(wires.report, [READY]) catch { e => fail at("report", "", e) }
         // Opening the fifo to write blocks until `start` opens it to read.
-        let gate = sys.Kernel.open(sys.AT_FDCWD, fd_path(wires.gate), sys.O_WRONLY | sys.O_CLOEXEC, 0) catch { e => fail at("wait for start", "", e) }
+        let gate = sys.Kernel.open(own_fds, "${wires.gate}", sys.O_WRONLY | sys.O_CLOEXEC, 0) catch { e => fail at("wait for start", "", e) }
         let _ = sys.Kernel.write(gate, [READY]) catch { e => fail at("wait for start", "", e) }
         sys.Kernel.close(gate)
     }
     if c.hooks is .Some(h) { run_hooks(h.start_container, state)? }
     // Anything else we inherited closes at exec.
     sys.Kernel.close_from(3, true) catch { e => fail at("close descriptors", "", e) }
-    drop_privileges(p, l.seccomp)?
+    drop_privileges(p, own)?
     become(p)?
 }

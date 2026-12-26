@@ -88,20 +88,21 @@ fn command(a: Args) -> i32 needs { sys.Kernel, std.sys.Stdio, std.sys.Clock } fa
             let hold = a.command == "create"
             let detached = a.has("--detach", "-d")
             let bundle = absolute(a.get("--bundle", "-b"))?
-            let c = runtime.load_config(bundle)?
+            let text = runtime.read_config(bundle)?
+            let c = runtime.parse_config(text)?
             let signals = if hold || detached { -1 } else { runtime.watch_signals()? }
             let made = runtime.launch(c, runtime.Launch {
                 id, bundle, root: root.clone(), pid_file: a.get("--pid-file", ""), console_socket: a.get("--console-socket", ""),
-                hold, now_ms: std.sys.Clock.now() / 1000000
+                hold, now_ms: std.sys.Clock.now() / 1000000, config: text
             })?
             if hold { let _ = made.detach(); return 0 }
             let hooked = c.hooks is .Some(_)
-            if hooked { try { runtime.after_start(runtime.load_record(root, a.rest[0])?) } catch { e => { made.destroy(); fail e } } }
+            if hooked { try { runtime.after_start(root, runtime.load_record(root, a.rest[0])?) } catch { e => { made.destroy(); fail e } } }
             if detached { let _ = made.detach(); return 0 }
             let code = runtime.supervise(made.pid_of(), signals) catch { e => { made.destroy(); fail e } }
             let record: Option<runtime.Record> = if hooked { try { .Some(runtime.load_record(root, a.rest[0])?) } catch { runtime.Error { .. } => .None } } else { .None }
             made.destroy()
-            if record is .Some(r) { runtime.after_stop(r) }
+            if record is .Some(r) { if c.hooks is .Some(h) { runtime.after_stop(r, h) } }
             code
         }
         "start" => { runtime.start(root, id)?; 0 }
@@ -135,7 +136,7 @@ fn command(a: Args) -> i32 needs { sys.Kernel, std.sys.Stdio, std.sys.Clock } fa
 
 /// The container's own process settings with another program in them.
 fn own_process(root: str, id: str, a: Args) -> oci.Process needs { sys.Kernel } fails { runtime.Error } {
-    let c = runtime.load_config(runtime.load_record(root, id)?.bundle)?
+    let c = runtime.config_of(root, id)?
     let p: oci.Process = if c.process is .Some(have) { have.clone() } else { oci.Process {} }
     p.args = a.rest.slice(1, a.rest.len())
     p.terminal = a.has("--tty", "-t")
