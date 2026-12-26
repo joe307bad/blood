@@ -17,6 +17,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src" -e HOME=/tmp blood-toolchain sh -euc '
             git config --global --add safe.directory /src
+            blood pkg fetch
             blood check
             blood test
             mkdir -p target
@@ -36,7 +37,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/blood" && tar -xzf "$f" -C "$RUNNER_TEMP/blood" && rm "$f"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - name: Build
-        run: mkdir -p target && blood build plasma.probe.main -o target/plasma-probe
+        run: blood pkg fetch && mkdir -p target && blood build plasma.probe.main -o target/plasma-probe
       - name: Run and photograph
         run: |
           sw_vers; mkdir -p shots

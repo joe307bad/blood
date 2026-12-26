@@ -1,0 +1,8 @@
+/// `layer`: reads an untrusted image layer (a tar stream) into a plan of file operations. With
+/// `caps: []` and no kernel service it can't touch a file, whatever the archive says.
+Package {
+    name: "layer"
+    src: "."
+    caps: []
+    deps: [Dep { name: "tar", source: .Blood }]
+}

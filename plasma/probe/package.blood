@@ -14,5 +14,4 @@ Package {
         ]
         macos: Link { frameworks: ["AppKit"] }
     }
-    deps: [Dep { name: "objc", source: .Blood, allow_ffi: true }]
 }
