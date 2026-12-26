@@ -1,0 +1,198 @@
+/// Sync rules: which bucket a row belongs to, and which buckets a client gets. The subset of
+/// PowerSync's rules this understands is one table per query, `*` or a column list, and `WHERE`
+/// comparing columns to constants or bucket parameters, joined by `AND`. Anything else is refused
+/// when the rules load, never ignored.
+namespace sync.core
+
+@derive(Eq, Show)
+pub struct BadRules { pub at: str, pub why: str }
+
+@derive(Eq, Show)
+pub enum Source { UserId, Client { name: str }, Token { name: str } }
+
+/// `SELECT request.user_id() AS owner`: a value every client has one of.
+@derive(Eq, Show)
+pub struct Param { pub name: str, pub source: Source }
+
+@derive(Eq, Show)
+pub enum Test { Equals { column: str, value: str }, IsParam { column: str, param: u64 } }
+
+@derive(Eq, Show)
+pub struct Query { pub table: str, pub columns: Vec<str>, pub tests: Vec<Test> }
+
+@derive(Eq, Show)
+pub struct Definition { pub name: str, pub params: Vec<Param>, pub data: Vec<Query> }
+
+@derive(Eq, Show)
+pub struct Rules { pub definitions: Vec<Definition> }
+
+fn word(x: u8) -> bool { x >= 97 && x <= 122 || x >= 65 && x <= 90 || x >= 48 && x <= 57 || x == 95 || x == 46 }
+
+/// Words, quoted strings and punctuation of a small SQL.
+fn tokens(sql: str, at: str) -> Vec<str> fails { BadRules } {
+    let b: [u8] = sql
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        if c == 32 || c == 10 || c == 9 || c == 13 { i += 1; continue }
+        let from = i
+        if c == 39 {
+            i += 1
+            while i < b.len() && b[i] != 39 { i += 1 }
+            if i >= b.len() || i + 1 < b.len() && b[i + 1] == 39 { fail BadRules { at: at.clone(), why: "bad string" } }
+            i += 1
+        } else if c == 45 && i + 2 < b.len() && b[i + 1] == 62 && b[i + 2] == 62 { i += 3
+        } else {
+            if word(c) { while i < b.len() && word(b[i]) { i += 1 } } else { i += 1 }
+        }
+        out.push(sql[from..i].clone())
+    }
+    out
+}
+
+struct Words { list: Vec<str>, at: u64, where: str }
+fn Words.peek(w: Words) -> str { if w.at < w.list.len() { w.list[w.at].clone() } else { "" } }
+fn Words.take(mut w: Words) -> str { let t = w.peek(); w.at += 1; t }
+fn Words.is(w: Words, word: str) -> bool { w.peek().upper() == word }
+fn Words.want(mut w: Words, word: str) fails { BadRules } { if !w.is(word) { fail BadRules { at: w.where.clone(), why: "expected $word, found `${w.peek()}`" } }; w.at += 1 }
+fn Words.name(mut w: Words) -> str fails { BadRules } {
+    let t = w.take()
+    let b: [u8] = t
+    if b.len() == 0 || !(b[0] >= 97 && b[0] <= 122 || b[0] >= 65 && b[0] <= 90 || b[0] == 95) { fail BadRules { at: w.where.clone(), why: "expected a name, found `$t`" } }
+    t
+}
+
+fn read_params(sql: str, at: str) -> Vec<Param> fails { BadRules } {
+    let w = Words { list: tokens(sql, at)?, at: 0, where: at.clone() }
+    w.want("SELECT")?
+    let out: Vec<Param> = []
+    loop {
+        let from = w.name()?
+        let source: Source = match from {
+            "request.user_id" => { w.want("(")?; w.want(")")?; .UserId }
+            "token_parameters.user_id" => .UserId
+            "request.parameters" | "request.jwt" => {
+                w.want("(")?
+                w.want(")")?
+                w.want("->>")?
+                let t = w.take()
+                if t.len() < 3 || !t.starts_with("'") { fail BadRules { at: at.clone(), why: "expected a quoted name after ->>" } }
+                let name: str = t[1..t.len() - 1].clone()
+                if from == "request.jwt" { .Token { name } } else { .Client { name } }
+            }
+            _ => fail BadRules { at: at.clone(), why: "`$from` isn't supported in a parameter query" }
+        }
+        w.want("AS")?
+        out.push(Param { name: w.name()?, source })
+        if w.peek() != "," { break }
+        w.at += 1
+        continue
+    }
+    if w.peek() != "" { fail BadRules { at: at.clone(), why: "`${w.peek()}` isn't supported in a parameter query" } }
+    out
+}
+
+fn read_query(sql: str, params: Vec<Param>, at: str) -> Query fails { BadRules } {
+    let w = Words { list: tokens(sql, at)?, at: 0, where: at.clone() }
+    w.want("SELECT")?
+    let q = Query { table: "", columns: [], tests: [] }
+    if w.peek() == "*" { w.at += 1 } else {
+        loop { q.columns.push(w.name()?); if w.peek() != "," { break }; w.at += 1; continue }
+        let has_id = false
+        for c in q.columns { if c == "id" { has_id = true } }
+        if !has_id { fail BadRules { at: at.clone(), why: "every query must select id" } }
+    }
+    w.want("FROM")?
+    q.table = w.name()?
+    if w.is("WHERE") {
+        w.at += 1
+        loop {
+            let (a, b): (str, str) = { let left = w.take(); w.want("=")?; (left, w.take()) }
+            // Either side may name the column.
+            let (column, value): (str, str) = if a.starts_with("bucket.") || a.starts_with("'") { (b, a) } else { (a, b) }
+            if value.starts_with("bucket.") {
+                let found: Option<u64> = .None
+                for i in 0..params.len() { if params[i].name == value[7..] { found = .Some(i) } }
+                match found { .Some(i) => q.tests.push(.IsParam { column, param: i }), .None => fail BadRules { at: at.clone(), why: "no parameter called `$value`" } }
+            } else {
+                let quoted = value.starts_with("'")
+                if !quoted && (try { let _ = std.num.parse_u64(value)?; false } catch { _ => true }) { fail BadRules { at: at.clone(), why: "`$value` isn't a constant or a bucket parameter" } }
+                q.tests.push(.Equals { column, value: if quoted { value[1..value.len() - 1].clone() } else { value } })
+            }
+            if !w.is("AND") { break }
+            w.at += 1
+            continue
+        }
+    }
+    if w.peek() != "" { fail BadRules { at: at.clone(), why: "`${w.peek()}` isn't supported in a data query" } }
+    // A parameter no test uses would put every row in every client's bucket.
+    for i in 0..params.len() {
+        let used = false
+        for t in q.tests { if t is .IsParam { param, .. } { if param == i { used = true } } }
+        if !used { fail BadRules { at: at.clone(), why: "doesn't filter by bucket.${params[i].name}" } }
+    }
+    q
+}
+
+fn lookup(m: Map<str, str>, key: str) -> Option<str> { try { .Some(m.get(key)?.clone()) } catch { std.NotFound { .. } => .None } }
+
+/// The buckets a client gets. A missing parameter means no bucket, never an unfiltered one.
+pub fn Rules.buckets_for(r: Rules, user: str, claims: Map<str, str>, client: Map<str, str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in r.definitions {
+        let values: Vec<str> = []
+        for p in d.params {
+            match p.source {
+                .UserId => values.push(user.clone())
+                .Client { name } => if lookup(client, name) is .Some(v) { values.push(v) }
+                .Token { name } => if lookup(claims, name) is .Some(v) { values.push(v) }
+            }
+        }
+        if values.len() == d.params.len() { out.push(bucket_name(d.name, values)) }
+    }
+    out
+}
+
+pub fn bucket_name(definition: str, values: Vec<str>) -> str { "$definition${std.json.encode(values)}" }
+
+/// Where a row goes: its bucket names. `cell` gives a column's text, or `.None` for SQL NULL.
+pub fn Definition.place(d: Definition, q: Query, names: Vec<str>, cells: Vec<Option<str>>) -> Option<str> {
+    let values: Vec<str> = []
+    for _ in d.params { values.push("") }
+    for t in q.tests {
+        let column: str = match t { .Equals { column, .. } => column.clone(), .IsParam { column, .. } => column.clone() }
+        let found: Option<str> = .None
+        for i in 0..names.len() { if names[i] == column { found = cells[i].clone() } }
+        let have = found ?? return .None
+        match t {
+            .Equals { value, .. } => if have != value { return .None }
+            .IsParam { param, .. } => values[param] = have
+        }
+    }
+    .Some(bucket_name(d.name, values))
+}
+
+pub fn Rules.parse(text: str) -> Rules fails { BadRules } {
+    let doc = yaml.parse(text) catch { e => fail BadRules { at: "sync rules", why: "$e" } }
+    let root = doc.root_id() ?? fail BadRules { at: "sync rules", why: "empty" }
+    let all = doc.get(root, "bucket_definitions") ?? fail BadRules { at: "sync rules", why: "needs bucket_definitions" }
+    let out: Vec<Definition> = []
+    for i in 0..doc.pair_count(all) {
+        let name = doc.as_str(doc.at(all, 2 * i) ?? break) ?? ""
+        let body = doc.at(all, 2 * i + 1) ?? break
+        for j in 0..doc.pair_count(body) {
+            let word = doc.as_str(doc.at(body, 2 * j) ?? break) ?? ""
+            if word != "parameters" && word != "data" && word != "priority" { fail BadRules { at: name, why: "`$word` isn't supported" } }
+        }
+        let params: Vec<Param> = []
+        if doc.get(body, "parameters") is .Some(p) { params = read_params(doc.as_str(p) ?? "", name)? }
+        let list = doc.get(body, "data") ?? fail BadRules { at: name, why: "needs data" }
+        let data: Vec<Query> = []
+        for j in 0..doc.child_count(list) { if doc.at(list, j) is .Some(q) { data.push(read_query(doc.as_str(q) ?? "", params, name)?) } }
+        if data.is_empty() { fail BadRules { at: name, why: "needs at least one data query" } }
+        out.push(Definition { name, params, data })
+    }
+    if out.is_empty() { fail BadRules { at: "sync rules", why: "needs at least one bucket definition" } }
+    Rules { definitions: out }
+}

@@ -1,0 +1,115 @@
+/// Postgres's logical replication messages (`pgoutput`, protocol version 1).
+namespace sync.core
+
+@derive(Eq, Show)
+pub struct Column { pub name: str, pub kind: u32, pub key: bool }
+@derive(Eq, Show)
+pub struct Relation { pub id: u32, pub name: str, pub columns: Vec<Column> }
+
+/// A cell: absent text is SQL NULL; `Unchanged` is a large value Postgres didn't resend.
+@derive(Eq, Show)
+pub enum Cell { Null, Unchanged, Text { value: str } }
+
+@derive(Eq, Show)
+pub enum Change {
+    Begin
+    Commit { end: u64 }
+    Relation { relation: Relation }
+    Insert { relation: u32, row: Vec<Cell> }
+    Update { relation: u32, old: Vec<Cell>, row: Vec<Cell> }
+    Delete { relation: u32, old: Vec<Cell> }
+    Truncate { relations: Vec<u32> }
+    Other
+}
+
+@derive(Eq, Show)
+pub struct Garbled { pub at: u64 }
+
+/// A checked cursor over untrusted bytes.
+struct Take { data: [u8], at: u64 }
+fn Take.byte(mut t: Take) -> u8 fails { Garbled } { if t.at >= t.data.len() { fail Garbled { at: t.at } }; let b = t.data[t.at]; t.at += 1; b }
+fn Take.word(mut t: Take, n: u64) -> u64 fails { Garbled } { let v: u64 = 0; for _ in 0..n { v = v << 8 | t.byte()?.to_u64() }; v }
+fn Take.text(mut t: Take, n: u64) -> str fails { Garbled } {
+    if n > t.data.len() - t.at { fail Garbled { at: t.at } }
+    let s = std.text.from_utf8_lossy(t.data[t.at..t.at + n])
+    t.at += n
+    s
+}
+fn Take.name(mut t: Take) -> str fails { Garbled } {
+    let end = std.bytes.find_byte(t.data, t.at, t.data.len(), 0)
+    if end >= t.data.len() { fail Garbled { at: t.at } }
+    let s = t.text(end - t.at)?
+    t.at += 1
+    s
+}
+fn Take.row(mut t: Take) -> Vec<Cell> fails { Garbled } {
+    let n = t.word(2)?
+    let out: Vec<Cell> = []
+    for _ in 0..n {
+        match t.byte()? {
+            110 => out.push(.Null)
+            117 => out.push(.Unchanged)
+            116 => { let size = t.word(4)?; out.push(.Text { value: t.text(size)? }) }
+            _ => fail Garbled { at: t.at }
+        }
+    }
+    out
+}
+
+pub fn read_change(data: [u8]) -> Change fails { Garbled } {
+    let t = Take { data, at: 0 }
+    match t.byte()? {
+        66 => .Begin
+        67 => { let _ = t.byte()?; let _ = t.word(8)?; .Commit { end: t.word(8)? } }
+        82 => {
+            let id = t.word(4)?.to_u32()
+            let _ = t.name()?
+            let name = t.name()?
+            let _ = t.byte()?
+            let columns: Vec<Column> = []
+            for _ in 0..t.word(2)? {
+                let key = t.byte()? & 1 == 1
+                let column = t.name()?
+                let kind = t.word(4)?.to_u32()
+                let _ = t.word(4)?
+                columns.push(Column { name: column, kind, key })
+            }
+            .Relation { relation: Relation { id, name, columns } }
+        }
+        73 => { let relation = t.word(4)?.to_u32(); let _ = t.byte()?; .Insert { relation, row: t.row()? } }
+        85 => {
+            let relation = t.word(4)?.to_u32()
+            let old: Vec<Cell> = []
+            let mark = t.byte()?
+            if mark == 75 || mark == 79 { old = t.row()?; mark = t.byte()? }
+            if mark != 78 { fail Garbled { at: t.at } }
+            .Update { relation, old, row: t.row()? }
+        }
+        68 => { let relation = t.word(4)?.to_u32(); let _ = t.byte()?; .Delete { relation, old: t.row()? } }
+        84 => { let n = t.word(4)?; let _ = t.byte()?; let ids: Vec<u32> = []; for _ in 0..n { ids.push(t.word(4)?.to_u32()) }; .Truncate { relations: ids } }
+        _ => .Other
+    }
+}
+
+/// A row as SQLite will hold it: JSON with numbers for numbers and 0 or 1 for booleans.
+pub fn row_json(columns: Vec<Column>, cells: Vec<Option<str>>, wanted: Vec<str>) -> str {
+    let out: str = "{"
+    for i in 0..std.num.min(columns.len(), cells.len()) {
+        let c = columns[i]
+        if wanted.len() > 0 { let keep = false; for w in wanted { if w == c.name { keep = true } }; if !keep { continue } }
+        if out.len() > 1 { out.push(",") }
+        out.push(std.json.encode(c.name))
+        out.push(":")
+        match cells[i] {
+            .None => out.push("null")
+            .Some(v) => match c.kind {
+                16 => out.push(if v == "t" { "1" } else { "0" })
+                20 | 21 | 23 | 26 => out.push(v)
+                700 | 701 => if v == "NaN" || v.ends_with("Infinity") { out.push(std.json.encode(v)) } else { out.push(v) }
+                _ => out.push(std.json.encode(v))
+            }
+        }
+    }
+    out.push("}")
+    out
+}

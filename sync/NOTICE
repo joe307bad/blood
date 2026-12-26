@@ -1,0 +1,8 @@
+Sync is a port of PowerSync to Blood. It implements the sync protocol, bucket and checksum rules of
+the PowerSync Service (https://github.com/powersync-ja/powersync-service) and the client tables of
+powersync-sqlite-core (https://github.com/powersync-ja/powersync-sqlite-core), both Copyright
+Journey Mobile, Inc. and licensed under the Apache License 2.0 (see LICENSE).
+
+What changed: everything is rewritten in Blood; buckets are kept in memory as ready-to-send text
+instead of in a database; only a subset of sync rules is supported (see README.md).
+"PowerSync" is a name of Journey Mobile, Inc. This project is not affiliated with it.

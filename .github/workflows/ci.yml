@@ -49,7 +49,7 @@ jobs:
           garden import docs/records/*.json && garden list
           for look in light dark; do
             [ $look = dark ] && defaults write -g AppleInterfaceStyle Dark
-            plasma-window Garden open -n -a target/Garden.app; sleep 3
+            plasma-window Garden open -n -a target/Garden.app || { sh plasma/why.sh; exit 1; }; sleep 3
             screencapture -x "shots/garden-mac-$look.png"; pkill -x Garden; sleep 1
           done
           defaults delete -g AppleInterfaceStyle
