@@ -58,9 +58,10 @@ pub fn audit(this: Obj) -> Vec<str> needs { Kit } {
     let a = Audit {}
     let width = Kit.bounds(page).width
     if Kit.attached(top, Kit.sel(c"plasmaBody")) is .Some(scroll) {
-        // The scroll view also holds UIKit's own decorations. What Plasma drew is all in one stack.
+        // The scroll view also holds UIKit's own decorations. What Plasma drew is all in one stack, or in the
+        // rows of a table.
         let inside = Kit.subviews(scroll)
-        for i in 0..Kit.count(inside) { let v = Kit.at(inside, i); if Kit.is_kind(v, class(c"UIStackView")) { inspect(v, "", width, mut a) } }
+        for i in 0..Kit.count(inside) { let v = Kit.at(inside, i); if Kit.is_kind(v, class(c"UIStackView")) || Kit.is_kind(v, class(c"UITableViewCell")) { inspect(v, "", width, mut a) } }
     } else { inspect(page, "", width, mut a) }
     if a.texts == 0 { a.problems.push("there was nothing to check, ${Kit.count(Kit.roots(nav))} screens deep") }
     a.problems

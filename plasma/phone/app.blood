@@ -27,6 +27,9 @@ pub fn keep_fresh(this: Obj, m: plasma.Msg) needs { Kit } { Kit.attach(this, Kit
 /// Has the app told `m`, as if it had been pressed, as soon as it is idle.
 pub fn soon(this: Obj, m: plasma.Msg) needs { Kit } { Kit.later(this, Kit.sel(c"plasmaPress:"), packed(m), 0.0) }
 
+/// Has the app told `m`, as if it had been pressed, in so many seconds.
+pub fn later(this: Obj, m: plasma.Msg, seconds: f64) needs { Kit } { Kit.later(this, Kit.sel(c"plasmaPress:"), packed(m), seconds) }
+
 /// The app's callbacks: a window is ready, something was pressed, a place was chosen, and a link
 /// to the app was opened while it ran.
 pub struct Callbacks { pub linked: std.ffi.CFn<fn(Obj, Sel, Obj, Obj)>, pub opened: std.ffi.CFn<fn(Obj, Sel, Obj, Obj, Obj)>, pub pressed: std.ffi.CFn<fn(Obj, Sel, Obj)>, pub chosen: std.ffi.CFn<fn(Obj, Sel, Obj, Obj)> }
