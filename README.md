@@ -6,9 +6,10 @@ Building native Apple apps and rethinking containers from the ground up in [Bloo
 |---|---|---|---|
 | 1 | **Plasma** | A Blood package for native iOS and macOS apps with Liquid Glass, where Apple's Human Interface Guidelines are enforced by the compiler | [`plasma/`](plasma/README.md) |
 | 2 | **Garden** | Our software factory: a native Mac and iOS app, built with Plasma, that verifies the end-to-end behavior and performance of whatever we're building against guardrails we set | [`garden/`](garden/README.md) |
-| 3 | **Vessel** | Docker, rewritten in Blood | [`vessel/`](vessel/README.md) |
-| 4 | **Marrow** | BurmillaOS, rewritten in Blood with a focus on performance | [`marrow/`](marrow/README.md) |
-| 5 | **Bank** | A container registry (optional) | [`bank/`](bank/README.md) |
+| 3 | **Sync** | A Blood port of PowerSync: offline-first sync between local SQLite databases and a shared Postgres. Garden uses it to sync a team of instances | [`sync/`](sync/README.md) |
+| 4 | **Vessel** | Docker, rewritten in Blood | [`vessel/`](vessel/README.md) |
+| 5 | **Marrow** | BurmillaOS, rewritten in Blood with a focus on performance | [`marrow/`](marrow/README.md) |
+| 6 | **Bank** | A container registry (optional) | [`bank/`](bank/README.md) |
 
 Why the names: **plasma** is the clear, translucent part of blood, like Liquid Glass. A **garden** is many different plants tended into one healthy whole, as good software is many parts tested and tuned together. A **vessel** carries blood, the way a container carries a process. **Marrow** is where blood is made: the base of the system that everything else grows from. A blood **bank** stores blood until it's needed, the way a registry stores images.
 
@@ -131,6 +132,7 @@ Every part of this workspace that can run on Linux is built and run as an OCI co
 | Vessel | `vessel` | The CLI and runtime (privileged, to create containers) |
 | Marrow | `marrow-build` | Builds the boot image; boot tests run in QEMU inside a container |
 | Bank | `bank` | The registry |
+| Sync service, Garden backend, Postgres | `sync`, `garden-backend`, `postgres` | The team hub that Garden instances sync through |
 
 **Small, reproducible images.** Blood builds static Linux binaries against musl, so release images are `FROM scratch` with one binary in them: no shell, no package manager, nothing to patch. Builds run inside `blood-toolchain`, so a laptop and CI produce the same image.
 
@@ -170,12 +172,14 @@ Each phase ends with something that works on its own and can be measured.
 - [ ] Built-in load generator with open-loop schedules, so slow responses can't hide in the results
 - [ ] Guardrails: a release is ready only when every guardrail holds; history, flaky-test detection, one-click replay of failures
 - [ ] The shared `store` package, and immutable run records recording what ran, the result, and where and how it ran
-- [ ] `garden.sync`: many Garden instances on different machines share run records with each other, with no central server required
+- [ ] **Sync**, the PowerSync port (see [`sync/README.md`](sync/README.md)): client on `bsqlite`, sync rules, Postgres logical replication, the sync service
+- [ ] Team sync for Garden: every instance works offline and syncs through a team Postgres
 - [ ] Garden for macOS on Plasma
 - [ ] Plasma's iOS renderer, then the Garden iOS companion (status, notifications, approvals)
 - [ ] Every QA job runs in a container, except the Apple app builds and simulator tests
 - [ ] **Milestone:** Garden verifies its own releases and Plasma's
-- [ ] **Milestone:** two developer machines and a dedicated benchmark machine share results, and release gates count performance only from the benchmark machine
+- [ ] **Milestone:** two developer machines and a dedicated benchmark machine share results through Sync and Postgres, one after days offline, and release gates count performance only from the benchmark machine
+- [ ] **Measure:** Sync benchmarked in Garden against the official PowerSync service
 - [ ] **Milestone:** a sample non-Blood product (a small online store with an API) verified end to end with guardrails, proving Garden isn't tied to this workspace
 - [ ] **Measure:** Garden passes `plasma.hig.audit` on Mac, iPhone and iPad
 
