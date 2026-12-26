@@ -1,6 +1,6 @@
 name: ci
 on:
-  push: { branches: [main, mvp] }
+  push: { branches: [main] }
   pull_request: { branches: [main] }
   workflow_dispatch:
 concurrency: { group: "ci-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }

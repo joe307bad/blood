@@ -36,13 +36,8 @@ fn inspect(v: Obj, inside_of: str, width: f64, mut a: Audit) needs { Kit } {
         if name == "" { a.problems.push("a control has no name for VoiceOver") }
         return
     }
-    // A scroll view also holds UIKit's own decorations. What Plasma drew is all in one stack.
-    let page = Kit.is_kind(v, class(c"UIScrollView")) && !Kit.is_kind(v, class(c"UITableView"))
     let inside = Kit.subviews(v)
-    for i in 0..Kit.count(inside) {
-        let child = Kit.at(inside, i)
-        if !page || Kit.is_kind(child, class(c"UIStackView")) { inspect(child, path, width, mut a) }
-    }
+    for i in 0..Kit.count(inside) { inspect(Kit.at(inside, i), path, width, mut a) }
 }
 
 /// Audits the screen on top, when launched with `-PlasmaAudit 1`, and answers a line to print.
@@ -52,10 +47,17 @@ pub fn audit(this: Obj) -> Option<str> needs { Kit } {
     let nav = Kit.attached(this, Kit.sel(c"plasmaNavigation")) ?? return .None
     let w = Kit.attached(this, Kit.sel(c"plasmaWindow")) ?? return .None
     Kit.lay_out(w)
-    let page = Kit.view(Kit.top_controller(nav))
+    let top = Kit.top_controller(nav)
+    let page = Kit.view(top)
     Kit.lay_out(page)
     let a = Audit {}
-    inspect(page, "", Kit.bounds(page).width, mut a)
+    let width = Kit.bounds(page).width
+    if Kit.attached(top, Kit.sel(c"plasmaBody")) is .Some(scroll) {
+        // The scroll view also holds UIKit's own decorations. What Plasma drew is all in one stack.
+        let inside = Kit.subviews(scroll)
+        for i in 0..Kit.count(inside) { let v = Kit.at(inside, i); if Kit.is_kind(v, class(c"UIStackView")) { inspect(v, "", width, mut a) } }
+    } else { inspect(page, "", width, mut a) }
+    if a.texts == 0 { a.problems.push("there was nothing to check") }
     let out = "audit: ${a.texts} texts, ${a.controls} controls, ${a.problems.len()} problems"
     for p in a.problems { out.push("\naudit: $p") }
     .Some(out)
