@@ -13,6 +13,7 @@ pub struct Wires {
     gate: i32 = -1
     /// Where the pty master goes.
     console: i32 = -1
+    own_tty: bool = false
 }
 
 pub const READY: u8 = 1
@@ -174,6 +175,7 @@ pub fn child(c: oci.Config, l: oci.Linux, p: oci.Process, own: Privileges, bundl
     if wires.go >= 0 { wait_for_close(wires.go)? }
     if flags & sys.CLONE_NEWUSER != 0 { sys.Kernel.set_user(0, 0, []) catch { e => fail at("become root", "", e) } }
     sys.Kernel.setsid() catch { e => fail at("setsid", "", e) }
+    if wires.own_tty { let _ = sys.Kernel.ioctl(0, sys.TIOCSCTTY, 1) catch { e => fail at("take the terminal", "", e) } }
     join_namespaces(l)?
     // Made here and not by clone3, so the namespace's root is the cgroup we were born into.
     if flags & sys.CLONE_NEWCGROUP != 0 { sys.Kernel.unshare(sys.CLONE_NEWCGROUP) catch { e => fail at("cgroup namespace", "", e) } }

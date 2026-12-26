@@ -82,6 +82,10 @@ pub shareable service Kernel {
     fn pipe() -> (i32, i32) fails { std.os.Errno }
     fn socketpair() -> (i32, i32) fails { std.os.Errno }
     fn socket(domain: u64, kind: u64, protocol: u64) -> i32 fails { std.os.Errno }
+    /// `address` is a `struct sockaddr` as bytes, here and in `connect`.
+    fn bind(socket: i32, address: [u8]) fails { std.os.Errno }
+    fn connect(socket: i32, address: [u8]) fails { std.os.Errno }
+    fn set_option(socket: i32, level: u64, name: u64, value: [u8]) fails { std.os.Errno }
     fn connect_unix(path: str) -> i32 fails { std.os.Errno }
     /// Sends `fd` over the unix socket `socket`, with `name` as the message.
     fn send_fd(socket: i32, fd: i32, name: str) fails { std.os.Errno }
@@ -95,6 +99,8 @@ pub shareable service Kernel {
     fn ioctl(fd: i32, request: u64, arg: u64) -> i32 fails { std.os.Errno }
     /// `ioctl` with a buffer argument, read and written in place.
     fn ioctl_buf(fd: i32, request: u64, mut buf: std.bytes.Bytes) fails { std.os.Errno }
+    /// Sets the machine's clock, in time since 1970.
+    fn set_clock(seconds: i64, nanos: i64) fails { std.os.Errno }
     fn sync()
     fn reboot(command: u32) fails { std.os.Errno }
     /// Loads the kernel module open as `fd`.

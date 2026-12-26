@@ -10,7 +10,7 @@ for f in "$root"/plasma/refusals/*.blood; do
   n=$(basename "$f" .blood)
   { echo "namespace app"; grep -v '^//!' "$f"; } > "$tmp/app/case.blood"
   out=$(cd "$tmp" && blood check app 2>&1); rc=$?
-  why=$(echo "$out" | sed -n 's/^\[[a-z]*\] \(rejected\|unsupported\) \([a-z_ ]*\):.*/\2/p' | head -1)
+  why=$(echo "$out" | sed -nE 's/^\[[a-z]*\] (rejected|unsupported) ([a-z_ ]*):.*/\2/p' | head -1)
   if [ "$n" = control ]; then [ $rc = 0 ] && echo "ok       control compiles" || { echo "WRONG    control was refused: $out"; bad=1; }
   elif [ $rc != 0 ] && [ -n "$why" ]; then echo "refused  $n ($why)"
   else echo "WRONG    $n compiled"; bad=1; fi

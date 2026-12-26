@@ -1,0 +1,173 @@
+namespace marrow.init
+
+const LEAVE_OFF: u32 = 0x4321fedc
+const LEAVE_AGAIN: u32 = 0x1234567
+
+fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+/// To the kernel's log, so it is on the console and in order with the kernel's own lines.
+fn say(text: str) needs { sys.Kernel } { sys.write_control("/dev/kmsg", "<5>marrow: $text\n") ?? () }
+
+/// Points standard input, output and error at `path`, for the container about to start.
+fn aim(input: str, output: str) needs { sys.Kernel } fails { runtime.Error } {
+    let from = sys.Kernel.open(sys.AT_FDCWD, input, sys.O_RDWR | sys.O_NOCTTY | sys.O_CLOEXEC, 0) catch { e => fail runtime.Error { step: "open", subject: input.clone(), reason: "error ${e.code}" } }
+    defer if from > 2 { sys.Kernel.close(from) }
+    let to = sys.Kernel.open(sys.AT_FDCWD, output, sys.O_RDWR | sys.O_NOCTTY | sys.O_CREAT | sys.O_APPEND | sys.O_CLOEXEC, 0o640) catch { e => fail runtime.Error { step: "open", subject: output.clone(), reason: "error ${e.code}" } }
+    defer if to > 2 { sys.Kernel.close(to) }
+    for (fd, i) in [(from, 0i32), (to, 1), (to, 2)] { sys.Kernel.dup_to(fd, i) catch { e => fail runtime.Error { step: "aim", subject: output.clone(), reason: "error ${e.code}" } } }
+}
+
+/// The kernel's console, such as `/dev/ttyS0`: `/dev/console` itself can't be anyone's terminal.
+fn console() -> str needs { sys.Kernel } {
+    let all = std.text.from_utf8_lossy(sys.read_file("/sys/class/tty/console/active") ?? std.bytes.Bytes.new()).trim().split(" ")
+    let last = all.pop() ?? ""
+    if last == "" { "/dev/console" } else { "/dev/$last" }
+}
+
+/// The container for a service: Docker's defaults with only the capabilities it names, or, for a
+/// trusted one, the machine as it is.
+fn config(s: marrow.core.Service, root: str) -> oci.Config {
+    let c = oci.Config.standard(s.name, root)
+    let caps: Vec<str> = if s.trusted { oci.all_capabilities() } else { s.caps.clone() }
+    let env: Vec<str> = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "TERM=linux"]
+    c.process = .Some(oci.Process { args: s.run.clone(), env, no_new_privileges: !s.trusted, capabilities: .Some(oci.Capabilities { bounding: caps.clone(), effective: caps.clone(), permitted: caps }) })
+    c.hostname = ""
+    let l = c.linux ?? oci.Linux {}
+    l.cgroups_path = "/marrow/${s.name}"
+    let spaces: Vec<oci.Namespace> = []
+    let own: Vec<str> = if s.trusted { ["mount"] } else { ["pid", "ipc", "mount", "cgroup"] }
+    for kind in own { spaces.push(oci.Namespace { kind: kind.clone() }) }
+    l.namespaces = spaces
+    if s.trusted {
+        l.seccomp = .None
+        l.resources = .None
+        l.masked_paths = []
+        l.readonly_paths = []
+        c.mounts = [oci.bind("/proc", "/proc", false), oci.bind("/sys", "/sys", false), oci.bind("/dev", "/dev", false)]
+    }
+    // Setting the clock is refused by default; a service that has the right to may.
+    if s.caps.contains("CAP_SYS_TIME") { l.seccomp = .None }
+    c.linux = .Some(l)
+    for m in s.mounts {
+        let parts = m.split(":")
+        if parts.len() >= 2 { c.mounts.push(oci.bind(parts[0], parts[1], parts.len() == 3 && parts[2] == "ro")) }
+    }
+    c
+}
+
+fn start(s: marrow.core.Service, tty: str) -> runtime.Container needs { sys.Kernel, std.sys.Clock } fails { runtime.Error } {
+    let dir = "/run/marrow/${s.name}"
+    let root = "$dir/root"
+    for d in ["$dir/work", "$dir/upper", root.clone()] { sys.mkdir_all(d, 0o755) catch { e => fail runtime.Error { step: "create", subject: d.clone(), reason: "error ${e.code}" } } }
+    // A fresh layer over the read-only image, unless one is there from before a restart.
+    if (sys.list_dir(root) ?? []).is_empty() {
+        sys.Kernel.mount("overlay", root, "overlay", 0, "lowerdir=/services/${s.image},upperdir=$dir/upper,workdir=$dir/work") catch { e => fail runtime.Error { step: "mount", subject: root, reason: "error ${e.code}" } }
+    }
+    let on_tty = s.tty != ""
+    let out = if s.tty == "console" { tty.clone() } else if on_tty { s.tty.clone() } else { "/run/log/${s.name}.log" }
+    aim(if on_tty { out } else { "/dev/null" }, out)?
+    defer { aim("/dev/null", "/dev/null") ?? () }
+    let c = config(s, root)
+    let text = std.bytes.Bytes.new()
+    text.push_str(std.json.encode(c))
+    runtime.launch(c, runtime.Launch { id: s.name.clone(), bundle: dir, root: "/run/vessel-system", now_ms: std.sys.Clock.wall().ns.to_u64() / 1_000_000, own_tty: on_tty, config: text })?
+}
+
+/// One running service: the first process of its container, and what to clean up afterwards.
+linear struct Live { service: u64, container: runtime.Container }
+
+fn take(mut all: Vec<Live>, pid: i32) -> Option<Live> {
+    for i in 0..all.len() { if all[i].container.pid_of() == pid { return .Some(all.swap_remove(i) catch { std.NotFound { .. } => return .None }) } }
+    .None
+}
+
+fn pid_of(all: Vec<Live>, service: u64) -> i32 {
+    for i in 0..all.len() { if all[i].service == service { return all[i].container.pid_of() } }
+    0
+}
+
+/// Runs the machine until it is told to stop; answers how to leave.
+fn run(services: Vec<marrow.core.Service>, signals: i32) -> u32 needs { sys.Kernel, std.sys.Clock } {
+    let s = marrow.core.Supervisor.new(services)
+    let tty = console()
+    let live: Vec<Live> = []
+    let how = LEAVE_OFF
+    let done = false
+    while !done {
+        for a in s.step(now_ms()) {
+            match a {
+                .Start { service } => {
+                    let name = services[service].name.clone()
+                    try { let c = start(services[service], tty)?; live.push(Live { service, container: move c }) } catch {
+                        e => { say("$name: ${e.text()}"); s.ended(service, 255, now_ms()) }
+                    }
+                }
+                .Stop { service } => sys.Kernel.kill(pid_of(live, service), sys.SIGTERM) ?? ()
+                .Kill { service } => sys.Kernel.kill(pid_of(live, service), sys.SIGKILL) ?? ()
+                .Leave => done = true
+            }
+        }
+        if done { break }
+        // Every ended process on the machine comes here: services, and orphans of theirs.
+        let reaped = false
+        while true {
+            let seen = sys.Kernel.wait(-1, false) catch { _ => break }
+            let pid = match seen { .Exited { pid, .. } => pid, .Killed { pid, .. } => pid, .StillRunning => break }
+            reaped = true
+            match take(mut live, pid) {
+                .Some(one) => {
+                    let Live { service, container } = move one
+                    container.destroy()
+                    let code = runtime.status_code(seen)
+                    if code != 0 { say("${services[service].name} ended with $code") }
+                    s.ended(service, code, now_ms())
+                }
+                .None => ()
+            }
+        }
+        if reaped { continue }
+        let wait: i32 = match s.next_time() { .Some(t) => { let now = now_ms(); if t > now { std.num.min(t - now, 60000).to_i32() } else { 0 } }, .None => -1 }
+        let fds: Vec<sys.PollFd> = [sys.PollFd { fd: signals, events: sys.POLLIN }]
+        if (sys.Kernel.poll(mut fds, wait) ?? 0) == 0 { continue }
+        let info = std.bytes.Bytes.with_capacity(128)
+        let _ = sys.Kernel.read(signals, mut info, 128) ?? 0
+        if info.len() < 128 { continue }
+        let number = std.bytes.load_u32_le(info, 0).to_i32()
+        // busybox's `poweroff`, `halt` and `reboot` ask this way; Ctrl-Alt-Del is SIGINT.
+        if number == sys.SIGCHLD { continue }
+        how = if number == sys.SIGTERM || number == sys.SIGINT { LEAVE_AGAIN } else { LEAVE_OFF }
+        for a in s.leave(now_ms()) { if a is .Stop { service } { sys.Kernel.kill(pid_of(live, service), sys.SIGTERM) ?? () } }
+    }
+    for one in move live { let Live { container, .. } = move one; container.destroy() }
+    how
+}
+
+fn boot() -> u32 needs { sys.Kernel, std.sys.Clock } fails { Stop } {
+    if sys.exists("/etc/services.toml") == false { enter_system()? }
+    make_places()?
+    sys.Kernel.reboot(0) ?? ()
+    sys.Kernel.set_hostname("marrow") ?? ()
+    let lo = sys.Kernel.socket(2, 2, 0) catch { e => fail at("open a socket", e) }
+    let up = std.bytes.Bytes.with_capacity(40)
+    up.push_str("lo")
+    up.resize(40, 0)
+    up.put_u16_le(16, 0x41)
+    sys.Kernel.ioctl_buf(lo, 0x8914, mut up) ?? ()
+    sys.Kernel.close(lo)
+    let signals = sys.Kernel.signal_fd([sys.SIGCHLD, sys.SIGTERM, sys.SIGINT, sys.SIGUSR1, sys.SIGUSR2]) catch { e => fail at("watch signals", e) }
+    let text = sys.read_file("/etc/services.toml") catch { e => fail at("read services.toml", e) }
+    let services = marrow.core.parse(std.text.from_utf8_lossy(text)) catch { e => fail Stop { why: e.text() } }
+    run(services, signals)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sys.Host } {
+        if sys.Kernel.getpid() != 1 { std.sys.Stdio.eprintln("marrow-init runs as the first program of a machine"); return 2 }
+        let how = try { boot()? } catch { e => { say("can't start: ${e.why}"); std.sys.Stdio.eprintln("marrow: can't start: ${e.why}"); LEAVE_OFF } }
+        sys.Kernel.sync()
+        sys.Kernel.umount("/var", sys.MNT_DETACH) ?? ()
+        sys.Kernel.sync()
+        sys.Kernel.reboot(how) ?? ()
+        0
+    }
+}

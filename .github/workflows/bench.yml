@@ -1,0 +1,38 @@
+name: bench
+# Garden's gates for the Linux products, each against its rivals on this machine.
+on:
+  push:
+    branches: [main, mvp]
+    paths: ["marrow/**", "sync/**", "vessel/**", "runtime/**", "sys/**", "oci/**", "garden/core/**", ".github/workflows/bench.yml"]
+  workflow_dispatch:
+concurrency: { group: "bench-${{ github.ref_name }}", cancel-in-progress: true }
+permissions: { contents: read }
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { product: [vessel, sync, marrow] }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          docker build -q -t blood-toolchain toolchain
+          docker run --rm -v "$PWD:/src" -e HOME=/tmp blood-toolchain sh -euc '
+            git config --global --add safe.directory /src
+            blood pkg fetch
+            mkdir -p target
+            for p in garden.cli:garden vessel.cli:vessel vessel.runc:vessel-runc sync.service:sync-service sync.load:sync-load marrow.init:marrow-init marrow.net:marrow-net marrow.watch:marrow-watch; do
+              blood build "${p%:*}.main" --target x86_64-unknown-linux-musl -o "target/${p#*:}"
+            done'
+          sudo chown -R "$USER" target
+      - name: Verify against the rivals
+        env: { GARDEN_INSTANCE: github-ubuntu-24.04, CPUS: "4" }
+        run: |
+          [ ! -e /dev/kvm ] || sudo chmod 666 /dev/kvm
+          sh ${{ matrix.product }}/bench.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "record-${{ matrix.product }}", path: target/records }

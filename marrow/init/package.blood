@@ -1,0 +1,9 @@
+/// `marrow-init`: PID 1. Mounts the system, then runs every service as a container with Vessel's
+/// runtime, linked in.
+Package {
+    name: "marrow.init"
+    src: "."
+    entry: "marrow.init.main"
+    caps: [.Clock, .Env, .Stdio]
+    deps: [Dep { name: "sys", allow_ffi: true }, Dep { name: "oci" }, Dep { name: "runtime" }, Dep { name: "marrow.core" }]
+}

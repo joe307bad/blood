@@ -1,0 +1,30 @@
+# What runs on the machine. Every service is a container, started by marrow-init.
+[[service]]
+name = "console"
+run = ["/bin/sh", "-l"]
+trusted = true
+tty = "console"
+mounts = ["/var:/var", "/run:/run"]
+
+[[service]]
+name = "network"
+run = ["/marrow-net", "up"]
+keep = "once"
+caps = ["CAP_NET_ADMIN", "CAP_NET_RAW", "CAP_NET_BIND_SERVICE"]
+mounts = ["/run/net:/run/net"]
+
+[[service]]
+name = "lease"
+image = "network"
+run = ["/marrow-net", "keep"]
+after = ["network"]
+caps = ["CAP_NET_ADMIN", "CAP_NET_RAW", "CAP_NET_BIND_SERVICE"]
+mounts = ["/run/net:/run/net"]
+
+[[service]]
+name = "time"
+image = "network"
+run = ["/marrow-net", "time", "pool.ntp.org"]
+after = ["network"]
+caps = ["CAP_SYS_TIME"]
+mounts = ["/run/net:/run/net:ro"]

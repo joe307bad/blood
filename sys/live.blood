@@ -21,6 +21,7 @@ priv shareable extern service Raw {
     fn fd_path_in(nr: i64, ...fd: i64, @ptr p: [u8], @ptr data: [u8], len: u64, flags: u64) -> i64 fails { std.os.Errno } = "syscall"
     fn at_path_out(nr: i64, ...at: i64, @ptr p: [u8], @ptr mut data: [u8], a: u64) -> i64 fails { std.os.Errno } = "syscall"
     fn ints_in(nr: i64, ...a: u64, b: u64, @ptr data: [u8], c: u64, d: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn ints3_in(nr: i64, ...a: u64, b: u64, c: u64, @ptr data: [u8], len: u64) -> i64 fails { std.os.Errno } = "syscall"
     fn ints_out(nr: i64, ...a: u64, b: u64, @ptr mut data: [u8], c: u64) -> i64 fails { std.os.Errno } = "syscall"
     fn ints_triple_out(nr: i64, ...a: u64, b: u64, c: u64, @ptr mut data: [u8]) -> i64 fails { std.os.Errno } = "syscall"
     fn out_ints(nr: i64, ...@ptr mut data: [u8], a: u64, b: u64) -> i64 fails { std.os.Errno } = "syscall"
@@ -249,6 +250,9 @@ pub layer Kernel.Live: Kernel needs { Raw } {
         (std.bytes.load_u32_le(fds, 0).to_i32(), std.bytes.load_u32_le(fds, 4).to_i32())
     }
     fn socket(domain: u64, kind: u64, protocol: u64) -> i32 fails { std.os.Errno } { Raw.ints(41, domain, kind | 0x80000, protocol, 0, 0)?.to_i32() }
+    fn bind(socket: i32, address: [u8]) fails { std.os.Errno } { let _ = Raw.buf_in(49, at(socket), address, address.len(), 0, 0)? }
+    fn connect(socket: i32, address: [u8]) fails { std.os.Errno } { let _ = Raw.buf_in(42, at(socket), address, address.len(), 0, 0)? }
+    fn set_option(socket: i32, level: u64, name: u64, value: [u8]) fails { std.os.Errno } { let _ = Raw.ints3_in(54, socket.to_u64(), level, name, value, value.len())? }
     fn connect_unix(path: str) -> i32 fails { std.os.Errno } {
         if path.len() > 107 { fail std.os.Errno { code: 36 } }
         let fd = Raw.ints(41, 1, 0x80001, 0, 0, 0)?
@@ -322,6 +326,12 @@ pub layer Kernel.Live: Kernel needs { Raw } {
     fn ioctl_buf(fd: i32, request: u64, mut buf: std.bytes.Bytes) fails { std.os.Errno } {
         let n = buf.len()
         let _ = Raw.ints_out(16, fd.to_u64(), request, mut buf.slice_mut(0, n), 0)?
+    }
+    fn set_clock(seconds: i64, nanos: i64) fails { std.os.Errno } {
+        let t = std.bytes.Bytes.with_capacity(16)
+        t.push_u64_le(seconds.to_u64())
+        t.push_u64_le(nanos.to_u64())
+        let _ = Raw.buf_in(227, 0, t, 0, 0, 0)?
     }
     fn sync() { let _ = Raw.ints(162, 0, 0, 0, 0, 0) ?? 0 }
     fn reboot(command: u32) fails { std.os.Errno } { let _ = Raw.ints(169, 0xfee1dead, 672274793, command.to_u64(), 0, 0)? }

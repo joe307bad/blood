@@ -35,3 +35,5 @@ pub fn rlimit_number(name: str) -> u64 fails { Unsupported } {
     for i in 0..16u64 { if RLIMITS[i] == name { return i } }
     fail Unsupported { what: "rlimit", value: name.clone() }
 }
+
+pub fn all_capabilities() -> Vec<str> { let out: Vec<str> = []; for c in CAPABILITIES { out.push(c.clone()) }; out }

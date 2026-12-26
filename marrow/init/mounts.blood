@@ -1,0 +1,47 @@
+/// From the kernel's first program to a system with its folders in place.
+namespace marrow.init
+
+@derive(Eq, Show)
+pub struct Stop { pub why: str }
+
+fn at(step: str, e: std.os.Errno) -> Stop { Stop { why: "$step: error ${e.code}" } }
+
+fn mount(source: str, target: str, kind: str, flags: u64, data: str) needs { sys.Kernel } fails { Stop } {
+    sys.Kernel.mount(source, target, kind, flags, data) catch { e => fail at("mount $target", e) }
+}
+
+/// Goes from the initramfs, which holds only this program, to the read-only system image.
+pub fn enter_system() needs { sys.Kernel, std.sys.Clock } fails { Stop } {
+    for d in ["/dev", "/proc", "/sys", "/system"] { sys.mkdir_all(d, 0o755) catch { e => fail at("create $d", e) } }
+    // The kernel may have mounted /dev itself.
+    if !sys.exists("/dev/null") { mount("dev", "/dev", "devtmpfs", sys.MS_NOSUID, "mode=755")? }
+    let from = std.sys.Clock.now()
+    while !sys.exists("/dev/vda") {
+        if std.sys.Clock.now() - from > 10_000_000_000 { fail Stop { why: "no system disk at /dev/vda" } }
+        let none: Vec<sys.PollFd> = []
+        let _ = sys.Kernel.poll(mut none, 1) ?? 0
+    }
+    mount("/dev/vda", "/system", "squashfs", sys.MS_RDONLY, "")?
+    mount("proc", "/system/proc", "proc", sys.MS_NOSUID | sys.MS_NODEV | sys.MS_NOEXEC, "")?
+    mount("sys", "/system/sys", "sysfs", sys.MS_NOSUID | sys.MS_NODEV | sys.MS_NOEXEC, "")?
+    mount("/dev", "/system/dev", "", sys.MS_MOVE, "")?
+    // The initramfs can't be unmounted or pivoted away from, so the new root is moved over it.
+    sys.Kernel.chdir("/system") catch { e => fail at("enter the system", e) }
+    mount(".", "/", "", sys.MS_MOVE, "")?
+    sys.Kernel.chroot(".") catch { e => fail at("enter the system", e) }
+    sys.Kernel.chdir("/") catch { e => fail at("enter the system", e) }
+}
+
+/// The folders that can be written: `/run` in memory, `/var` on the second disk if there is one.
+pub fn make_places() needs { sys.Kernel } fails { Stop } {
+    mount("cgroup", "/sys/fs/cgroup", "cgroup2", sys.MS_NOSUID | sys.MS_NODEV | sys.MS_NOEXEC, "nsdelegate")?
+    mount("run", "/run", "tmpfs", sys.MS_NOSUID | sys.MS_NODEV, "mode=755")?
+    for d in ["/dev/pts", "/dev/shm", "/run/net", "/run/log", "/run/marrow"] { sys.mkdir_all(d, 0o755) catch { e => fail at("create $d", e) } }
+    mount("pts", "/dev/pts", "devpts", sys.MS_NOSUID | sys.MS_NOEXEC, "mode=620,gid=5,ptmxmode=666")?
+    mount("shm", "/dev/shm", "tmpfs", sys.MS_NOSUID | sys.MS_NODEV, "mode=1777")?
+    let kept = sys.exists("/dev/vdb") && try { mount("/dev/vdb", "/var", "ext4", sys.MS_NOATIME, "")?; true } catch { _ => false }
+    if !kept { mount("var", "/var", "tmpfs", sys.MS_NODEV, "mode=755")? }
+    for d in ["/var/lib/vessel", "/var/lib/marrow"] { sys.mkdir_all(d, 0o755) catch { e => fail at("create $d", e) } }
+    // Containers start in mount namespaces of their own; nothing they mount may come back here.
+    mount("", "/", "", sys.MS_REC | sys.MS_PRIVATE, "")?
+}

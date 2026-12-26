@@ -1,0 +1,90 @@
+# How Garden verifies Marrow against BurmillaOS: same kernel, same virtual machine, same console.
+# Run it with `sh marrow/bench.sh`.
+[product]
+name = "marrow"
+
+[[scenario]]
+name = "the network service gets an address"
+run = "sh marrow/image/machine.sh marrow after 'grep -q nameserver /etc/resolv.conf' 1 'ip -4 -o addr show eth0 | grep -c 10.0.2.15'"
+expect_output = "1"
+
+[[scenario]]
+name = "PID 1 is Marrow's, and no Docker daemon runs"
+run = "sh marrow/image/machine.sh marrow after true 2000 'ps | grep -c [d]ockerd'"
+expect_output = "0"
+
+[[scenario]]
+name = "a service that dies is started again"
+run = "sh marrow/image/machine.sh marrow after 'pidof marrow-net' 3000 'kill -9 $(pidof marrow-net); sleep 3; pidof marrow-net | wc -w'"
+expect_output = "2"
+
+[[scenario]]
+name = "a container pulled from a registry runs"
+run = "sh marrow/image/machine.sh marrow after 'vessel run --rm alpine:3.22 true' 1 'vessel run --rm alpine:3.22 echo inside'"
+expect_output = "inside"
+
+# From power-on until a shell on the console answers.
+[[benchmark]]
+name = "boot to console"
+metric = "printed"
+run = "sh marrow/image/machine.sh marrow until true"
+samples = 12
+warmup = 1
+
+[[benchmark.baseline]]
+name = "burmillaos"
+run = "sh marrow/image/machine.sh burmilla until true"
+
+[[guardrail]]
+benchmark = "boot to console"
+of = "burmillaos"
+
+# From power-on until the container tool answers. Vessel has no daemon to wait for.
+[[benchmark]]
+name = "boot to containers"
+metric = "printed"
+run = "sh marrow/image/machine.sh marrow until 'vessel ps'"
+samples = 12
+warmup = 1
+
+[[benchmark.baseline]]
+name = "burmillaos"
+run = "sh marrow/image/machine.sh burmilla until 'docker ps'"
+
+[[guardrail]]
+benchmark = "boot to containers"
+of = "burmillaos"
+
+# Memory in use 15 seconds after that, with nothing else running.
+[[benchmark]]
+name = "idle memory"
+metric = "printed"
+unit = "MB"
+run = "sh marrow/image/machine.sh marrow after 'vessel ps' 15000 'cat /proc/meminfo | awk \"/MemTotal/{t=\\$2}/MemAvailable/{a=\\$2}END{print (t-a)/1024}\"'"
+samples = 5
+warmup = 0
+
+[[benchmark.baseline]]
+name = "burmillaos"
+run = "sh marrow/image/machine.sh burmilla after 'docker ps' 15000 'cat /proc/meminfo | awk \"/MemTotal/{t=\\$2}/MemAvailable/{a=\\$2}END{print (t-a)/1024}\"'"
+
+[[guardrail]]
+benchmark = "idle memory"
+of = "burmillaos"
+
+# What has to be loaded: kernel aside, everything on the boot medium.
+[[benchmark]]
+name = "download size"
+metric = "printed"
+unit = "MB"
+run = "cat /m/initrd /m/system.img | wc -c | awk '{print $1/1048576}'"
+samples = 5
+warmup = 0
+
+[[benchmark.baseline]]
+name = "burmillaos"
+run = "cat /k/burmilla-initrd | wc -c | awk '{print $1/1048576}'"
+
+[[guardrail]]
+benchmark = "download size"
+of = "burmillaos"

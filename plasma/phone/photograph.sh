@@ -1,7 +1,9 @@
 #!/bin/sh
 # Runs an app in a simulated iPhone and photographs it. usage: photograph.sh APP IDENTIFIER OUT_DIR
 set -eu
-app=$1 id=$2 out=$3; mkdir -p "$out"
+app=$1 id=$2; mkdir -p "$3"
+# The simulator opens the log files itself, from another folder.
+out=$(cd "$3" && pwd)
 runtime=$(xcrun simctl list runtimes ios | awk '/^iOS 26/ && !/unavailable/{id=$NF} END{print id}')
 phone=$(xcrun simctl create Plasma "iPhone 17 Pro" "$runtime"); trap 'xcrun simctl delete "$phone"' EXIT
 xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b >/dev/null

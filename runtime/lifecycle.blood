@@ -25,6 +25,8 @@ pub struct Launch {
     /// Stop just before the program runs, until `start`.
     pub hold: bool = false
     pub now_ms: u64 = 0
+    /// Standard input is a terminal that nobody else has, and the program gets it for itself.
+    pub own_tty: bool = false
     /// The config as read, kept beside the record for the commands that follow.
     pub config: std.bytes.Bytes
 }
@@ -148,7 +150,7 @@ pub fn launch(c: oci.Config, o: Launch) -> Container needs { sys.Kernel } fails 
     let report = sys.Kernel.pipe() catch { e => fail at("pipe", "", e) }
     defer sys.Kernel.close(report.0)
     let go: (i32, i32) = if needs_go { sys.Kernel.pipe() catch { e => { sys.Kernel.close(report.1); fail at("pipe", "", e) } } } else { (-1, -1) }
-    let wires = Wires { report: report.1, go: go.0 }
+    let wires = Wires { report: report.1, go: go.0, own_tty: o.own_tty }
     if o.hold {
         let fifo = "$dir/exec.fifo"
         sys.Kernel.mknod(sys.AT_FDCWD, fifo, sys.S_IFIFO | 0o622, 0) catch { e => { sys.Kernel.close(report.1); fail at("create", fifo, e) } }
