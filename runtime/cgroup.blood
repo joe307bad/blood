@@ -1,0 +1,163 @@
+/// cgroup v2: one directory per container, removed exactly once.
+namespace runtime
+
+const CGROUP_ROOT: str = "/sys/fs/cgroup"
+
+/// A container's cgroup. Linear: code that forgets to hand it over or remove it doesn't compile.
+pub linear struct Cgroup { path: str }
+
+pub fn Cgroup.path_of(c: Cgroup) -> str { c.path.clone() }
+
+/// Leaves the cgroup in place for a later `delete`, and returns where it is.
+pub fn Cgroup.hand_over(move c: Cgroup) -> str { match c { Cgroup { path } => path } }
+
+/// Takes over the cgroup an earlier process left at `path`.
+pub fn Cgroup.adopt(path: str) -> Cgroup { Cgroup { path: path.clone() } }
+
+/// Kills whatever still runs in the cgroup and removes it, with any nested ones.
+pub fn Cgroup.remove(move c: Cgroup) needs { sys.Kernel } {
+    match c { Cgroup { path } => remove_tree(path) }
+}
+
+fn remove_tree(path: str) needs { sys.Kernel } {
+    if path == "" || path == CGROUP_ROOT { return }
+    let tries: u64 = 0
+    while tries < 200 {
+        let code = try { sys.Kernel.unlink(sys.AT_FDCWD, path, sys.AT_REMOVEDIR)?; 0 } catch { std.os.Errno { code } => code }
+        if code == 0 || code == sys.ENOENT { return }
+        // Busy: a process or a nested cgroup is still there.
+        if tries == 0 { sys.write_control("$path/cgroup.kill", "1") ?? () }
+        for child in nested(path) { remove_tree(child) }
+        let none: Vec<sys.PollFd> = []
+        let _ = sys.Kernel.poll(mut none, if tries < 20 { 1 } else { 10 }) ?? 0
+        tries += 1
+    }
+}
+
+/// Cgroups nested directly in `path`: every directory entry that has a `cgroup.procs`.
+fn nested(path: str) -> Vec<str> needs { sys.Kernel } {
+    let out: Vec<str> = []
+    for name in sys.list_dir(path) ?? [] { if sys.exists("$path/$name/cgroup.procs") { out.push("$path/$name") } }
+    out
+}
+
+/// The directory for `cgroupsPath`, or `/<id>` when it's unset. systemd's `slice:prefix:name`
+/// becomes a plain path.
+pub fn cgroup_dir(cgroups_path: str, id: str) -> str fails { Error } {
+    let rel = if cgroups_path == "" { "/$id" } else if cgroups_path.contains(":") {
+        let parts = cgroups_path.split(":")
+        if parts.len() == 3 { "/${parts[0]}/${parts[1]}-${parts[2]}.scope" } else { fail bad("cgroup", cgroups_path, "not a cgroup path") }
+    } else if cgroups_path.starts_with("/") { cgroups_path.clone() } else { "/$cgroups_path" }
+    for part in rel.split("/") { if part == ".." { fail bad("cgroup", cgroups_path, "leaves the cgroup root") } }
+    "$CGROUP_ROOT$rel"
+}
+
+/// Which controllers `r` needs, so untouched ones aren't enabled for nothing.
+fn controllers(r: oci.Resources) -> str {
+    let out = ""
+    if r.memory is .Some(_) { out.push(" +memory") }
+    if r.pids is .Some(_) { out.push(" +pids") }
+    if r.block_io is .Some(_) { out.push(" +io") }
+    if r.hugepage_limits.len() > 0 { out.push(" +hugetlb") }
+    if r.cpu is .Some(c) {
+        out.push(" +cpu")
+        if c.cpus != "" || c.mems != "" { out.push(" +cpuset") }
+    }
+    for key in r.unified.keys_view() {
+        let name = key.split(".")[0].clone()
+        if name != "cgroup" && !out.contains("+$name") { out.push(" +$name") }
+    }
+    out.trim().clone()
+}
+
+/// Creates the cgroup at `path` with `resources` set, before any process is in it.
+pub fn Cgroup.create(path: str, resources: Option<oci.Resources>) -> Cgroup needs { sys.Kernel } fails { Error } {
+    let wanted = if resources is .Some(r) { controllers(r) } else { "" }
+    let made = try { sys.Kernel.mkdir(sys.AT_FDCWD, path, 0o755)?; true } catch { std.os.Errno { code } => code == sys.EEXIST }
+    let below: str = path[CGROUP_ROOT.len()..].clone()
+    let parts = below.split("/")
+    if !made || wanted != "" {
+        let dir = CGROUP_ROOT.clone()
+        for i in 1..parts.len() {
+            if parts[i] == "" { continue }
+            if wanted != "" { enable(dir, wanted) }
+            dir.push("/")
+            dir.push(parts[i])
+            try { sys.Kernel.mkdir(sys.AT_FDCWD, dir, 0o755)? } catch {
+                std.os.Errno { code } if code == sys.EEXIST => { continue }
+                e => fail at("create cgroup", dir, e)
+            }
+        }
+    }
+    let group = Cgroup { path: path.clone() }
+    if resources is .Some(r) {
+        apply(path, r) catch { e => { group.remove(); fail e } }
+    }
+    group
+}
+
+/// Turns `wanted` controllers on for `dir`'s children: together, or one by one if any is refused.
+fn enable(dir: str, wanted: str) needs { sys.Kernel } {
+    let file = "$dir/cgroup.subtree_control"
+    let all = try { sys.write_control(file, wanted)?; true } catch { std.os.Errno { .. } => false }
+    if !all { for one in wanted.split(" ") { sys.write_control(file, one) ?? () } }
+}
+
+fn set(dir: str, file: str, value: str) needs { sys.Kernel } fails { Error } {
+    sys.write_control("$dir/$file", value) catch { e => fail at("set $file to", value, e) }
+}
+
+fn limit_text(v: i64) -> str { if v < 0 { "max" } else { "$v" } }
+
+/// Writes `r`'s limits to the cgroup at `dir`. Used at creation and by `update`.
+pub fn apply(dir: str, r: oci.Resources) needs { sys.Kernel } fails { Error } {
+    if r.memory is .Some(m) {
+        if m.swap is .Some(swap) {
+            // The spec's `swap` counts memory plus swap; cgroup v2's counts swap alone.
+            let only = if swap < 0 { swap } else { swap - (m.limit ?? 0) }
+            if swap != 0 { set(dir, "memory.swap.max", limit_text(only)) catch { e => if swap > 0 && m.limit != .Some(swap) { fail e } } }
+        }
+        if m.limit is .Some(v) { if v != 0 { set(dir, "memory.max", limit_text(v))? } }
+        if m.reservation is .Some(v) { if v != 0 { set(dir, "memory.low", limit_text(v))? } }
+    }
+    if r.pids is .Some(p) { if p.limit is .Some(v) { set(dir, "pids.max", if v <= 0 { "max" } else { "$v" })? } }
+    if r.cpu is .Some(c) {
+        if c.shares is .Some(s) { if s > 0 { set(dir, "cpu.weight", "${cpu_weight(s)}")? } }
+        if c.idle is .Some(v) { set(dir, "cpu.idle", "$v")? }
+        if c.quota is .Some(_) || c.period is .Some(_) {
+            let quota = c.quota ?? -1
+            set(dir, "cpu.max", "${if quota <= 0 { "max" } else { "$quota" }} ${c.period ?? 100000}")?
+        }
+        if c.burst is .Some(b) { set(dir, "cpu.max.burst", "$b")? }
+        if c.cpus != "" { set(dir, "cpuset.cpus", c.cpus)? }
+        if c.mems != "" { set(dir, "cpuset.mems", c.mems)? }
+    }
+    if r.block_io is .Some(b) {
+        if b.weight is .Some(w) { if w > 0 {
+            set(dir, "io.bfq.weight", "$w") catch { _ => set(dir, "io.weight", "default ${1 + (w - 10) * 9999 / 990}")? }
+        } }
+        for t in b.throttle_read_bps_device { set(dir, "io.max", "${t.major}:${t.minor} rbps=${t.rate}")? }
+        for t in b.throttle_write_bps_device { set(dir, "io.max", "${t.major}:${t.minor} wbps=${t.rate}")? }
+        for t in b.throttle_read_iops_device { set(dir, "io.max", "${t.major}:${t.minor} riops=${t.rate}")? }
+        for t in b.throttle_write_iops_device { set(dir, "io.max", "${t.major}:${t.minor} wiops=${t.rate}")? }
+    }
+    for h in r.hugepage_limits { set(dir, "hugetlb.${h.page_size}.max", "${h.limit}")? }
+    for key in r.unified.keys_view() {
+        if key.contains("/") { fail bad("cgroup setting", key, "not a file name") }
+        for line in (r.unified.lookup(key) ?? "").lines() { set(dir, key, line)? }
+    }
+}
+
+/// cgroup v1 shares (2..262144) on cgroup v2's weight scale (1..10000).
+pub fn cpu_weight(shares: u64) -> u64 { 1 + (std.num.clamp(shares, 2, 262144) - 2) * 9999 / 262142 }
+
+test "cpu shares span the whole weight scale" {
+    assert cpu_weight(2) == 1 && cpu_weight(262144) == 10000 && cpu_weight(0) == 1
+}
+
+test "a cgroup path can't leave the cgroup root" {
+    assert cgroup_dir("", "web")? == "/sys/fs/cgroup/web"
+    assert cgroup_dir("a/b", "web")? == "/sys/fs/cgroup/a/b"
+    assert cgroup_dir("machine.slice:vessel:web", "web")? == "/sys/fs/cgroup/machine.slice/vessel-web.scope"
+    assert (try cgroup_dir("/../../etc", "web")).is_err()
+}

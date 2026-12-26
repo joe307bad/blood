@@ -1,0 +1,241 @@
+/// Compiles an OCI seccomp profile to classic BPF. Syscalls with the same plain verdict merge into
+/// ranges, and a binary search over the ranges picks the verdict, so a filtered syscall costs
+/// about `log2(ranges)` comparisons instead of one per rule.
+namespace oci
+
+const AUDIT_ARCH_X86_64: u32 = 0xc000003e
+const X32_BIT: u32 = 0x40000000
+
+const LD: u16 = 0x20
+const AND: u16 = 0x54
+const JA: u16 = 0x05
+const JEQ: u16 = 0x15
+const JGT: u16 = 0x25
+const JGE: u16 = 0x35
+const RET: u16 = 0x06
+
+const RET_KILL_PROCESS: u32 = 0x80000000
+/// Jump targets not known yet, patched when their rule is complete.
+const TO_NEXT: u8 = 255
+const TO_MATCH: u8 = 254
+
+@derive(Copy, Eq, Show)
+pub struct Insn { pub code: u16, pub jt: u8 = 0, pub jf: u8 = 0, pub k: u32 = 0 }
+
+/// What one syscall gets: a plain action, or rule rows to test in order.
+@derive(Copy, Eq)
+enum Verdict { Plain { action: u32 }, Tested { slot: u32 } }
+
+struct Tested { rows: Vec<Row> }
+struct Row { args: Vec<SyscallArg>, action: u32 }
+
+@derive(Copy)
+struct Range { from: u32, verdict: Verdict }
+
+fn action_code(name: str, errno: Option<u32>) -> u32 fails { Unsupported } {
+    match name {
+        "SCMP_ACT_ALLOW" => 0x7fff0000
+        "SCMP_ACT_ERRNO" => 0x00050000 | ((errno ?? 1) & 0xffff)
+        "SCMP_ACT_KILL" | "SCMP_ACT_KILL_THREAD" => 0
+        "SCMP_ACT_KILL_PROCESS" => RET_KILL_PROCESS
+        "SCMP_ACT_TRAP" => 0x00030000
+        "SCMP_ACT_TRACE" => 0x7ff00000 | ((errno ?? 1) & 0xffff)
+        "SCMP_ACT_LOG" => 0x7ffc0000
+        _ => fail Unsupported { what: "seccomp action", value: name.clone() }
+    }
+}
+
+/// `SECCOMP_FILTER_FLAG_*` for a profile's `flags`.
+pub fn Seccomp.flag_bits(profile: Seccomp) -> u64 fails { Unsupported } {
+    let bits: u64 = 0
+    for f in profile.flags {
+        bits |= match f {
+            "SECCOMP_FILTER_FLAG_TSYNC" => 1
+            "SECCOMP_FILTER_FLAG_LOG" => 2
+            "SECCOMP_FILTER_FLAG_SPEC_ALLOW" => 4
+            "SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV" => 32
+            _ => fail Unsupported { what: "seccomp flag", value: f.clone() }
+        }
+    }
+    bits
+}
+
+/// The filter for `profile`. Calls from another ABI (i386, x32) get the default action, or are
+/// killed when the default would let them through.
+pub fn Seccomp.compile(profile: Seccomp) -> Vec<Insn> fails { Unsupported } {
+    let fallback = action_code(profile.default_action, profile.default_errno_ret)?
+    let foreign = if fallback == 0x7fff0000 || fallback == 0x7ffc0000 { RET_KILL_PROCESS } else { fallback }
+    let table: Vec<Verdict> = Vec.filled<Verdict>(512, .Plain { action: fallback })
+    let tested: Vec<Tested> = []
+    for rule in profile.syscalls {
+        let action = action_code(rule.action, rule.errno_ret)?
+        for name in rule.names {
+            // Names this ABI lacks are skipped: profiles list every architecture's.
+            let .Some(nr) = syscall_number(name) else { continue }
+            let i = nr.to_u64()
+            if i >= table.len() { continue }
+            if rule.args.is_empty() {
+                // A plain rule decides the syscall whole, unless arguments were already tested.
+                match table[i] {
+                    .Plain { .. } => table[i] = .Plain { action }
+                    .Tested { slot } => tested[slot.to_u64()].rows.push(Row { args: [], action })
+                }
+                continue
+            }
+            let slot: u64 = match table[i] {
+                .Tested { slot } => slot.to_u64()
+                .Plain { action: before } => {
+                    // Already allowed outright: argument rows can't narrow it.
+                    if before != fallback { continue }
+                    tested.push(Tested { rows: [] })
+                    table[i] = .Tested { slot: (tested.len() - 1).to_u32() }
+                    tested.len() - 1
+                }
+            }
+            if repeats_index(rule.args) {
+                // The same argument twice means "either": one row each.
+                for a in rule.args { tested[slot].rows.push(Row { args: [a.clone()], action }) }
+            } else {
+                tested[slot].rows.push(Row { args: rule.args.clone(), action })
+            }
+        }
+    }
+    let ranges: Vec<Range> = []
+    for nr in 0..table.len() {
+        if nr == 0 || table[nr] != table[nr - 1] { ranges.push(Range { from: nr.to_u32(), verdict: table[nr] }) }
+    }
+    let out: Vec<Insn> = []
+    out.push(Insn { code: LD, k: 4 })
+    out.push(Insn { code: JEQ, jt: 1, k: AUDIT_ARCH_X86_64 })
+    out.push(Insn { code: RET, k: foreign })
+    out.push(Insn { code: LD, k: 0 })
+    // Past the table: x32 calls, and syscalls newer than this file.
+    out.push(Insn { code: JGE, jf: 1, k: table.len().to_u32() })
+    out.push(Insn { code: RET, k: if fallback == 0x7fff0000 { 0x7fff0000 } else { fallback } })
+    if fallback == 0x7fff0000 || fallback == 0x7ffc0000 {
+        out[4] = Insn { code: JGE, jt: 0, jf: 1, k: X32_BIT }
+        out[5] = Insn { code: RET, k: RET_KILL_PROCESS }
+    }
+    search(ranges, 0, ranges.len(), tested, fallback, mut out)
+    if out.len() > 4096 { fail Unsupported { what: "seccomp profile", value: "over 4096 instructions" } }
+    out
+}
+
+fn repeats_index(args: Vec<SyscallArg>) -> bool {
+    for i in 0..args.len() { for j in 0..i { if args[i].index == args[j].index { return true } } }
+    false
+}
+
+fn search(ranges: Vec<Range>, lo: u64, hi: u64, tested: Vec<Tested>, fallback: u32, mut out: Vec<Insn>) {
+    if hi - lo == 1 {
+        match ranges[lo].verdict {
+            .Plain { action } => out.push(Insn { code: RET, k: action })
+            .Tested { slot } => {
+                for row in tested[slot.to_u64()].rows { emit_row(row, mut out) }
+                out.push(Insn { code: RET, k: fallback })
+            }
+        }
+        return
+    }
+    let mid = (lo + hi) / 2
+    // nr >= mid: fall into the long jump over the left half. Otherwise skip the jump.
+    out.push(Insn { code: JGE, jt: 0, jf: 1, k: ranges[mid].from })
+    let jump = out.len()
+    out.push(Insn { code: JA })
+    search(ranges, lo, mid, tested, fallback, mut out)
+    out[jump].k = (out.len() - jump - 1).to_u32()
+    search(ranges, mid, hi, tested, fallback, mut out)
+}
+
+/// Tests one row's arguments, all of which must hold, then returns its action. 64-bit arguments
+/// compare as two words, high first.
+fn emit_row(row: Row, mut out: Vec<Insn>) {
+    let start = out.len()
+    for a in row.args {
+        let begin = out.len()
+        let lo_at = 16 + a.index * 8
+        let hi_at = lo_at + 4
+        let hi = (a.value >> 32).to_u32()
+        let lo = (a.value & 0xffffffff).to_u32()
+        out.push(Insn { code: LD, k: hi_at })
+        match a.op {
+            "SCMP_CMP_EQ" => {
+                out.push(Insn { code: JEQ, jf: TO_NEXT, k: hi })
+                out.push(Insn { code: LD, k: lo_at })
+                out.push(Insn { code: JEQ, jf: TO_NEXT, k: lo })
+            }
+            "SCMP_CMP_NE" => {
+                out.push(Insn { code: JEQ, jf: TO_MATCH, k: hi })
+                out.push(Insn { code: LD, k: lo_at })
+                out.push(Insn { code: JEQ, jt: TO_NEXT, k: lo })
+            }
+            "SCMP_CMP_MASKED_EQ" => {
+                out.push(Insn { code: AND, k: hi })
+                out.push(Insn { code: JEQ, jf: TO_NEXT, k: (a.value_two >> 32).to_u32() })
+                out.push(Insn { code: LD, k: lo_at })
+                out.push(Insn { code: AND, k: lo })
+                out.push(Insn { code: JEQ, jf: TO_NEXT, k: (a.value_two & 0xffffffff).to_u32() })
+            }
+            "SCMP_CMP_GT" | "SCMP_CMP_GE" => {
+                out.push(Insn { code: JGT, jt: TO_MATCH, k: hi })
+                out.push(Insn { code: JEQ, jf: TO_NEXT, k: hi })
+                out.push(Insn { code: LD, k: lo_at })
+                out.push(Insn { code: if a.op == "SCMP_CMP_GT" { JGT } else { JGE }, jf: TO_NEXT, k: lo })
+            }
+            // LT and LE: the mirror image, failing where GE and GT succeed.
+            _ => {
+                out.push(Insn { code: JGT, jt: TO_NEXT, k: hi })
+                out.push(Insn { code: JEQ, jf: TO_MATCH, k: hi })
+                out.push(Insn { code: LD, k: lo_at })
+                out.push(Insn { code: if a.op == "SCMP_CMP_LT" { JGE } else { JGT }, jt: TO_NEXT, k: lo })
+            }
+        }
+        let end = out.len()
+        for i in begin..end {
+            if out[i].jt == TO_MATCH { out[i].jt = (end - i - 1).to_u8() }
+            if out[i].jf == TO_MATCH { out[i].jf = (end - i - 1).to_u8() }
+        }
+    }
+    out.push(Insn { code: RET, k: row.action })
+    // The accumulator no longer holds the syscall number, and the next row doesn't need it.
+    let next = out.len()
+    for i in start..next {
+        if out[i].jt == TO_NEXT { out[i].jt = (next - i - 1).to_u8() }
+        if out[i].jf == TO_NEXT { out[i].jf = (next - i - 1).to_u8() }
+    }
+}
+
+/// `struct sock_filter` rows, as `seccomp(2)` reads them.
+pub fn encode_insns(program: Vec<Insn>) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(program.len() * 8)
+    for i in program {
+        out.push_u16_le(i.code)
+        out.push_byte(i.jt)
+        out.push_byte(i.jf)
+        out.push_u32_le(i.k)
+    }
+    out
+}
+
+/// Runs `program` as the kernel would on one call: for tests, and to explain a profile.
+pub fn evaluate(program: Vec<Insn>, arch: u32, nr: u32, args: [u64]) -> u32 {
+    let at: u64 = 0
+    let acc: u32 = 0
+    loop {
+        let i = program[at]
+        at += 1
+        if i.code == RET { break i.k }
+        if i.code == LD {
+            acc = if i.k == 0 { nr } else if i.k == 4 { arch } else {
+                let word = args[((i.k - 16) / 8).to_u64()]
+                if i.k % 8 == 0 { (word & 0xffffffff).to_u32() } else { (word >> 32).to_u32() }
+            }
+        } else if i.code == AND { acc &= i.k }
+        else if i.code == JA { at += i.k.to_u64() }
+        else {
+            let yes = if i.code == JEQ { acc == i.k } else if i.code == JGT { acc > i.k } else { acc >= i.k }
+            at += (if yes { i.jt } else { i.jf }).to_u64()
+        }
+        continue
+    }
+}

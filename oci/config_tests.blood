@@ -1,0 +1,40 @@
+namespace oci
+
+test "a config keeps its spelled-out names and ignores what it doesn't know" {
+    let c = Config.parse(r#"{"ociVersion":"1.0.2","x-new":{"a":[1]},"process":{"args":["sh"],"cwd":"/w","noNewPrivileges":true,
+        "user":{"uid":5,"additionalGids":[7]},"rlimits":[{"type":"RLIMIT_NOFILE","hard":9,"soft":8}]},"root":{"path":"rootfs","readonly":true},
+        "linux":{"uidMappings":[{"containerID":0,"hostID":1000,"size":1}],"resources":{"memory":{"limit":1024}},"maskedPaths":["/proc/kcore"]}}"#)?
+    let .Some(p) = c.process else { assert false; return }
+    assert p.user.uid == 5 && p.user.additional_gids[0] == 7 && p.no_new_privileges
+    let .Some(l) = c.linux else { assert false; return }
+    assert l.uid_mappings[0].host_id == 1000 && l.masked_paths.len() == 1
+}
+
+test "truncated and mistyped configs fail instead of trapping" {
+    let text = r#"{"ociVersion":"1.0.2","process":{"args":["sh"],"cwd":"/"},"mounts":[{"destination":"/proc"}]}"#
+    for cut in 0..text.len() { assert (try Config.parse(text[..cut])).is_err() }
+    assert (try Config.parse(r#"{"ociVersion":1}"#)).is_err()
+}
+
+test "mount options split into flags, propagation and data" {
+    let p = MountPlan.from_options(["nosuid", "strictatime", "mode=755", "size=65536k", "rslave", "rro"])
+    assert p.flags == 2 | 0x1000000
+    assert p.data == "mode=755,size=65536k"
+    assert p.propagation == [0x84000]
+    assert p.recursive_set == 1
+    assert MountPlan.from_options(["rbind", "ro"]).needs_remount()
+    assert MountPlan.from_options(["ro", "rw"]).flags == 0
+}
+
+test "capability names map to their bits and unknown ones are skipped" {
+    assert capability_bits(["CAP_CHOWN", "CAP_CHECKPOINT_RESTORE", "CAP_FUTURE"]) == 1 | 1 << 40
+    assert rlimit_number("RLIMIT_NOFILE")? == 7
+    assert (try rlimit_number("RLIMIT_NOPE")).is_err()
+}
+
+test "device filters end at a catch-all rule, so the verifier sees no dead code" {
+    let deny_all = DeviceRule { allow: false }
+    assert compile_device_filter([deny_all.clone()]).len() == 8 * 8
+    // Rules before the catch-all can never matter.
+    assert compile_device_filter([DeviceRule { allow: true, kind: "c", access: "r" }, deny_all]).len() == 8 * 8
+}

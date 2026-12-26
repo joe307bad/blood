@@ -1,0 +1,170 @@
+namespace vessel.runc
+
+const VERSION: str = "0.1.0"
+const USAGE: str = """
+usage: vessel-runc [--root DIR] [--log FILE] <command>
+  run ID        [-b BUNDLE] [-d] [--pid-file F] [--console-socket S]
+  create ID     [-b BUNDLE] [--pid-file F] [--console-socket S]
+  start ID      kill ID [SIGNAL]     delete [-f] ID     state ID
+  exec ID       [-p PROCESS.json | [-t] [--cwd DIR] [-e K=V] CMD...] [-d] [--pid-file F]
+  pause ID      resume ID            update -r FILE ID  list [-q]     features
+"""
+
+/// Options that take a value; every other `-x` is a switch.
+const VALUED: [str; 15] = ["--root", "--log", "--log-format", "--bundle", "-b", "--pid-file", "--console-socket", "--process", "-p", "--cwd", "--env", "-e", "--resources", "-r", "--preserve-fds"]
+
+fn takes_value(option: str) -> bool {
+    for v in VALUED { if v == option { return true } }
+    false
+}
+
+struct Args { command: str = "", options: Vec<(str, str)> = [], rest: Vec<str> = [] }
+
+fn Args.get(a: Args, long: str, short: str) -> str {
+    let found = ""
+    for o in a.options { if o.0 == long || short != "" && o.0 == short { found = o.1.clone() } }
+    found
+}
+fn Args.has(a: Args, long: str, short: str) -> bool {
+    for o in a.options { if o.0 == long || short != "" && o.0 == short { return true } }
+    false
+}
+
+fn read_args(argv: Vec<str>) -> Args {
+    let a = Args {}
+    let i: u64 = 0
+    while i < argv.len() {
+        let word = argv[i].clone()
+        i += 1
+        // `exec ID CMD -x`: everything from the program's name on belongs to the program.
+        if a.command == "exec" && a.rest.len() >= 1 && (a.rest.len() > 1 || !word.starts_with("-")) { a.rest.push(word); continue }
+        if word == "--" { continue }
+        if word.starts_with("-") && word.len() > 1 {
+            let eq = word.find("=") ?? word.len()
+            if word.starts_with("--") && eq < word.len() {
+                let key: str = word[..eq].clone()
+                let value: str = word[eq + 1..].clone()
+                a.options.push((key, value))
+                continue
+            }
+            if takes_value(word) && i < argv.len() { a.options.push((word, argv[i].clone())); i += 1 } else { a.options.push((word, "")) }
+        } else if a.command == "" { a.command = word } else { a.rest.push(word) }
+    }
+    a
+}
+
+const SIGNALS: [str; 32] = ["", "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM", "STKFLT", "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO", "PWR", "SYS"]
+
+fn signal_number(text: str) -> i32 fails { runtime.Error } {
+    if text == "" { return 15 }
+    let n = std.num.parse_u64(text) ?? 0
+    if n > 0 && n <= 64 { return n.to_i32() }
+    let name = if text.starts_with("SIG") { text[3..].clone() } else { text.clone() }
+    for i in 1..32u64 { if SIGNALS[i] == name { return i.to_i32() } }
+    fail runtime.Error { step: "signal", subject: text.clone(), reason: "unknown" }
+}
+
+fn usage(reason: str) -> runtime.Error { runtime.Error { step: "usage", reason: reason.clone() } }
+
+fn say(text: str) needs { std.sys.Stdio } fails { runtime.Error } {
+    std.sys.Stdio.write_out(text) catch { _ => fail usage("standard output is closed") }
+}
+
+fn command(a: Args) -> i32 needs { sys.Kernel, std.sys.Stdio, std.sys.Clock } fails { runtime.Error } {
+    let given = a.get("--root", "")
+    let root = if given == "" { "/run/vessel" } else { given }
+    if a.command == "list" {
+        for r in runtime.list(root) { say(if a.has("--quiet", "-q") { "${r.id}\n" } else { "${r.id}\t${r.pid}\t${runtime.status_of(root, r)}\t${r.bundle}\n" })? }
+        return 0
+    }
+    if a.command == "features" {
+        say(r#"{"ociVersionMin":"1.0.0","ociVersionMax":"1.3.0","linux":{"namespaces":["cgroup","ipc","mount","network","pid","time","user","uts"],"cgroup":{"v1":false,"v2":true,"systemd":false},"seccomp":{"enabled":true},"apparmor":{"enabled":false},"selinux":{"enabled":false}}}"#)?
+        return 0
+    }
+    if a.rest.is_empty() { fail usage("${a.command} needs a container id") }
+    let id = a.rest[0].clone()
+    match a.command {
+        "run" | "create" => {
+            let hold = a.command == "create"
+            let detached = a.has("--detach", "-d")
+            let bundle = absolute(a.get("--bundle", "-b"))?
+            let c = runtime.load_config(bundle)?
+            let signals = if hold || detached { -1 } else { runtime.watch_signals()? }
+            let made = runtime.launch(c, runtime.Launch {
+                id, bundle, root: root.clone(), pid_file: a.get("--pid-file", ""), console_socket: a.get("--console-socket", ""),
+                hold, now_ms: std.sys.Clock.now() / 1000000
+            })?
+            if hold { let _ = made.detach(); return 0 }
+            let hooked = c.hooks is .Some(_)
+            if hooked { try { runtime.after_start(runtime.load_record(root, a.rest[0])?) } catch { e => { made.destroy(); fail e } } }
+            if detached { let _ = made.detach(); return 0 }
+            let code = runtime.supervise(made.pid_of(), signals) catch { e => { made.destroy(); fail e } }
+            let record: Option<runtime.Record> = if hooked { try { .Some(runtime.load_record(root, a.rest[0])?) } catch { runtime.Error { .. } => .None } } else { .None }
+            made.destroy()
+            if record is .Some(r) { runtime.after_stop(r) }
+            code
+        }
+        "start" => { runtime.start(root, id)?; 0 }
+        "state" => { say("${std.json.encode(runtime.state(root, id)?)}\n")?; 0 }
+        "kill" => { runtime.signal(root, id, signal_number(if a.rest.len() > 1 { a.rest[1].clone() } else { "" })?)?; 0 }
+        "delete" => { runtime.delete(root, id, a.has("--force", "-f"))?; 0 }
+        "pause" => { runtime.set_frozen(root, id, true)?; 0 }
+        "resume" => { runtime.set_frozen(root, id, false)?; 0 }
+        "update" => {
+            let file = a.get("--resources", "-r")
+            let text = sys.read_file(if file == "-" { "/dev/stdin" } else { file }) catch { e => fail usage("can't read the resources file: ${e.message()}") }
+            runtime.update(root, id, std.json.decode_bytes<oci.Resources>(text) catch { e => fail usage(e.format()) })?
+            0
+        }
+        "exec" => {
+            let file = a.get("--process", "-p")
+            let p: oci.Process = if file != "" {
+                let text = sys.read_file(file) catch { e => fail usage("can't read $file: ${e.message()}") }
+                std.json.decode_bytes<oci.Process>(text) catch { e => fail usage(e.format()) }
+            } else { own_process(root, id, a)? }
+            let detached = a.has("--detach", "-d")
+            let signals = if detached { -1 } else { runtime.watch_signals()? }
+            let pid = runtime.exec(root, id, p, a.get("--console-socket", ""))?
+            let pid_file = a.get("--pid-file", "")
+            if pid_file != "" { sys.write_file(pid_file, "$pid", 0o644) catch { e => fail usage("can't write $pid_file: ${e.message()}") } }
+            if detached { 0 } else { runtime.supervise(pid, signals)? }
+        }
+        _ => fail usage("unknown command ${a.command}")
+    }
+}
+
+/// The container's own process settings with another program in them.
+fn own_process(root: str, id: str, a: Args) -> oci.Process needs { sys.Kernel } fails { runtime.Error } {
+    let c = runtime.load_config(runtime.load_record(root, id)?.bundle)?
+    let p: oci.Process = if c.process is .Some(have) { have.clone() } else { oci.Process {} }
+    p.args = a.rest.slice(1, a.rest.len())
+    p.terminal = a.has("--tty", "-t")
+    if a.has("--cwd", "") { p.cwd = a.get("--cwd", "") }
+    for o in a.options { if o.0 == "-e" || o.0 == "--env" { p.env.push(o.1.clone()) } }
+    p
+}
+
+fn absolute(bundle: str) -> str needs { sys.Kernel } fails { runtime.Error } {
+    if bundle.starts_with("/") { return bundle.clone() }
+    let here = sys.Kernel.readlink(sys.AT_FDCWD, "/proc/self/cwd") catch { e => fail usage("no working directory: ${e.message()}") }
+    if bundle == "" || bundle == "." { here } else { "$here/$bundle" }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sys.Host } {
+        let a = read_args(std.os.args())
+        if a.has("--version", "-v") { std.sys.Stdio.eprintln("vessel-runc $VERSION"); return 0 }
+        if a.command == "" || a.has("--help", "-h") { std.sys.Stdio.eprintln(USAGE); return if a.command == "" { 2 } else { 0 } }
+        try { command(a)?.to_u8() } catch {
+            e => {
+                let text = "vessel-runc: ${e.text()}"
+                std.sys.Stdio.eprintln(text)
+                let log = a.get("--log", "")
+                if log != "" { sys.write_file(log, "${std.json.encode(LogLine { level: "error", msg: text })}\n", 0o644) ?? () }
+                1
+            }
+        }
+    }
+}
+
+@derive(std.Json) struct LogLine { level: str, msg: str }

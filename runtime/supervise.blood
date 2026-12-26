@@ -1,0 +1,34 @@
+namespace runtime
+
+/// The exit status a shell would report: the program's own, or 128 plus the signal that ended it.
+pub fn status_code(w: sys.Waited) -> i32 {
+    match w { .Exited { code, .. } => code, .Killed { signal, .. } => 128 + signal, .StillRunning => 0 }
+}
+
+/// Signals worth passing on to the program: hang-up, interrupt, quit, both user signals, terminate
+/// and window-size changes.
+const FORWARDED: [i32; 7] = [1, 2, 3, 10, 12, 15, 28]
+
+/// Blocks the forwarded signals and `SIGCHLD`, and returns the descriptor that reads them. Call it
+/// before launching, so that none is missed.
+pub fn watch_signals() -> i32 needs { sys.Kernel } fails { Error } {
+    let all: Vec<i32> = [sys.SIGCHLD]
+    for s in FORWARDED { all.push(s) }
+    sys.Kernel.signal_fd(all) catch { e => fail at("watch signals", "", e) }
+}
+
+/// Waits for `pid` to end, passing on signals read from `signals` meanwhile.
+pub fn supervise(pid: i32, signals: i32) -> i32 needs { sys.Kernel } fails { Error } {
+    let info = std.bytes.Bytes.with_capacity(128)
+    loop {
+        let seen = sys.Kernel.wait(pid, false) catch { e => fail at("wait", "$pid", e) }
+        if seen != .StillRunning { return status_code(seen) }
+        info.clear()
+        // struct signalfd_siginfo is 128 bytes and starts with the signal's number.
+        let _ = sys.Kernel.read(signals, mut info, 128) catch { std.os.Errno { code } if code == sys.EINTR => 0, e => fail at("read signals", "", e) }
+        if info.len() < 128 { continue }
+        let number = std.bytes.load_u32_le(info, 0).to_i32()
+        if number != sys.SIGCHLD { sys.Kernel.kill(pid, number) ?? () }
+        continue
+    }
+}

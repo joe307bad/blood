@@ -1,0 +1,9 @@
+/// `runtime`: the container lifecycle (create, start, run, exec, kill, delete, state) over
+/// `sys.Kernel`. It has no FFI and provides no host service of its own: whatever it does to the
+/// machine goes through the kernel it is given, live or simulated.
+Package {
+    name: "runtime"
+    src: "."
+    caps: []
+    deps: [Dep { name: "sys" }, Dep { name: "oci" }]
+}

@@ -1,0 +1,8 @@
+/// `oci`: OCI runtime and image spec types, and the pure compilers from their settings to what
+/// the kernel takes (mount flags, capability sets, seccomp BPF, device-filter eBPF). `caps: []`:
+/// this code reads untrusted JSON and can't do any I/O.
+Package {
+    name: "oci"
+    src: "."
+    caps: []
+}

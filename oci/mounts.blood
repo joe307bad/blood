@@ -1,0 +1,94 @@
+/// fstab-style mount options, sorted into what `mount(2)` takes.
+namespace oci
+
+const RDONLY: u64 = 1
+const REMOUNT: u64 = 32
+const BIND: u64 = 4096
+const REC: u64 = 16384
+
+/// `flags` for the mount itself, `propagation` to apply after it (`0`: leave), the `mount_setattr`
+/// bits of recursive options, and `data` for the filesystem.
+@derive(Eq, Show)
+pub struct MountPlan {
+    pub flags: u64 = 0
+    pub cleared: u64 = 0
+    pub propagation: Vec<u64> = []
+    pub recursive_set: u64 = 0
+    pub recursive_clear: u64 = 0
+    pub copy_up: bool = false
+    pub data: str = ""
+}
+
+struct Flag { name: str, bit: u64, on: bool }
+
+const FLAGS: [Flag; 26] = [
+    Flag { name: "ro", bit: 1, on: true }, Flag { name: "rw", bit: 1, on: false },
+    Flag { name: "nosuid", bit: 2, on: true }, Flag { name: "suid", bit: 2, on: false },
+    Flag { name: "nodev", bit: 4, on: true }, Flag { name: "dev", bit: 4, on: false },
+    Flag { name: "noexec", bit: 8, on: true }, Flag { name: "exec", bit: 8, on: false },
+    Flag { name: "sync", bit: 16, on: true }, Flag { name: "async", bit: 16, on: false },
+    Flag { name: "remount", bit: 32, on: true }, Flag { name: "mand", bit: 64, on: true },
+    Flag { name: "nomand", bit: 64, on: false }, Flag { name: "dirsync", bit: 128, on: true },
+    Flag { name: "nosymfollow", bit: 256, on: true }, Flag { name: "noatime", bit: 1024, on: true },
+    Flag { name: "atime", bit: 1024, on: false }, Flag { name: "nodiratime", bit: 2048, on: true },
+    Flag { name: "diratime", bit: 2048, on: false }, Flag { name: "bind", bit: 4096, on: true },
+    Flag { name: "rbind", bit: 20480, on: true }, Flag { name: "silent", bit: 32768, on: true },
+    Flag { name: "relatime", bit: 0x200000, on: true }, Flag { name: "norelatime", bit: 0x200000, on: false },
+    Flag { name: "strictatime", bit: 0x1000000, on: true }, Flag { name: "nostrictatime", bit: 0x1000000, on: false },
+]
+
+const PROPAGATION: [Flag; 8] = [
+    Flag { name: "private", bit: 0x40000, on: true }, Flag { name: "rprivate", bit: 0x44000, on: true },
+    Flag { name: "slave", bit: 0x80000, on: true }, Flag { name: "rslave", bit: 0x84000, on: true },
+    Flag { name: "shared", bit: 0x100000, on: true }, Flag { name: "rshared", bit: 0x104000, on: true },
+    Flag { name: "unbindable", bit: 0x20000, on: true }, Flag { name: "runbindable", bit: 0x24000, on: true },
+]
+
+/// `mount_setattr` bits: `MOUNT_ATTR_*`.
+const RECURSIVE: [Flag; 8] = [
+    Flag { name: "rro", bit: 1, on: true }, Flag { name: "rrw", bit: 1, on: false },
+    Flag { name: "rnosuid", bit: 2, on: true }, Flag { name: "rsuid", bit: 2, on: false },
+    Flag { name: "rnodev", bit: 4, on: true }, Flag { name: "rdev", bit: 4, on: false },
+    Flag { name: "rnoexec", bit: 8, on: true }, Flag { name: "rexec", bit: 8, on: false },
+]
+
+/// The mount propagation flags for a `rootfsPropagation` value, or `0` when it's unset.
+pub fn propagation_flag(name: str) -> u64 {
+    for p in PROPAGATION { if p.name == name { return p.bit } }
+    0
+}
+
+/// Sorts `options`; anything the kernel's generic layer doesn't know is filesystem data.
+pub fn MountPlan.from_options(options: Vec<str>) -> MountPlan {
+    let plan = MountPlan {}
+    for option in options {
+        if option == "defaults" || option == "" { continue }
+        if option == "tmpcopyup" { plan.copy_up = true; continue }
+        let known = false
+        for f in FLAGS {
+            if f.name == option {
+                known = true
+                if f.on { plan.flags |= f.bit; plan.cleared &= ~f.bit }
+                else { plan.flags &= ~f.bit; plan.cleared |= f.bit }
+            }
+        }
+        for p in PROPAGATION { if p.name == option { known = true; plan.propagation.push(p.bit) } }
+        for r in RECURSIVE {
+            if r.name == option {
+                known = true
+                if r.on { plan.recursive_set |= r.bit } else { plan.recursive_clear |= r.bit }
+            }
+        }
+        if !known {
+            if plan.data.len() > 0 { plan.data.push(",") }
+            plan.data.push(option)
+        }
+    }
+    plan
+}
+
+pub fn MountPlan.is_bind(p: MountPlan) -> bool { p.flags & BIND != 0 }
+/// A bind mount ignores every other flag, so options such as `ro` need a second, remounting call.
+pub fn MountPlan.needs_remount(p: MountPlan) -> bool {
+    p.is_bind() && (p.flags & ~(BIND | REC | REMOUNT) != 0 || p.cleared != 0)
+}
