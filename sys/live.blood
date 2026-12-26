@@ -56,7 +56,12 @@ pub layer Kernel.Live: Kernel needs { Raw } {
         for i in 1..11u64 {
             args.push_u64_le(if i == 4 { SIGCHLD.to_u64() } else if i == 10 && cgroup >= 0 { cgroup.to_u64() } else { 0 })
         }
-        Raw.args_in(435, args, 88)?.to_i32()
+        // Docker's own rules say there is no clone3, so that programs use the older call. That one
+        // can do all of it but the control group.
+        try { Raw.args_in(435, args, 88)?.to_i32() } catch {
+            std.os.Errno { code } if code == ENOSYS && cgroup < 0 => Raw.ints(56, flags | SIGCHLD.to_u64(), 0, 0, 0, 0)?.to_i32()
+            _ => ?
+        }
     }
     fn exec(path: str, argv: Vec<str>, env: Vec<str>) fails { std.os.Errno } {
         let texts: Vec<std.bytes.Bytes> = []

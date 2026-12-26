@@ -1,0 +1,8 @@
+/// `marrow-machine`: the first program of the container that a virtual machine runs in.
+Package {
+    name: "marrow.machine"
+    src: "."
+    entry: "marrow.machine.main"
+    caps: [.Clock, .Env, .Stdio]
+    deps: [Dep { name: "sys", allow_ffi: true }]
+}

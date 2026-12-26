@@ -33,11 +33,12 @@ pub fn enter_system() needs { sys.Kernel, std.sys.Clock } fails { Stop } {
 }
 
 /// The folders that can be written: `/run` in memory, `/var` on the second disk if there is one.
+/// A system that `marrow up` made (`made`) must have it, and brings its settings and folders.
 ///
 /// Inside another system's container, `/var` is whatever that system put there, and this program
 /// first leaves the topmost control group: the kernel gives limits only to groups below one that
 /// holds no program itself.
-pub fn make_places(inside: bool) needs { sys.Kernel } fails { Stop } {
+pub fn make_places(inside: bool, made: bool) needs { sys.Kernel } fails { Stop } {
     // Containers start in mount namespaces of their own; nothing they mount may come back here.
     mount("", "/", "", sys.MS_REC | sys.MS_PRIVATE, "")?
     // The system outside shows its own view there, which can only be read.
@@ -52,6 +53,23 @@ pub fn make_places(inside: bool) needs { sys.Kernel } fails { Stop } {
     mount("pts", "/dev/pts", "devpts", sys.MS_NOSUID | sys.MS_NOEXEC, "mode=620,gid=5,ptmxmode=666")?
     mount("shm", "/dev/shm", "tmpfs", sys.MS_NOSUID | sys.MS_NODEV, "mode=1777")?
     let kept = !inside && sys.exists("/dev/vdb") && try { mount("/dev/vdb", "/var", "ext4", sys.MS_NOATIME, "")?; true } catch { _ => false }
+    // Going on without the disk would look like an empty system, and lose what is written to it.
+    if made && !kept { fail Stop { why: "the data disk can't be used" } }
+    if made { bring_in()? }
     if !kept && !inside { mount("var", "/var", "tmpfs", sys.MS_NODEV, "mode=755")? }
     for d in ["/var/lib/vessel", "/var/lib/marrow"] { sys.mkdir_all(d, 0o755) catch { e => fail at("create $d", e) } }
+}
+
+/// From the machine around this one: the settings, on the third disk, and folders of its own.
+fn bring_in() needs { sys.Kernel } fails { Stop } {
+    mount("settings", "/settings", "tmpfs", sys.MS_NOSUID | sys.MS_NODEV | sys.MS_NOEXEC, "mode=700")?
+    let text = sys.read_file("/dev/vdc") catch { e => fail at("read the settings", e) }
+    sys.write_file("/settings/env", text, 0o600) catch { e => fail at("write the settings", e) }
+    let folders = std.text.from_utf8_lossy(sys.read_file("/etc/folders") ?? std.bytes.Bytes.new()).trim()
+    if folders == "" { return }
+    let module = sys.Kernel.open(sys.AT_FDCWD, "/lib/modules/9p.ko", sys.O_RDONLY | sys.O_CLOEXEC, 0) catch { e => fail at("open 9p.ko", e) }
+    defer sys.Kernel.close(module)
+    sys.Kernel.load_module(module, "") catch { e => fail at("load 9p.ko", e) }
+    let i: u64 = 0
+    for inside in folders.split("\n") { mount("folder$i", inside, "9p", sys.MS_NOSUID | sys.MS_NODEV, "trans=virtio,version=9p2000.L,msize=262144")?; i += 1 }
 }

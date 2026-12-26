@@ -1,0 +1,92 @@
+/// Runs one virtual machine with QEMU: makes its disks, starts it, and when asked to stop presses
+/// Ctrl-Alt-Del on its keyboard, which Marrow's init takes as "stop everything and leave".
+namespace marrow.machine
+
+const USAGE: str = "usage: marrow-machine MEGABYTES CPUS DISK_MEGABYTES FOLDERS PORT..."
+const DATA: str = "/disk/data.img"
+const SETTINGS: str = "/settings/disk"
+const PATH: str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+@derive(Eq, Show)
+struct Stop { why: str }
+fn at(step: str, e: std.os.Errno) -> Stop { Stop { why: "$step: ${e.message()}" } }
+
+/// Starts a program. `input` becomes its standard input, and what it has to say goes to our errors.
+fn begin(args: Vec<str>, input: i32) -> i32 needs { sys.Kernel } fails { Stop } {
+    let pid = sys.Kernel.clone(0, -1) catch { e => fail at("start ${args[0]}", e) }
+    if pid != 0 { return pid }
+    // The new process: it ends here, whatever happens.
+    try {
+        if input >= 0 { sys.Kernel.dup_to(input, 0)? }
+        sys.Kernel.dup_to(2, 1)?
+        sys.Kernel.unblock_signals()?
+        sys.Kernel.close_from(3, true)?
+        sys.Kernel.exec(args[0], args, [PATH])?
+    } catch { e => { let _ = sys.Kernel.write(2, "marrow-machine: ${args[0]}: ${e.message()}\n") ?? 0 } }
+    sys.Kernel.exit(127)
+    0
+}
+
+fn finish(args: Vec<str>) needs { sys.Kernel } fails { Stop } {
+    let pid = begin(args, -1)?
+    match sys.Kernel.wait(pid, true) catch { e => fail at(args[0], e) } { .Exited { code, .. } if code == 0 => (), _ => fail Stop { why: "${args[0]} failed" } }
+}
+
+/// The machine's own disk, made once. It gets its name only when it is whole, so one that was
+/// interrupted is made again, and one with data on it is never touched.
+fn make_data(megabytes: str) needs { sys.Kernel } fails { Stop } {
+    if sys.exists(DATA) { return }
+    let new = "$DATA.new"
+    finish(["/usr/bin/truncate", "-s", "0", new.clone()])?
+    finish(["/usr/bin/truncate", "-s", "${megabytes}M", new.clone()])?
+    finish(["/sbin/mkfs.ext4", "-q", "-F", new.clone()])?
+    sys.Kernel.rename(new, DATA) catch { e => fail at("name the data disk", e) }
+}
+
+/// The settings travel as a small disk of text: a disk is a whole number of sectors, so it ends in
+/// empty lines.
+fn make_settings() needs { sys.Kernel } fails { Stop } {
+    let text = sys.read_file("/settings/env") catch { e => fail at("read the settings", e) }
+    while text.len() == 0 || text.len() % 4096 != 0 { text.push_str("\n") }
+    sys.write_file(SETTINGS, text, 0o600) catch { e => fail at("write the settings", e) }
+}
+
+fn run(argv: Vec<str>) -> i32 needs { sys.Kernel } fails { Stop } {
+    make_data(argv[2])?
+    make_settings()?
+    let fast = sys.exists("/dev/kvm")
+    if !fast { let _ = sys.Kernel.write(2, "marrow-machine: there is no /dev/kvm here, so the machine is emulated, and slow\n") ?? 0 }
+    let network: str = "user,model=virtio-net-pci"
+    for p in argv.slice(4, argv.len()) { network.push(",hostfwd=tcp::$p-:$p") }
+    let args: Vec<str> = ["/usr/bin/qemu-system-x86_64", "-M", "q35", "-accel", if fast { "kvm" } else { "tcg,thread=multi,tb-size=256" }, "-cpu", if fast { "host" } else { "max" }
+        "-m", argv[0].clone(), "-smp", argv[1].clone(), "-display", "none", "-vga", "none", "-no-reboot", "-monitor", "stdio", "-device", "virtio-rng-pci"
+        "-chardev", "file,id=console,path=/proc/self/fd/2,append=on", "-serial", "chardev:console"
+        "-kernel", "/boot/vmlinuz", "-initrd", "/boot/initrd", "-append", "console=ttyS0 quiet panic=1"
+        "-drive", "file=/boot/system.img,if=virtio,format=raw,readonly=on", "-drive", "file=$DATA,if=virtio,format=raw", "-drive", "file=$SETTINGS,if=virtio,format=raw,readonly=on"
+        "-nic", network]
+    for i in 0..(std.num.parse_u64(argv[3]) ?? 0) { args.push("-virtfs"); args.push("local,path=/folders/$i,mount_tag=folder$i,security_model=passthrough") }
+    let signals = sys.Kernel.signal_fd([sys.SIGCHLD, sys.SIGTERM, sys.SIGINT]) catch { e => fail at("watch signals", e) }
+    let (ours, theirs) = sys.Kernel.pipe() catch { e => fail at("make a pipe", e) }
+    let pid = begin(args, ours)?
+    sys.Kernel.close(ours)
+    while true {
+        let info = std.bytes.Bytes.with_capacity(128)
+        let _ = sys.Kernel.read(signals, mut info, 128) catch { e => fail at("wait", e) }
+        if info.len() < 128 { continue }
+        if std.bytes.load_u32_le(info, 0).to_i32() != sys.SIGCHLD { sys.write_all(theirs, "sendkey ctrl-alt-delete\n") ?? (); continue }
+        match sys.Kernel.wait(pid, false) catch { e => fail at("wait for the machine", e) } {
+            .Exited { code, .. } => return code
+            .Killed { signal, .. } => return 128 + signal
+            .StillRunning => continue
+        }
+    }
+    1
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sys.Host } {
+        let argv = std.os.args()
+        if argv.len() < 4 { std.sys.Stdio.eprintln(USAGE); return 2 }
+        try { run(argv)?.to_u8() } catch { e => { std.sys.Stdio.eprintln("marrow-machine: ${e.why}"); 1 } }
+    }
+}

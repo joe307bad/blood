@@ -6,7 +6,7 @@ usage: marrow up FILE                      builds the system FILE describes and 
        marrow status FILE | logs FILE
        marrow run FILE SERVICE PROG...     runs a program of a service, with its settings, by itself
        marrow show FILE                    what would be built
-The machine is a Docker container. Its random settings are kept in $$MARROW_DIR, or ~/.marrow.
+The machine is a Docker container or, with `kind = "vm"`, a virtual machine in one. Its random settings are kept in $$MARROW_DIR, or ~/.marrow.
 """
 
 @derive(Eq, Show) struct Stop { why: str }
@@ -67,14 +67,28 @@ fn build(p: Plan) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Sto
     let m = p.machine
     let init = std.os.env("MARROW_INIT") ?? "${p.folder}/target/marrow-init"
     let _ = tool(["mkdir", "$work/none", "$work/files"])?
-    let _ = tool(["cp", "-L", init, "$work/marrow-init"])?
+    let _ = tool(["cp", "-L", init.clone(), "$work/marrow-init"])?
     for (name, text) in [("Dockerfile", m.recipe()), ("services.toml", m.services_file())] { std.sys.write_text("$work/$name", text) catch { e => fail Stop { why: "$name: $e" } } }
     for x in m.made {
         let _ = tool(["mkdir", "$work/files/${x.name}"])?
         for i in 0..x.files.len() { let _ = tool(["cp", "-L", "--", "${p.folder}/${x.files[i].0}", "$work/files/${x.name}/$i"])? }
     }
+    let vm = m.kind == .Vm
+    if vm {
+        let built = std.path.parent(init) ?? "."
+        let _ = tool(["mkdir", "-p", "$work/net/etc"])?
+        let _ = tool(["cp", "-L", "$built/marrow-net", "$work/net/marrow-net"])?
+        let _ = tool(["cp", "-L", "$built/marrow-machine", "$work/marrow-machine"])?
+        let _ = tool(["ln", "-s", "/run/net/resolv.conf", "$work/net/etc/resolv.conf"])?
+        let folders: str = ""
+        for f in m.folders { folders.push("${f[(f.find(":") ?? 0) + 1..]}\n") }
+        let port = if m.listen == "" { "0" } else { m.listen[(m.listen.find(":") ?? 0) + 1..].clone() }
+        for (name, text) in [("folders", folders), ("listen", port)] { std.sys.write_text("$work/$name", text) catch { e => fail Stop { why: "$name: $e" } } }
+    }
     let _ = tool(["chmod", "-R", "a+rX", work.clone()])?
     let _ = tool(["docker", "build", "-q", "-t", m.name.clone(), work.clone()])?
+    // `marrow run` needs the services' files, which a virtual machine has only on its disk.
+    if vm { let _ = tool(["docker", "build", "-q", "--target", "system", "-t", "${m.name}-system", work.clone()])? }
 }
 
 /// Whether something answers at the machine's address.
@@ -90,34 +104,63 @@ fn answers(m: marrow.core.Machine) -> bool needs { std.sys.Net } {
 /// What the machine said, on either of its outputs.
 fn logs(name: str, lines: str) -> str needs { std.sys.Process } fails { Stop } { tool(["sh", "-c", "docker logs --tail \"$$2\" \"$$1\" 2>&1", "sh", name.clone(), lines.clone()])? }
 
+/// A machine that becomes the other kind would start empty, with its data left in the old place.
+fn same_kind(m: marrow.core.Machine) needs { std.sys.Process } fails { Stop } {
+    let (other, is) = if m.kind == .Vm { (m.name.clone(), "a container") } else { ("${m.name}-disk", "a virtual machine") }
+    let found = tool(["docker", "volume", "ls", "-q", "--filter", "name=^$other$$"])?.trim()
+    if found != "" { fail Stop { why: "${m.name} was $is, and its data is in the volume $other. It doesn't move by itself: use another `name`, or move the data and remove the volume" } }
+}
+
+/// Docker's arguments for a virtual machine. Its container has no rights beyond the usual ones, a
+/// network of its own, and the ports that were asked for.
+fn vm_args(p: Plan, stop: str) -> Vec<str> needs { std.sys.Fs } {
+    let m = p.machine
+    let args: Vec<str> = ["docker", "create", "--name", m.name.clone(), "--restart", "unless-stopped", "--stop-timeout", stop.clone(), "--cpus", m.cpus.clone(), "--memory", "${m.megabytes() + 512}m", "--log-opt", "max-size=5m"
+        "--security-opt", "no-new-privileges", "-v", "${m.name}-disk:/disk"]
+    if has_kvm() { args.push("--device"); args.push("/dev/kvm") }
+    let host = m.listen[..m.listen.find(":") ?? 0].clone()
+    for n in m.ports { args.push("-p"); args.push(if host == "" { "127.0.0.1:$n:$n" } else { "$host:$n:$n" }) }
+    for i in 0..m.folders.len() { args.push("-v"); args.push("${m.folders[i][..m.folders[i].find(":") ?? 0]}:/folders/$i") }
+    for a in [m.name.clone(), "${m.megabytes()}", "${m.processors()}", "${m.disk}", "${m.folders.len()}"] { args.push(a.clone()) }
+    for n in m.ports { args.push("$n") }
+    args
+}
+fn has_kvm() -> bool needs { std.sys.Fs } { std.sys.Fs.exists("/dev/kvm") ?? false }
+
 fn up(p: Plan) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { Stop } {
     let m = p.machine
+    let vm = m.kind == .Vm
+    same_kind(m)?
     let settings = settle(p)?
     // Built first: the old one goes on until the new one is there.
     build(p)?
-    let stop = "${std.num.max(m.stop, 10)}"
+    // An emulated machine does everything slowly, ending too.
+    let slow = vm && !has_kvm()
+    let stop = "${std.num.max(m.stop, 10) + if slow { 120 } else if vm { 10 } else { 0 }}"
     let _ = tool(["docker", "stop", "-t", stop.clone(), m.name.clone()]) ?? ""
     let _ = tool(["docker", "rm", m.name.clone()]) ?? ""
     // Not privileged: it may mount and make control groups of its own, and has none of the
     // machine's devices.
-    let args: Vec<str> = ["docker", "create", "--name", m.name.clone(), "--network", "host", "--cgroupns", "private", "--restart", "unless-stopped", "--stop-timeout", stop
+    let args: Vec<str> = ["docker", "create", "--name", m.name.clone(), "--network", "host", "--cgroupns", "private", "--restart", "unless-stopped", "--stop-timeout", stop.clone()
         "--cpus", m.cpus.clone(), "--memory", m.memory.clone(), "--log-opt", "max-size=5m", "--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_RESOURCE"
         "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined", "--security-opt", "systempaths=unconfined"]
     let has_var = false
     for f in m.folders { if f.ends_with(":/var") { has_var = true }; args.push("-v"); args.push(f.clone()) }
     if !has_var { args.push("-v"); args.push("${m.name}:/var") }
     args.push(m.name.clone())
-    let _ = tool(args)?
+    let _ = tool(if vm { vm_args(p, stop) } else { args })?
     let _ = tool(["docker", "cp", "-q", settings, "${m.name}:/settings/env"])?
     let _ = tool(["docker", "start", m.name.clone()])?
     let from = std.sys.Clock.now()
-    while !answers(m) {
+    // Docker answers at a virtual machine's ports before it does, so there its own word counts.
+    let patience: u64 = if slow { 1200 } else if vm { 180 } else { 60 }
+    while !(if vm { m.listen == "" || logs(m.name, "all")?.contains("marrow: answers on port") } else { answers(m) }) {
         // Docker starts one that ended again and again: once is enough to know.
         let again = tool(["docker", "inspect", "-f", "{{.RestartCount}}", m.name.clone()])?.trim() != "0"
-        if again || std.sys.Clock.now() - from > 60_000_000_000 { fail Stop { why: "${if again { "it ended by itself" } else { "it started, but nothing answers at ${m.listen}" }}:\n${logs(m.name, "20")?}" } }
-        std.sys.Clock.sleep(std.time.millis(200))
+        if again || std.sys.Clock.now() - from > patience * 1_000_000_000 { fail Stop { why: "${if again { "it ended by itself" } else { "it started, but nothing answers at ${m.listen}" }}:\n${logs(m.name, "20")?}" } }
+        std.sys.Clock.sleep(std.time.millis(if vm { 500 } else { 200 }))
     }
-    std.sys.Stdio.write_out("${m.name} is up${if m.listen == "" { "" } else { " at ${m.listen}" }}, with ${m.services.len()} services\n") ?? ()
+    std.sys.Stdio.write_out("${m.name} is up${if m.listen == "" { "" } else { " at ${m.listen}" }}, with ${m.services.len()} services${if slow { ". It is emulated, as there is no /dev/kvm here" } else { "" }}\n") ?? ()
 }
 
 /// The program is looked for in the service's own files, and gets its settings.
@@ -127,7 +170,7 @@ fn once(p: Plan, name: str, program: Vec<str>) -> str needs { std.sys.Fs, std.sy
         let args: Vec<str> = ["docker", "run", "--rm", "--network", "none", "--entrypoint", "/services/${s.image}${program[0]}"]
         if s.secrets != "" { args.push("--env-file"); args.push("${p.state}/settings") }
         for e in s.env { args.push("-e"); args.push(e.clone()) }
-        args.push(p.machine.name.clone())
+        args.push(if p.machine.kind == .Vm { "${p.machine.name}-system" } else { p.machine.name.clone() })
         for i in 1..program.len() { args.push(program[i].clone()) }
         return tool(args)?
     }
@@ -143,7 +186,7 @@ pub fn main() -> u8 {
             let name = p.machine.name.clone()
             let said: str = match argv[0] {
                 "up" => { up(p)?; "" }
-                "down" => { let _ = tool(["docker", "stop", "-t", "${std.num.max(p.machine.stop, 10)}", name.clone()])?; "$name is down\n" }
+                "down" => { let _ = tool(["docker", "stop", name.clone()])?; "$name is down\n" }
                 "status" => tool(["docker", "ps", "-a", "--filter", "name=^$name$$", "--format", "{{.Names}}: {{.Status}}"])?
                 "logs" => logs(name, "50")?
                 "show" => "${p.machine.recipe()}\n${p.machine.services_file()}"

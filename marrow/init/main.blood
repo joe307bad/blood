@@ -5,7 +5,8 @@ const LEAVE_AGAIN: u32 = 0x1234567
 
 fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
 
-/// Where output goes inside another system's container: what that system reads, kept open here.
+/// Where output goes when somebody outside reads it, kept open here: the output of the container
+/// this runs in, or the console of a virtual machine that `marrow up` made.
 const OUTSIDE: str = "/proc/self/fd/9"
 
 /// To the kernel's log, so it is on the console and in order with the kernel's own lines; inside a
@@ -98,8 +99,35 @@ fn pid_of(all: Vec<Live>, service: u64) -> i32 {
     0
 }
 
-/// Runs the machine until it is told to stop; answers how to leave.
-fn run(services: Vec<marrow.core.Service>, signals: i32) -> u32 needs { sys.Kernel, std.sys.Clock } {
+/// Whether something listens on this port here.
+fn answers(port: u16) -> bool needs { sys.Kernel } {
+    let s = sys.Kernel.socket(2, 1, 0) catch { _ => return false }
+    defer sys.Kernel.close(s)
+    // struct sockaddr_in
+    let a = std.bytes.Bytes.zeroed(16)
+    a.put_u16_le(0, 2)
+    a.put_u16_be(2, port)
+    a.put_u32_be(4, 0x7f000001)
+    try { sys.Kernel.connect(s, a)?; true } catch { _ => false }
+}
+
+/// A console that passes text on as it is, without adding carriage returns.
+fn plain_console() needs { sys.Kernel } fails { Stop } {
+    let fd = sys.Kernel.open(sys.AT_FDCWD, "/dev/ttyS0", sys.O_RDWR | sys.O_NOCTTY, 0) catch { e => fail at("open the console", e) }
+    let t = std.bytes.Bytes.with_capacity(64)
+    t.resize(64, 0)
+    // TCGETS, and TCSETS without OPOST
+    sys.Kernel.ioctl_buf(fd, 0x5401, mut t) ?? ()
+    t.put_u32_le(4, std.bytes.load_u32_le(t, 4) & 0xfffffffe)
+    sys.Kernel.ioctl_buf(fd, 0x5402, mut t) ?? ()
+    sys.Kernel.dup_to(fd, 9) catch { e => fail at("keep the console", e) }
+    if fd != 9 { sys.Kernel.close(fd) }
+}
+
+/// Runs the machine until it is told to stop; answers how to leave. Says when something listens on
+/// `port`, unless that is 0: nobody outside can see it.
+fn run(services: Vec<marrow.core.Service>, signals: i32, port: u16) -> u32 needs { sys.Kernel, std.sys.Clock } {
+    let told = port == 0
     let s = marrow.core.Supervisor.new(services)
     let tty = console()
     let live: Vec<Live> = []
@@ -138,7 +166,9 @@ fn run(services: Vec<marrow.core.Service>, signals: i32) -> u32 needs { sys.Kern
             }
         }
         if reaped { continue }
+        if !told && answers(port) { told = true; say("answers on port $port") }
         let wait: i32 = match s.next_time() { .Some(t) => { let now = now_ms(); if t > now { std.num.min(t - now, 60000).to_i32() } else { 0 } }, .None => -1 }
+        if !told && (wait < 0 || wait > 200) { wait = 200 }
         let fds: Vec<sys.PollFd> = [sys.PollFd { fd: signals, events: sys.POLLIN }]
         if (sys.Kernel.poll(mut fds, wait) ?? 0) == 0 { continue }
         let info = std.bytes.Bytes.with_capacity(128)
@@ -154,11 +184,11 @@ fn run(services: Vec<marrow.core.Service>, signals: i32) -> u32 needs { sys.Kern
     how
 }
 
-fn boot() -> u32 needs { sys.Kernel, std.sys.Clock } fails { Stop } {
-    // The services are there already when something else started this: a container, not a machine.
-    let inside = sys.exists("/etc/services.toml")
+fn boot(inside: bool) -> u32 needs { sys.Kernel, std.sys.Clock } fails { Stop } {
     if inside { sys.Kernel.dup_to(2, 9) catch { e => fail at("keep the output", e) } } else { enter_system()? }
-    make_places(inside)?
+    let made = !inside && sys.exists("/settings")
+    if made { plain_console()? }
+    make_places(inside, made)?
     if !inside { sys.Kernel.reboot(0) ?? () }
     sys.Kernel.set_hostname("marrow") ?? ()
     let lo = sys.Kernel.socket(2, 2, 0) catch { e => fail at("open a socket", e) }
@@ -171,16 +201,19 @@ fn boot() -> u32 needs { sys.Kernel, std.sys.Clock } fails { Stop } {
     let signals = sys.Kernel.signal_fd([sys.SIGCHLD, sys.SIGTERM, sys.SIGINT, sys.SIGUSR1, sys.SIGUSR2]) catch { e => fail at("watch signals", e) }
     let text = sys.read_file("/etc/services.toml") catch { e => fail at("read services.toml", e) }
     let services = marrow.core.parse(std.text.from_utf8_lossy(text)) catch { e => fail Stop { why: e.text() } }
-    run(services, signals)
+    let port = if made { std.num.parse_u16(std.text.from_utf8_lossy(sys.read_file("/etc/listen") ?? std.bytes.Bytes.new()).trim()) ?? 0 } else { 0 }
+    run(services, signals, port)
 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, sys.Host } {
         if sys.Kernel.getpid() != 1 { std.sys.Stdio.eprintln("marrow-init runs as the first program of a machine"); return 2 }
-        let how = try { boot()? } catch { e => { say("can't start: ${e.why}"); std.sys.Stdio.eprintln("marrow: can't start: ${e.why}"); LEAVE_OFF } }
+        // The services are there already when something else started this: a container, not a machine.
+        let inside = sys.exists("/etc/services.toml")
+        let how = try { boot(inside)? } catch { e => { say("can't start: ${e.why}"); std.sys.Stdio.eprintln("marrow: can't start: ${e.why}"); LEAVE_OFF } }
         sys.Kernel.sync()
         // Ending is enough to leave a container.
-        if sys.exists(OUTSIDE) { return if how == LEAVE_AGAIN { 0 } else { 1 } }
+        if inside { return if how == LEAVE_AGAIN { 0 } else { 1 } }
         sys.Kernel.umount("/var", sys.MNT_DETACH) ?? ()
         sys.Kernel.sync()
         sys.Kernel.reboot(how) ?? ()
