@@ -10,7 +10,7 @@ Building native Apple apps and rethinking containers from the ground up in [Bloo
 | 4 | **Marrow** | BurmillaOS, rewritten in Blood with a focus on performance | [`marrow/`](marrow/README.md) |
 | 5 | **Bank** | A container registry (optional) | [`bank/`](bank/README.md) |
 
-Why the names: **plasma** is the clear, translucent part of blood, like Liquid Glass. A **garden** is many different plants tended into one healthy whole, as good software is many parts tested and tuned together; its concepts are gardening-themed (see [`garden/README.md`](garden/README.md#the-vocabulary)). A **vessel** carries blood, the way a container carries a process. **Marrow** is where blood is made: the base of the system that everything else grows from. A blood **bank** stores blood until it's needed, the way a registry stores images.
+Why the names: **plasma** is the clear, translucent part of blood, like Liquid Glass. A **garden** is many different plants tended into one healthy whole, as good software is many parts tested and tuned together. A **vessel** carries blood, the way a container carries a process. **Marrow** is where blood is made: the base of the system that everything else grows from. A blood **bank** stores blood until it's needed, the way a registry stores images.
 
 > [!WARNING]
 > Blood is pre-alpha (this plan was written against v0.0.23, December 2026). It has no backward compatibility before 1.0, its ownership checker has known gaps, and its TLS and cryptography are unaudited. Everything here is an experiment until Blood stabilizes.
