@@ -18,6 +18,7 @@ priv shareable extern service Raw {
     fn two_bufs(nr: i64, ...@ptr a: [u8], @ptr b: [u8]) -> i64 fails { std.os.Errno } = "syscall"
     fn at_path_in(nr: i64, ...at: i64, @ptr p: [u8], @ptr data: [u8], len: u64) -> i64 fails { std.os.Errno } = "syscall"
     fn at_path_flags_in(nr: i64, ...at: i64, @ptr p: [u8], flags: u64, @ptr data: [u8], len: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn fd_path_in(nr: i64, ...fd: i64, @ptr p: [u8], @ptr data: [u8], len: u64, flags: u64) -> i64 fails { std.os.Errno } = "syscall"
     fn at_path_out(nr: i64, ...at: i64, @ptr p: [u8], @ptr mut data: [u8], a: u64) -> i64 fails { std.os.Errno } = "syscall"
     fn ints_in(nr: i64, ...a: u64, b: u64, @ptr data: [u8], c: u64, d: u64) -> i64 fails { std.os.Errno } = "syscall"
     fn ints_out(nr: i64, ...a: u64, b: u64, @ptr mut data: [u8], c: u64) -> i64 fails { std.os.Errno } = "syscall"
@@ -150,6 +151,7 @@ pub layer Kernel.Live: Kernel needs { Raw } {
     fn chmod(at_fd: i32, path: str, mode: u32) fails { std.os.Errno } { let _ = Raw.at_path(268, at(at_fd), c(path)?, mode.to_u64(), 0, 0)? }
     fn fchmod(fd: i32, mode: u32) fails { std.os.Errno } { let _ = Raw.ints(91, fd.to_u64(), mode.to_u64(), 0, 0, 0)? }
     fn chown(at_fd: i32, path: str, uid: u32, gid: u32, flags: u64) fails { std.os.Errno } { let _ = Raw.at_path(260, at(at_fd), c(path)?, uid.to_u64(), gid.to_u64(), flags)? }
+    fn set_xattr(fd: i32, name: str, value: [u8]) fails { std.os.Errno } { let _ = Raw.fd_path_in(190, at(fd), c(name)?, value, value.len(), 0)? }
     fn set_mtime(at_fd: i32, path: str, seconds: i64) fails { std.os.Errno } {
         let times = std.bytes.Bytes.with_capacity(32)
         for _ in 0..2u64 {

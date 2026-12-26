@@ -1,0 +1,269 @@
+namespace vessel.cli
+
+const USAGE: str = """
+usage: vessel <command>
+  pull IMAGE                     fetch an image from its registry
+  run [options] IMAGE [CMD...]   run a container
+      --rm  -d  -t  --name N  -e K=V  -v SRC:DST[:ro]  -w DIR  -u USER[:GROUP]
+      --net host|none  --memory BYTES[k|m|g]  --pids N  --read-only  --entrypoint PROG
+  exec ID CMD...                 run a program in a running container
+  ps      images                 list containers; list images
+  stop ID     kill ID            end a container, politely; at once
+  rm ID...    rmi IMAGE...       delete containers; delete images
+Networking is the host's own, or none.
+"""
+const RUN: str = "/run/vessel"
+
+@derive(Eq, Show) pub struct Error { reason: str }
+fn sorry(reason: str) -> Error { Error { reason: reason.clone() } }
+fn from_store(e: store.Error) -> Error { Error { reason: e.text() } }
+fn from_run(e: runtime.Error) -> Error { Error { reason: e.text() } }
+
+struct Options {
+    name: str = "", image: str = "", command: Vec<str> = [], env: Vec<str> = [], volumes: Vec<str> = [], cwd: str = "", user: str = ""
+    network: str = "host", memory: str = "", pids: str = "", entrypoint: str = "", remove: bool = false, detach: bool = false, tty: bool = false, read_only: bool = false
+}
+
+fn read_options(argv: Vec<str>) -> Options fails { Error } {
+    let o = Options {}
+    let i: u64 = 1
+    while i < argv.len() {
+        let word = argv[i].clone()
+        i += 1
+        if !word.starts_with("-") { o.image = word; o.command = argv.slice(i, argv.len()); break }
+        match word {
+            "--rm" => { o.remove = true; continue }
+            "-d" | "--detach" => { o.detach = true; continue }
+            "-t" | "--tty" | "-it" | "-ti" => { o.tty = true; continue }
+            "-i" => continue
+            "--read-only" => { o.read_only = true; continue }
+            _ => {}
+        }
+        if i >= argv.len() { fail sorry("$word needs a value") }
+        let value = argv[i].clone()
+        i += 1
+        match word {
+            "--name" => o.name = value
+            "-e" | "--env" => o.env.push(value)
+            "-v" | "--volume" => o.volumes.push(value)
+            "-w" | "--workdir" => o.cwd = value
+            "-u" | "--user" => o.user = value
+            "--net" | "--network" => o.network = value
+            "-m" | "--memory" => o.memory = value
+            "--pids" | "--pids-limit" => o.pids = value
+            "--entrypoint" => o.entrypoint = value
+            _ => fail sorry("unknown option $word")
+        }
+    }
+    if o.image == "" { fail sorry("run needs an image") }
+    if o.tty { fail sorry("-t isn't supported yet") }
+    if o.network != "host" && o.network != "none" { fail sorry("--net takes host or none") }
+    o
+}
+
+fn bytes_of(text: str) -> i64 fails { Error } {
+    let unit: u64 = if text.ends_with("g") { 1 << 30 } else if text.ends_with("m") { 1 << 20 } else if text.ends_with("k") { 1024 } else { 1 }
+    let digits: str = if unit == 1 { text.clone() } else { text[..text.len() - 1].clone() }
+    let n = std.num.parse_u64(digits) catch { _ => fail sorry("$text is not a size") }
+    if n > 1 << 32 && unit > 1 || n > 1 << 60 { fail sorry("$text is too big") }
+    (n * unit).to_i64()
+}
+
+fn split_once(text: str, sep: str) -> (str, str) {
+    let at = text.find(sep) ?? return (text.clone(), "")
+    let (a, b): (str, str) = (text[..at].clone(), text[at + sep.len()..].clone())
+    (a, b)
+}
+
+/// Reads a file of the image without following a link out of it.
+fn image_file(rootfs: str, path: str) -> str needs { sys.Kernel } {
+    let root = sys.Kernel.open(sys.AT_FDCWD, rootfs, sys.O_PATH | sys.O_DIRECTORY | sys.O_CLOEXEC, 0) ?? return ""
+    defer sys.Kernel.close(root)
+    let fd = sys.Kernel.open_in(root, path, sys.O_RDONLY | sys.O_CLOEXEC, 0, sys.RESOLVE_IN_ROOT) ?? return ""
+    defer sys.Kernel.close(fd)
+    let out = std.bytes.Bytes.with_capacity(4096)
+    while out.len() < 1 << 20 && (sys.Kernel.read(fd, mut out, 65536) ?? 0) > 0 {}
+    std.text.from_utf8_lossy(out)
+}
+
+/// `name:password:id:...` lines: the fields of the one called `name`.
+fn entry(text: str, name: str) -> Vec<str> { for line in text.split("\n") { let f: Vec<str> = []; for p in line.split(":") { f.push(p.clone()) }; if f.len() > 2 && f[0] == name { return f } }; [] }
+
+fn number(text: str) -> Option<u32> { try { let n = std.num.parse_u64(text)?; if n < 4294967295 { .Some(n.to_u32()) } else { .None } } catch { _ => .None } }
+
+fn find_user(rootfs: str, wanted: str) -> oci.User needs { sys.Kernel } fails { Error } {
+    let u = oci.User {}
+    if wanted == "" { return u }
+    let (who, group) = split_once(wanted, ":")
+    match number(who) {
+        .Some(n) => u.uid = n
+        .None => {
+            let f = entry(image_file(rootfs, "/etc/passwd"), who)
+            if f.len() < 4 { fail sorry("the image has no user $who") }
+            u.uid = (std.num.parse_u64(f[2]) ?? 0).to_u32()
+            u.gid = (std.num.parse_u64(f[3]) ?? 0).to_u32()
+        }
+    }
+    if group != "" {
+        u.gid = match number(group) {
+            .Some(n) => n
+            .None => {
+                let f = entry(image_file(rootfs, "/etc/group"), group)
+                if f.len() < 3 { fail sorry("the image has no group $group") }
+                (std.num.parse_u64(f[2]) ?? 0).to_u32()
+            }
+        }
+    }
+    u
+}
+
+fn make_config(id: str, o: Options, image: store.Image, rootfs: str) -> oci.Config needs { sys.Kernel } fails { Error } {
+    let c = oci.Config.standard(id, rootfs)
+    let d = image.config
+    let p = c.process ?? oci.Process {}
+    let first: Vec<str> = if o.entrypoint != "" { [o.entrypoint.clone()] } else { d.entrypoint ?? [] }
+    let rest: Vec<str> = if !o.command.is_empty() { o.command.clone() } else if o.entrypoint != "" { [] } else { d.cmd ?? [] }
+    for a in first { p.args.push(a.clone()) }
+    for a in rest { p.args.push(a.clone()) }
+    if p.args.is_empty() { fail sorry("${image.name} names no program: give one") }
+    if d.env is .Some(e) { p.env = e.clone() }
+    if p.env.is_empty() { p.env.push("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin") }
+    p.env.push("HOSTNAME=$id")
+    for e in o.env { p.env.push(e.clone()) }
+    p.cwd = if o.cwd != "" { o.cwd.clone() } else { (d.working_dir ?? "/").clone() }
+    if p.cwd == "" { p.cwd = "/" }
+    p.user = find_user(rootfs, if o.user != "" { o.user } else { d.user ?? "" })?
+    // As Docker does: only root keeps its capabilities across exec.
+    if p.user.uid != 0 { p.capabilities = .Some(oci.Capabilities { bounding: (p.capabilities ?? oci.Capabilities {}).bounding }) }
+    c.process = .Some(p)
+    c.annotations.insert("vessel.image", image.name.clone())
+    if o.read_only { c.root = .Some(oci.Root { path: rootfs.clone(), readonly: true }) }
+    let l = c.linux ?? oci.Linux {}
+    if o.network == "none" { l.namespaces.push(oci.Namespace { kind: "network" }) } else {
+        for f in ["/etc/resolv.conf", "/etc/hosts"] { if sys.exists(f) { c.mounts.push(oci.bind(f, f, true)) } }
+    }
+    let r = oci.Resources {}
+    if o.memory != "" { r.memory = .Some(oci.Memory { limit: .Some(bytes_of(o.memory)?) }) }
+    if o.pids != "" { r.pids = .Some(oci.Pids { limit: .Some(bytes_of(o.pids)?) }) }
+    l.resources = .Some(r)
+    c.linux = .Some(l)
+    for v in o.volumes {
+        let (from, tail) = split_once(v, ":")
+        let (to, mode) = split_once(tail, ":")
+        if !from.starts_with("/") || !to.starts_with("/") || mode != "" && mode != "ro" && mode != "rw" { fail sorry("-v takes /SRC:/DST[:ro]") }
+        c.mounts.push(oci.bind(from, to, mode == "ro"))
+    }
+    c
+}
+
+fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }
+
+fn state_root() -> str needs { std.sys.Env } { let d = std.os.env("VESSEL_ROOT") ?? ""; if d == "" { "/var/lib/vessel" } else { d } }
+
+fn name_of(image: str) -> distribution.Reference fails { Error } { distribution.Reference.parse(image) catch { e => fail sorry(e.text()) } }
+
+fn pull(root: str, name: distribution.Reference) -> store.Image needs { sys.Kernel, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } fails { Error } {
+    provide { distribution.Host } { store.pull(root, name) catch { e => fail from_store(e) } }
+}
+
+fn new_id() -> str needs { std.sys.Clock, sys.Kernel } {
+    let h = std.crypto.Sha256.new()
+    h.update("${std.sys.Clock.now()}-${sys.Kernel.getpid()}")
+    let hex = distribution.hex_digest(mut h)
+    hex[7..19].clone()
+}
+
+fn valid_id(id: str) -> bool {
+    let raw: [u8] = id
+    for b in raw { if !(b >= 97 && b <= 122 || b >= 65 && b <= 90 || b >= 48 && b <= 57 || b == 45 || b == 95) { return false } }
+    id != "" && id.len() <= 64
+}
+
+fn run(root: str, o: Options) -> i32 needs { sys.Kernel, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Stdio, std.sys.Env } fails { Error } {
+    let name = name_of(o.image)?
+    let have = store.load_image(root, name.text()) catch { e => fail from_store(e) }
+    let image = have ?? pull(root, name)?
+    let id = if o.name != "" { o.name.clone() } else { new_id() }
+    if !valid_id(id) { fail sorry("$id is not a container name") }
+    let fs = store.RootFs.mount(root, id, image) catch { e => fail from_store(e) }
+    let dir = fs.path()
+    let c = make_config(id, o, image, "$dir/rootfs") catch { e => { fs.remove(); fail e } }
+    let signals = if o.detach { -1 } else { runtime.watch_signals() catch { e => { fs.remove(); fail from_run(e) } } }
+    let text = std.bytes.Bytes.from_vec(std.bytes.of_str(std.json.encode(c)))
+    let made = runtime.launch(c, runtime.Launch { id: id.clone(), bundle: dir, root: RUN, now_ms: std.sys.Clock.now() / 1000000, config: text }) catch { e => { fs.remove(); fail from_run(e) } }
+    if o.detach {
+        let _ = made.detach()
+        fs.keep()
+        say(id)
+        return 0
+    }
+    let code = runtime.supervise(made.pid_of(), signals) catch { e => { made.destroy(); fs.remove(); fail from_run(e) } }
+    made.destroy()
+    fs.remove()
+    code
+}
+
+fn remove(root: str, id: str, force: bool) needs { sys.Kernel } fails { Error } {
+    if !valid_id(id) { fail sorry("$id is not a container name") }
+    runtime.delete(RUN, id, force) catch { e => fail from_run(e) }
+    store.remove_container(root, id)
+}
+
+fn stop(id: str) needs { sys.Kernel, std.sys.Clock } fails { Error } {
+    let r = runtime.load_record(RUN, id) catch { e => fail from_run(e) }
+    runtime.signal(RUN, id, 15) catch { e => fail from_run(e) }
+    let none: Vec<sys.PollFd> = []
+    for _ in 0..500u64 {
+        if runtime.status_of(RUN, r) == "stopped" { return }
+        let _ = sys.Kernel.poll(mut none, 20) ?? 0
+    }
+    runtime.signal(RUN, id, 9) catch { e => fail from_run(e) }
+}
+
+fn command(argv: Vec<str>) -> i32 needs { sys.Kernel, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Stdio, std.sys.Env } fails { Error } {
+    let root = state_root()
+    match argv[0] {
+        "run" => return run(root, read_options(argv)?)?
+        "images" => {
+            say("IMAGE\tLAYERS\tDOWNLOAD")
+            for i in store.list_images(root) catch { e => fail from_store(e) } { say("${i.name}\t${i.layers.len()}\t${i.size / 1000} kB") }
+            return 0
+        }
+        "ps" => {
+            say("ID\tPID\tSTATUS\tIMAGE")
+            for r in runtime.list(RUN) {
+                let image = try { runtime.config_of(RUN, r.id)?.annotations.get("vessel.image") ?? "-" } catch { runtime.Error { .. } => "-" }
+                say("${r.id}\t${r.pid}\t${runtime.status_of(RUN, r)}\t$image")
+            }
+            return 0
+        }
+        _ => {}
+    }
+    if argv.len() < 2 { fail sorry("${argv[0]} needs a name") }
+    match argv[0] {
+        "pull" => { let i = pull(root, name_of(argv[1])?)?; say("${i.name}: ${i.layers.len()} layers, ${i.size / 1000} kB downloaded") }
+        "stop" => stop(argv[1])?
+        "kill" => runtime.signal(RUN, argv[1], 9) catch { e => fail from_run(e) }
+        "rm" => for a in argv.slice(1, argv.len()) { if a != "-f" { remove(root, a, argv[1] == "-f")? } }
+        "rmi" => for a in argv.slice(1, argv.len()) { let name = name_of(a)?; store.remove_image(root, name.text()) catch { e => fail from_store(e) } }
+        "exec" => {
+            if argv.len() < 3 { fail sorry("exec needs a program") }
+            let c = runtime.config_of(RUN, argv[1]) catch { e => fail from_run(e) }
+            let p = c.process ?? oci.Process {}
+            p.args = argv.slice(2, argv.len())
+            let signals = runtime.watch_signals() catch { e => fail from_run(e) }
+            let pid = runtime.exec(RUN, argv[1], p, "") catch { e => fail from_run(e) }
+            return runtime.supervise(pid, signals) catch { e => fail from_run(e) }
+        }
+        _ => fail sorry("unknown command ${argv[0]}")
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sys.Host } {
+        let argv = std.os.args()
+        if argv.is_empty() || argv[0] == "--help" || argv[0] == "-h" { std.sys.Stdio.eprintln(USAGE); return if argv.is_empty() { 2 } else { 0 } }
+        try { command(argv)?.to_u8() } catch { e => { std.sys.Stdio.eprintln("vessel: ${e.reason}"); 125 } }
+    }
+}

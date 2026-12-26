@@ -1,0 +1,110 @@
+namespace distribution
+
+@derive(Eq, Show)
+pub enum Error {
+    BadName { name: str, why: str }
+    Network { url: str, why: str }
+    Refused { url: str, status: u16 }
+    BadReply { url: str, why: str }
+    NoPlatform { name: str }
+    BadDigest { expected: str, found: str }
+}
+
+pub fn Error.text(e: Error) -> str {
+    match e {
+        .BadName { name, why } => "$name is not an image name: $why"
+        .Network { url, why } => "$url: $why"
+        .Refused { url, status } => if status == 401 || status == 404 { "$url: no such image, or it needs a login ($status)" } else { "$url: the registry answered $status" }
+        .BadReply { url, why } => "$url: $why"
+        .NoPlatform { name } => "$name has no linux/amd64 image"
+        .BadDigest { expected, found } => "content doesn't match its digest: expected $expected, got $found"
+    }
+}
+
+/// Where an image lives: `alpine` is `registry-1.docker.io`, `library/alpine`, `latest`.
+@derive(Eq, Show)
+pub struct Reference { pub registry: str, pub repository: str, pub tag: str }
+
+/// The name as people write it.
+pub fn Reference.text(r: Reference) -> str {
+    let sep = if r.tag.contains(":") { "@" } else { ":" }
+    if r.registry != "registry-1.docker.io" { return "${r.registry}/${r.repository}$sep${r.tag}" }
+    let short: str = if r.repository.starts_with("library/") { r.repository[8..].clone() } else { r.repository.clone() }
+    "$short$sep${r.tag}"
+}
+
+fn index(text: str, what: str) -> Option<u64> { try { .Some(text.find(what)?) } catch { std.NotFound { .. } => .None } }
+
+fn plain(text: str, extra: str) -> bool {
+    let raw: [u8] = text
+    let more: [u8] = extra
+    for b in raw {
+        let ok = b >= 97 && b <= 122 || b >= 48 && b <= 57 || std.bytes.find_byte(more, 0, more.len(), b) < more.len()
+        if !ok { return false }
+    }
+    text != ""
+}
+
+/// `sha256:` and 64 lowercase hex digits. Anything else must never reach a path.
+pub fn is_digest(text: str) -> bool {
+    if text.len() != 71 || !text.starts_with("sha256:") { return false }
+    let raw: [u8] = text
+    for b in raw[7..] { if !(b >= 48 && b <= 57 || b >= 97 && b <= 102) { return false } }
+    true
+}
+
+pub fn Reference.parse(name: str) -> Reference fails { Error } {
+    let rest: str = name.clone()
+    let tag = "latest"
+    if index(rest, "@") is .Some(at) {
+        tag = rest[at + 1..].clone()
+        rest = rest[..at].clone()
+        if !is_digest(tag) { fail .BadName { name: name.clone(), why: "the part after @ must be a sha256 digest" } }
+    }
+    let registry = "registry-1.docker.io"
+    if index(rest, "/") is .Some(slash) {
+        let first: str = rest[..slash].clone()
+        if first.contains(".") || first.contains(":") || first == "localhost" {
+            rest = rest[slash + 1..].clone()
+            if first != "docker.io" { registry = first }
+        }
+    }
+    if index(rest, ":") is .Some(colon) {
+        if tag == "latest" { tag = rest[colon + 1..].clone() }
+        rest = rest[..colon].clone()
+        if !plain(tag.replace(":", ""), "ABCDEFGHIJKLMNOPQRSTUVWXYZ._-") { fail .BadName { name: name.clone(), why: "bad tag" } }
+    }
+    for part in rest.split("/") {
+        if !plain(part, "._-") || part.starts_with(".") { fail .BadName { name: name.clone(), why: "names are lowercase letters, digits and . _ - /" } }
+    }
+    if registry == "registry-1.docker.io" && !rest.contains("/") { rest = "library/$rest" }
+    Reference { registry, repository: rest, tag }
+}
+
+/// The value of `key="..."` in a `WWW-Authenticate: Bearer` challenge.
+pub fn challenge_value(header: str, key: str) -> str {
+    let mark = "$key=\""
+    let at = header.find(mark) ?? return ""
+    let rest: str = header[at + mark.len()..].clone()
+    let end = rest.find("\"") ?? return ""
+    rest[..end].clone()
+}
+
+test "names resolve the way docker resolves them" {
+    assert Reference.parse("alpine")? == Reference { registry: "registry-1.docker.io", repository: "library/alpine", tag: "latest" }
+    assert Reference.parse("docker.io/grafana/k6:1.0")? == Reference { registry: "registry-1.docker.io", repository: "grafana/k6", tag: "1.0" }
+    assert Reference.parse("localhost:5000/a/b:x")? == Reference { registry: "localhost:5000", repository: "a/b", tag: "x" }
+    assert Reference.parse("ghcr.io/a/b")?.text() == "ghcr.io/a/b:latest"
+    assert Reference.parse("alpine:3.22")?.text() == "alpine:3.22"
+}
+
+test "names that could escape a directory or a URL are refused" {
+    for bad in ["", "../x", "a/../b", "A", "a b", "a@sha256:12", "a:b/c", "a//b", "a?x=1"] { assert (try Reference.parse(bad)).is_err() }
+}
+
+test "a bearer challenge gives up its parts" {
+    let h = "Bearer realm=\"https://auth.docker.io/token\",service=\"registry.docker.io\",scope=\"repository:library/alpine:pull\""
+    assert challenge_value(h, "realm") == "https://auth.docker.io/token"
+    assert challenge_value(h, "service") == "registry.docker.io"
+    assert challenge_value(h, "nope") == ""
+}

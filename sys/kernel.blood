@@ -59,6 +59,7 @@ pub shareable service Kernel {
     fn chmod(at: i32, path: str, mode: u32) fails { std.os.Errno }
     fn fchmod(fd: i32, mode: u32) fails { std.os.Errno }
     fn chown(at: i32, path: str, uid: u32, gid: u32, flags: u64) fails { std.os.Errno }
+    fn set_xattr(fd: i32, name: str, value: [u8]) fails { std.os.Errno }
     fn set_mtime(at: i32, path: str, seconds: i64) fails { std.os.Errno }
     fn stat(at: i32, path: str, flags: u64) -> FileStat fails { std.os.Errno }
     fn umask(mode: u32) -> u32

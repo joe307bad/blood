@@ -1,0 +1,13 @@
+/// `store`: unpacked image layers and image records on disk, and overlay root filesystems made
+/// from them. All file work goes through `sys.Kernel`.
+Package {
+    name: "store"
+    src: "."
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "sys" }
+        Dep { name: "layer" }
+        Dep { name: "distribution", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

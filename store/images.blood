@@ -1,0 +1,169 @@
+namespace store
+
+/// An image as recorded on disk: its layers bottom first, by uncompressed digest, and its defaults.
+@derive(std.Json)
+pub struct Image { pub name: str, pub layers: Vec<str>, pub config: distribution.Defaults, pub size: u64 = 0 }
+
+fn layer_dir(root: str, diff: str) -> str { "$root/layers/${diff[7..39]}" }
+fn record_name(name: str) -> str { name.replace("/", "%") }
+
+fn refused(name: str, e: distribution.Error) -> Error { Error { step: "pull", subject: name.clone(), reason: e.text() } }
+
+pub fn load_image(root: str, name: str) -> Option<Image> needs { sys.Kernel } fails { Error } {
+    let path = "$root/images/${record_name(name)}.json"
+    let text = try { sys.read_file(path)? } catch {
+        std.os.Errno { code } if code == sys.ENOENT => return .None
+        e => fail at("read", path, e)
+    }
+    .Some(std.json.decode_bytes<Image>(text) catch { e => fail Error { step: "parse", subject: path, reason: e.format() } })
+}
+
+pub fn list_images(root: str) -> Vec<Image> needs { sys.Kernel } fails { Error } {
+    let out: Vec<Image> = []
+    for f in sys.list_dir("$root/images") ?? [] { if f.ends_with(".json") { if load_image(root, f[..f.len() - 5].clone().replace("%", "/"))? is .Some(i) { out.push(i) } } }
+    out
+}
+
+/// Fetches `reference` and unpacks the layers this store doesn't have yet, several at a time.
+pub fn pull(root: str, reference: distribution.Reference) -> Image
+    needs { sys.Kernel, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Error } {
+    let name = reference.text()
+    for d in ["layers", "images", "tmp", "containers"] { sys.mkdir_all("$root/$d", 0o700) catch { e => fail at("mkdir", "$root/$d", e) } }
+    let (session, found) = distribution.resolve(reference) catch { e => fail refused(name, e) }
+    let size: u64 = 0
+    for i in 0..found.layers.len() {
+        size += found.layers[i].size
+        fetch_layer(root, name, mut session, found.layers[i], found.config.rootfs.diff_ids[i])?
+    }
+    let image = Image { name, layers: found.config.rootfs.diff_ids, config: found.config.config, size }
+    let path = "$root/images/${record_name(image.name)}.json"
+    sys.write_file("$path.new", std.json.encode(image), 0o600) catch { e => fail at("write", path, e) }
+    sys.Kernel.rename("$path.new", path) catch { e => fail at("write", path, e) }
+    image
+}
+
+/// Downloads, checks, unpacks and commits one layer as its bytes arrive. Nothing is visible under
+/// `layers/` until both digests match.
+fn fetch_layer(root: str, name: str, mut session: distribution.Session, d: distribution.Descriptor, diff: str)
+    needs { sys.Kernel, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Error } {
+    let home = layer_dir(root, diff)
+    if sys.exists(home) { return }
+    let tmp = "$root/tmp/${diff[7..39]}-${sys.Kernel.getpid()}"
+    sys.Kernel.mkdir(sys.AT_FDCWD, tmp, 0o755) catch { e => fail at("mkdir", tmp, e) }
+    let from = session.open_blob(d.digest) catch { e => { remove_tree(tmp); fail refused(name, e) } }
+    let a = Applier.new(tmp) catch { e => { from.close(); remove_tree(tmp); fail e } }
+    let done: Option<Error> = try { unpack(mut from, mut a, d, diff)?; .None } catch { e => .Some(e) }
+    from.close()
+    if done is .Some(e) { a.abandon(); remove_tree(tmp); fail e }
+    a.finish()?
+    sys.Kernel.rename(tmp, home) catch {
+        e => { remove_tree(tmp); if !sys.exists(home) { fail at("commit", home, e) } }
+    }
+}
+
+fn unpack(mut from: http.HttpStream, mut a: Applier, d: distribution.Descriptor, diff: str)
+    needs { sys.Kernel, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    if d.media_type.ends_with("zstd") { fail Error { step: "unpack", subject: d.digest.clone(), reason: "zstd layers aren't supported yet" } }
+    let zipped = d.media_type.ends_with("gzip")
+    let packed = std.crypto.Sha256.new()
+    let plain = std.crypto.Sha256.new()
+    let gz = std.compress.gzip.Decoder.new()
+    let plan = layer.Planner.new()
+    let out: Vec<u8> = []
+    let got: u64 = 0
+    loop {
+        let chunk = from.next_chunk() catch { e => fail Error { step: "download", subject: d.digest.clone(), reason: e.describe() } }
+        match chunk {
+            .None => break
+            .Some(c) => {
+                got += c.len()
+                if got > d.size { fail Error { step: "download", subject: d.digest.clone(), reason: "longer than the manifest says" } }
+                packed.update(c)
+                if !zipped { plain.update(c); plan.push(c); drain(mut plan, mut a)?; continue }
+                let input: [u8] = c
+                loop {
+                    out.clear()
+                    let (_, made) = gz.push_bounded(input, 1 << 20, mut out) catch { e => fail Error { step: "decompress", subject: d.digest.clone(), reason: "$e" } }
+                    if made == 0 { break }
+                    plain.update(out)
+                    plan.push(out)
+                    drain(mut plan, mut a)?
+                    input = b""
+                    continue
+                }
+            }
+        }
+        continue
+    }
+    if zipped {
+        // The decoder may hold the last few bytes back until it knows the input has ended.
+        out.clear()
+        let _ = gz.finish(mut out) catch { e => fail Error { step: "decompress", subject: d.digest.clone(), reason: "$e" } }
+        plain.update(out)
+        plan.push(out)
+        drain(mut plan, mut a)?
+    }
+    plan.finish() catch { e => fail Error { step: "unpack", subject: d.digest.clone(), reason: "$e" } }
+    let (p, q) = (distribution.hex_digest(mut packed), distribution.hex_digest(mut plain))
+    if p != d.digest { fail Error { step: "verify", subject: d.digest.clone(), reason: "the download hashes to $p" } }
+    if q != diff { fail Error { step: "verify", subject: diff.clone(), reason: "the unpacked layer hashes to $q" } }
+}
+
+fn drain(mut plan: layer.Planner, mut a: Applier) needs { sys.Kernel } fails { Error } {
+    loop {
+        let op = plan.next() catch { e => fail Error { step: "unpack", reason: "$e" } }
+        match op {
+            .None => return
+            .Some(o) => match o {
+                .Data { at, len } => a.apply(o, plan.bytes(at, len))?
+                _ => a.apply(o, b"")?
+            }
+        }
+        continue
+    }
+}
+
+/// Deletes `path` and what's under it, never following a link.
+pub fn remove_tree(path: str) needs { sys.Kernel } {
+    for name in sys.list_dir(path) ?? [] {
+        let child = "$path/$name"
+        let is_dir = try { sys.Kernel.stat(sys.AT_FDCWD, child, sys.AT_SYMLINK_NOFOLLOW)?.is_dir() } catch { std.os.Errno { .. } => false }
+        if is_dir { remove_tree(child) } else { sys.Kernel.unlink(sys.AT_FDCWD, child, 0) ?? () }
+    }
+    sys.Kernel.unlink(sys.AT_FDCWD, path, sys.AT_REMOVEDIR) ?? ()
+}
+
+/// A container's writable root filesystem: an overlay mount over its image.
+pub linear struct RootFs { dir: str }
+
+pub fn RootFs.mount(root: str, id: str, image: Image) -> RootFs needs { sys.Kernel } fails { Error } {
+    let dir = "$root/containers/$id"
+    for d in ["", "/upper", "/work", "/rootfs"] { sys.Kernel.mkdir(sys.AT_FDCWD, "$dir$d", 0o755) catch { e => fail at("mkdir", "$dir$d", e) } }
+    let lower = ""
+    let i = image.layers.len()
+    while i > 0 { i -= 1; if lower != "" { lower.push(":") }; lower.push(layer_dir(root, image.layers[i])) }
+    sys.Kernel.mount("overlay", "$dir/rootfs", "overlay", 0, "lowerdir=$lower,upperdir=$dir/upper,workdir=$dir/work") catch { e => { remove_tree(dir); fail at("mount the root filesystem of", id, e) } }
+    RootFs { dir }
+}
+pub fn RootFs.path(r: RootFs) -> str { r.dir.clone() }
+/// Leaves it mounted for a detached container; `remove_container` takes it down.
+pub fn RootFs.keep(move r: RootFs) { let RootFs { dir: _ } = r }
+pub fn RootFs.remove(move r: RootFs) needs { sys.Kernel } { let RootFs { dir } = r; take_down(dir) }
+
+fn take_down(dir: str) needs { sys.Kernel } {
+    // If the mount is somehow still there, deleting would reach through it: stop instead.
+    try { sys.Kernel.umount("$dir/rootfs", sys.MNT_DETACH)? } catch { std.os.Errno { code } if code == sys.EINVAL || code == sys.ENOENT => {}, _ => return }
+    remove_tree(dir)
+}
+
+pub fn remove_container(root: str, id: str) needs { sys.Kernel } { take_down("$root/containers/$id") }
+
+/// Forgets an image, then deletes the layers no other image uses.
+pub fn remove_image(root: str, name: str) needs { sys.Kernel } fails { Error } {
+    if load_image(root, name)? is .None { fail Error { step: "remove", subject: name.clone(), reason: "no such image" } }
+    let path = "$root/images/${record_name(name)}.json"
+    sys.Kernel.unlink(sys.AT_FDCWD, path, 0) catch { e => fail at("remove", path, e) }
+    let used: Set<str> = Set.new()
+    for i in list_images(root)? { for l in i.layers { used.insert(layer_dir(root, l)) } }
+    for l in sys.list_dir("$root/layers") ?? [] { if !used.contains("$root/layers/$l") { remove_tree("$root/layers/$l") } }
+}

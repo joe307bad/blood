@@ -1,0 +1,159 @@
+namespace distribution
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct Descriptor { pub media_type: str = "", pub digest: str, pub size: u64 = 0, pub platform: Option<Platform> = .None }
+@derive(std.Json)
+pub struct Platform { pub architecture: str = "", pub os: str = "" }
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+struct Manifest { media_type: str = "", manifests: Vec<Descriptor> = [], config: Option<Descriptor> = .None, layers: Vec<Descriptor> = [] }
+@derive(std.Json)
+struct Token { token: str = "", access_token: str = "" }
+
+/// The image config: what to run, and each layer's uncompressed digest.
+@derive(std.Json)
+pub struct ImageConfig { pub config: Defaults = Defaults {}, pub rootfs: Rootfs }
+@derive(std.Json)
+pub struct Rootfs { pub diff_ids: Vec<str> = [] }
+@derive(std.Json) @std.Json(rename_all: "PascalCase")
+pub struct Defaults {
+    pub user: Option<str> = .None
+    pub env: Option<Vec<str>> = .None
+    pub entrypoint: Option<Vec<str>> = .None
+    pub cmd: Option<Vec<str>> = .None
+    pub working_dir: Option<str> = .None
+}
+
+pub struct Image { pub reference: Reference, pub config: ImageConfig, pub layers: Vec<Descriptor> }
+
+/// One conversation with a registry about one repository.
+pub struct Session { pub reference: Reference, priv token: str = "" }
+
+pub bundle Host = { http.DnsLookup, http.tls.Live }
+
+const MANIFEST_TYPES: str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"
+
+fn network(url: str, e: http.ClientError) -> Error { .Network { url: url.clone(), why: e.describe() } }
+
+fn open(url: str, accept: str, token: str) -> http.HttpStream
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Error } {
+    let req = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { total_ms: 0 })
+    req = req.with_header("Accept", accept) catch { _ => fail .Network { url: url.clone(), why: "bad header" } }
+    if token != "" { req = req.with_bearer(token) catch { _ => fail .BadReply { url: url.clone(), why: "bad token" } } }
+    // Only a registry on this machine may skip TLS.
+    let local = url.starts_with("http://localhost:") || url.starts_with("http://127.0.0.1:")
+    http.HttpStream.open(req, http.StreamConfig { allow_http: local, allow_private_ips: local, read_chunk_bytes: 262144 }) catch { e => fail network(url, e) }
+}
+
+fn Session.base(s: Session) -> str {
+    let r = s.reference.registry.clone()
+    let scheme = if r.starts_with("localhost:") || r.starts_with("127.0.0.1:") { "http" } else { "https" }
+    "$scheme://$r/v2/${s.reference.repository}"
+}
+
+fn read_text(url: str, move from: http.HttpStream, limit: u64) -> std.bytes.Bytes
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    let out = std.bytes.Bytes.with_capacity(8192)
+    loop {
+        let chunk = from.next_chunk() catch { e => { from.close(); fail network(url, e) } }
+        match chunk {
+            .None => break
+            .Some(c) => {
+                out.push_bytes(c)
+                if out.len() > limit { from.close(); fail .BadReply { url: url.clone(), why: "reply is too large" } }
+            }
+        }
+        continue
+    }
+    from.close()
+    out
+}
+
+/// Gets `path`, logging in when asked and following redirects. The token goes to the registry
+/// only, never to the storage host it redirects to.
+fn Session.get(mut s: Session, path: str, accept: str) -> http.HttpStream
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Error } {
+    let url = "${s.base()}/$path"
+    let token = s.token.clone()
+    let tried = false
+    for _ in 0..8u64 {
+        let reply = open(url, accept, token)?
+        let status = reply.status()
+        if reply.is_ok() { return reply }
+        if status == 401 && !tried {
+            tried = true
+            let challenge = reply.header("WWW-Authenticate") ?? ""
+            reply.close()
+            s.login(challenge)?
+            token = s.token.clone()
+            continue
+        }
+        if reply.is_redirect() {
+            let to = reply.header("Location") ?? ""
+            reply.close()
+            if !to.starts_with("https://") { fail .BadReply { url, why: "redirected somewhere without TLS" } }
+            url = to
+            token = ""
+            continue
+        }
+        reply.close()
+        fail .Refused { url, status }
+    }
+    fail .BadReply { url, why: "too many redirects" }
+}
+
+fn Session.login(mut s: Session, challenge: str) needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Error } {
+    let realm = challenge_value(challenge, "realm")
+    if !realm.starts_with("https://") { fail .BadReply { url: s.base(), why: "it wants a login this client can't do" } }
+    let url = "$realm?service=${challenge_value(challenge, "service")}&scope=repository:${s.reference.repository}:pull"
+    let reply = open(url, "application/json", "")?
+    if !reply.is_ok() { let status = reply.status(); reply.close(); fail .Refused { url, status } }
+    let text = read_text(url, move reply, 1 << 20)?
+    let t = std.json.decode_bytes<Token>(text) catch { e => fail .BadReply { url, why: e.format() } }
+    s.token = if t.token != "" { t.token } else { t.access_token }
+}
+
+pub fn hex_digest(mut h: std.crypto.Sha256) -> str { "sha256:${std.enc.hex_32(h.finish())}" }
+
+fn digest_of(data: [u8]) -> str { let h = std.crypto.Sha256.new(); h.update(data); hex_digest(mut h) }
+
+fn Session.verified(mut s: Session, path: str, accept: str, digest: str) -> std.bytes.Bytes
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Error } {
+    let text = read_text(path, s.get(path, accept)?, 8 << 20)?
+    if digest != "" {
+        let found = digest_of(text)
+        if found != digest { fail .BadDigest { expected: digest.clone(), found } }
+    }
+    text
+}
+
+/// Finds the linux/amd64 image `reference` names. Everything below the tag is checked by digest.
+pub fn resolve(reference: Reference) -> (Session, Image)
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Error } {
+    let s = Session { reference: reference.clone() }
+    let wanted = if is_digest(reference.tag) { reference.tag.clone() } else { "" }
+    let path = "manifests/${reference.tag}"
+    let m = parse_manifest(path, s.verified(path, MANIFEST_TYPES, wanted)?)?
+    if m.config is .None {
+        let chosen = ""
+        for d in m.manifests { if d.platform is .Some(p) { if p.os == "linux" && p.architecture == "amd64" && chosen == "" { chosen = d.digest.clone() } } }
+        if !is_digest(chosen) { fail .NoPlatform { name: reference.text() } }
+        path = "manifests/$chosen"
+        m = parse_manifest(path, s.verified(path, MANIFEST_TYPES, chosen)?)?
+    }
+    let config_at = m.config ?? fail .BadReply { url: path, why: "the manifest has no config" }
+    for d in m.layers { if !is_digest(d.digest) { fail .BadReply { url: path, why: "bad layer digest" } } }
+    if !is_digest(config_at.digest) { fail .BadReply { url: path, why: "bad config digest" } }
+    let text = s.verified("blobs/${config_at.digest}", "*/*", config_at.digest)?
+    let config = std.json.decode_bytes<ImageConfig>(text) catch { e => fail .BadReply { url: path, why: e.format() } }
+    if config.rootfs.diff_ids.len() != m.layers.len() { fail .BadReply { url: path, why: "config and manifest disagree about the layers" } }
+    for d in config.rootfs.diff_ids { if !is_digest(d) { fail .BadReply { url: path, why: "bad diff id" } } }
+    (s, Image { reference: reference.clone(), config, layers: m.layers })
+}
+
+fn parse_manifest(path: str, text: std.bytes.Bytes) -> Manifest fails { Error } {
+    std.json.decode_bytes<Manifest>(text) catch { e => fail .BadReply { url: path.clone(), why: e.format() } }
+}
+
+/// Opens a layer's bytes. The caller hashes what it reads and closes the stream.
+pub fn Session.open_blob(mut s: Session, digest: str) -> http.HttpStream
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Error } { s.get("blobs/$digest", "*/*")? }
