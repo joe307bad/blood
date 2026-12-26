@@ -144,16 +144,22 @@ pub fn draw(v: plasma.View, mut p: Pressables) -> Obj needs { Kit } {
             Kit.set_distribution(row, 1)
             Kit.set_spacing(row, 10.0)
             for i in items {
-                let one = make(c"NSStackView")
-                Kit.set_way(one, 0)
-                Kit.set_alignment(one, 3)
-                Kit.set_spacing(one, 5.0)
-                Kit.add_arranged(one, draw(plasma.View.Image { symbol: i.symbol, color: i.color, spoken: .Says { text: i.state.clone() } }, mut p))
-                let name = words(i.title, .Callout, .Label, true)
-                Kit.set_tip(name, str_of("${i.title}: ${i.state}"))
+                // One view with its symbol in the text: there can be many of these on a page.
+                let how = make(c"NSMutableDictionary")
+                Kit.put(how, font(.Callout), str_of("NSFont"))
+                Kit.put(how, color(.Label), str_of("NSColor"))
+                let text = Kit.init_styled(Kit.alloc(class(c"NSMutableAttributedString")), str_of(""), how)
+                if symbol(i.symbol, "") is .Some(image) {
+                    let mark = make(c"NSTextAttachment")
+                    Kit.set_image(mark, .Some(Kit.configured(image, Kit.in_color(class(c"NSImageSymbolConfiguration"), color(i.color)))))
+                    Kit.append(text, Kit.inline(class(c"NSAttributedString"), mark))
+                }
+                Kit.append(text, Kit.init_styled(Kit.alloc(class(c"NSAttributedString")), str_of(" ${i.title}"), how))
+                let name = words("", .Callout, .Label, true)
+                Kit.set_rich(name, text)
+                Kit.set_spoken(name, .Some(str_of("${i.title}: ${i.state}")))
                 Kit.set_resist(name, 250.0, 0)
-                Kit.add_arranged(one, name)
-                Kit.add_arranged(row, one)
+                Kit.add_arranged(row, name)
             }
             row
         }

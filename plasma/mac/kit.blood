@@ -119,6 +119,13 @@ pub extern service Kit {
     @objc("setLineBreakMode:") fn set_break(o: Obj, mode: u64)
     @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:") fn own_event(c: Obj, kind: u64, at: Size, flags: u64, time: f64, window: i64, context: Option<Obj>, subtype: i16, a: i64, b: i64) -> Obj
     @objc("postEvent:atStart:") fn post(app: Obj, e: Obj, first: bool)
+    @objc("attributedStringWithAttachment:") fn inline(c: Obj, attachment: Obj) -> Obj
+    @objc("initWithAttributedString:") fn init_rich(o: Obj, from: Obj) -> Obj
+    @objc("initWithString:attributes:") fn init_styled(o: Obj, text: Obj, how: Obj) -> Obj
+    @objc("appendAttributedString:") fn append(o: Obj, more: Obj)
+    @objc("setAttributedStringValue:") fn set_rich(o: Obj, text: Obj)
+    @objc("configurationWithHierarchicalColor:") fn in_color(c: Obj, color: Obj) -> Obj
+    @objc("imageWithSymbolConfiguration:") fn configured(i: Obj, how: Obj) -> Obj
     @objc("absoluteString") fn address(u: Obj) -> Obj
     @objc("mainBundle") fn bundle(c: Obj) -> Obj
     @objc("resourcePath") fn resources(b: Obj) -> Obj

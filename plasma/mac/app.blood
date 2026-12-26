@@ -174,9 +174,11 @@ fn tool(b: plasma.Button, main: bool, names: Obj, items: Obj, mut p: Pressables)
     i
 }
 
-/// How many parts of a page are built at once, and how near its end one has to be for more.
-const PART: u64 = 8
-const NEAR: f64 = 300.0
+/// How many parts of a page are built at first and then at once, and how near its end one has to
+/// be for more.
+const FIRST: u64 = 6
+const PART: u64 = 2
+const NEAR: f64 = 120.0
 
 /// Builds the next parts of a long page when the person gets near the end of what is there. What
 /// nobody scrolls to costs neither time nor memory.
@@ -195,7 +197,7 @@ fn show_page(mut w: Window, s: plasma.Screen, old: Option<Obj>, mut p: Pressable
     if old is .Some(o) { Kit.remove_view(o) }
     Kit.set_title(w.window, str_of(s.title))
     Kit.set_subtitle(w.window, str_of(s.subtitle))
-    w.built = std.num.min(PART, s.body.len())
+    w.built = std.num.min(FIRST, s.body.len())
     let body = stack(s.body.slice(0, w.built), true, 16.0, 20.0, mut p)
     Kit.set_auto(body, false)
     Kit.add_view(w.page, body)

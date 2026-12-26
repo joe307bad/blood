@@ -38,6 +38,8 @@ Package {
             "setContentCompressionResistancePriority:forOrientation:", "setLineBreakMode:", "mainBundle", "resourcePath", "UTF8String",
             "insertSplitViewItem:atIndex:", "removeSplitViewItem:", "setDistribution:", "groupWithItemIdentifier:titles:selectionMode:labels:target:action:",
             "setSelectedIndex:", "selectedIndex", "setNavigational:",
+            "attributedStringWithAttachment:", "initWithAttributedString:", "initWithString:attributes:", "appendAttributedString:",
+            "setAttributedStringValue:", "configurationWithHierarchicalColor:", "imageWithSymbolConfiguration:",
             "absoluteString", "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:", "postEvent:atStart:",
             "updateWindows", "widthAnchor", "wrappingLabelWithString:",
         ]

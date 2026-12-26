@@ -18,6 +18,7 @@ open_app() {
   exit 1
 }
 shot() { name=$1; shift; xcrun simctl terminate "$phone" "$id" 2>/dev/null || true; open_app "$name" "$@"; sleep 4; xcrun simctl io "$phone" screenshot "$out/$name.png"; }
+if [ -z "${AUDIT_ONLY:-}" ]; then
 shot garden-phone-tickets
 shot garden-phone-ticket -PlasmaOpen tickets/first-version
 shot garden-phone-places -PlasmaOpen tests
@@ -28,13 +29,16 @@ shot garden-phone-case -PlasmaOpen vessel/isolate/mount
 shot garden-phone-light -PlasmaOpen releases/sync
 xcrun simctl ui "$phone" appearance dark; shot garden-phone-dark -PlasmaOpen releases/sync
 xcrun simctl ui "$phone" appearance light; xcrun simctl ui "$phone" content_size accessibility-extra-large; shot garden-phone-large-text -PlasmaOpen releases/sync
+fi
 # The guidelines that depend on layout: every screen, at the smallest, usual and largest text.
 bad=0
 for size in extra-small large accessibility-extra-extra-extra-large; do
   xcrun simctl ui "$phone" content_size $size
   xcrun simctl terminate "$phone" "$id" 2>/dev/null || true
-  open_app "audit-$size" -PlasmaAudit 1
+  open_app "audit-$size" -PlasmaAudit 1 | tee "$out/audit.pid"
   for _ in $(seq 180); do grep -q '^audit: finished' "$out/audit-$size.log" && break; sleep 1; done
+  # Stuck: says where, and doesn't wait for the other sizes too.
+  grep -q '^audit: finished' "$out/audit-$size.log" || { p=$(awk '{print $NF}' "$out/audit.pid"); ps -o pid,stat,time -p "$p" || echo 'the app has ended'; sample "$p" 2 2>/dev/null | sed -n '/Call graph/,/Total number/p' | cut -c1-200 | head -70; bad=1; break; }
   grep '^audit:' "$out/audit-$size.log" | grep -v ': at screen' | sed "s/^audit:/$size:/" | tail -25 || true
   grep -q '^audit: finished, .* 0 problems' "$out/audit-$size.log" || bad=1
 done
