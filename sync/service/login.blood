@@ -7,7 +7,7 @@ namespace sync.service
 const ASK_AGAIN: u64 = 10_000_000_000
 
 struct Known { id: str, key: [u8; 32] }
-pub struct Login { pub issuer: str, pub client: str, pub keys_at: str, priv known: Vec<Known> = [], priv asked: u64 = 0 }
+pub struct Login { pub issuer: str, pub client: str, pub keys_at: str, pub own: str = "", priv known: Vec<Known> = [], priv asked: u64 = 0 }
 
 @derive(std.Json)
 struct KeySet { keys: Vec<Jwk> }
@@ -54,7 +54,10 @@ fn Login.caller(l: Login, token: str, kid: str, audience: Option<str>) -> Option
         let claims = scalars(all)
         // The provider signs other things with the same key, such as who somebody is.
         if claims.get_cloned("typ") != .Some("Bearer") { return .None }
-        return .Some(Caller { user: t.claims.sub ?? return .None, claims, expires: t.claims.exp ?? 0 })
+        // Nobody has said where this person belongs, so it is with themselves.
+        let user = t.claims.sub ?? return .None
+        if l.own != "" && (claims.get_cloned(l.own) ?? "") == "" { claims.insert(l.own.clone(), user.clone()) }
+        return .Some(Caller { user, claims, expires: t.claims.exp ?? 0 })
     }
     .None
 }

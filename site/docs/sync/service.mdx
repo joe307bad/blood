@@ -31,6 +31,7 @@ sync-service
 | `SYNC_AUDIENCE` | The `aud` a token must have | not checked |
 | `SYNC_LOGIN` | The issuer of an OpenID Connect provider whose logins are accepted too | none |
 | `SYNC_LOGIN_CLIENT` | The client that apps sign in with, told to them at `/login` | empty |
+| `SYNC_LOGIN_OWN` | A claim that gets the user's id when a login doesn't have it, such as `team` | nothing is filled in |
 | `SYNC_LOGIN_KEYS` | Where the provider's public keys are | `/protocol/openid-connect/certs` below the issuer, as Keycloak has it |
 | `SYNC_PORT` | The port to listen on | `8080` |
 | `SYNC_HOST` | The one address to listen on | all of them |

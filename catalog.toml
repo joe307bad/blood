@@ -777,7 +777,7 @@ cases = ["garden/remember/team", "garden/remember/offline", "garden/remember/ear
 id = "sign-in"
 name = "Teams sign in with Keycloak"
 about = "Keycloak runs in a Vessel container on the hub. Google comes when the hub has a public address with HTTPS."
-criteria = ["The same login works in both apps and on the command line", "Two teams can use the same names and never see each other", "A device that changes teams takes nothing along", "Somebody who is taken out loses access within minutes", "A person who is new gets a team of their own, or an invitation to one", "Google works in production, and dev/dev is gone there"]
+criteria = ["The same login works in both apps and on the command line", "Two teams can use the same names and never see each other", "A device that changes teams takes nothing along", "Somebody who is taken out loses access within minutes", "A person who is new gets an empty team of their own", "Google works in production, and dev/dev is gone there"]
 cases = ["garden/remember/login", "garden/remember/google"]
 
 [[ticket]]

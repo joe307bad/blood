@@ -19,7 +19,7 @@ fn start() needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.
     let audience = std.os.env("SYNC_AUDIENCE") ?? ""
     let issuer = std.os.env("SYNC_LOGIN") ?? ""
     let settings = Settings {
-        login: if issuer == "" { .None } else { .Some(Login { keys_at: std.os.env("SYNC_LOGIN_KEYS") ?? "$issuer/protocol/openid-connect/certs", client: std.os.env("SYNC_LOGIN_CLIENT") ?? "", issuer }) }
+        login: if issuer == "" { .None } else { .Some(Login { keys_at: std.os.env("SYNC_LOGIN_KEYS") ?? "$issuer/protocol/openid-connect/certs", client: std.os.env("SYNC_LOGIN_CLIENT") ?? "", own: std.os.env("SYNC_LOGIN_OWN") ?? "", issuer }) }
         key: jwt.VerifyingKey.hs256(secret.view_of()) catch { e => fail Broken { why: "SYNC_KEY: $e" } }
         audience: if audience == "" { .None } else { .Some(audience) }
         page: match std.os.env("SYNC_PAGE") ?? "" { "" => "", file => std.sys.Fs.read_text(file) catch { _ => fail Broken { why: "can't read $file" } } }
