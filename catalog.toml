@@ -27,7 +27,7 @@ expect_output = "failed=0"
 [[app.scenario.case]]
 id = "layout"
 name = "Nothing is cut off or too small to tap, at any text size"
-run = "sh plasma/phone/photograph.sh target/phone/Garden.app dev.blood.garden target/shots"
+run = "sh plasma/phone/photograph.sh target/phone/Garden.app com.joebad.garden target/shots"
 expect_output = "0 problems"
 
 [[app.scenario.case]]
@@ -55,7 +55,7 @@ run = "plasma-window Garden open -n target/Garden.app; code=$?; pkill -x Garden;
 [[app.scenario.case]]
 id = "phone"
 name = "It runs on an iPhone"
-run = "test -s target/shots/garden-phone-light.png || sh plasma/phone/photograph.sh target/phone/Garden.app dev.blood.garden target/shots"
+run = "test -s target/shots/garden-phone-light.png || sh plasma/phone/photograph.sh target/phone/Garden.app com.joebad.garden target/shots"
 
 [[app.scenario.case]]
 id = "only-blood"
@@ -108,7 +108,7 @@ about = "From a push to an app on a device."
 [[app.scenario.case]]
 id = "phone-build"
 name = "It builds for a real iPhone"
-run = "sh plasma/phone/bundle.sh garden.phone garden_main Garden dev.blood.garden 0.2.0 1 device target/device target/icon.png catalog.toml"
+run = "sh plasma/phone/bundle.sh garden.phone garden_main Garden com.joebad.garden 0.2.0 1 device target/device target/icon.png catalog.toml"
 
 [[app.scenario.case]]
 id = "testflight-phone"

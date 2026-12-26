@@ -42,7 +42,7 @@ These apps do more than Garden does. The comparison shows that Plasma adds littl
 
 Every merge to `main` that changes the apps uploads Garden for iPhone and Garden for Mac, for internal testers ([`main.yml`](../.github/workflows/main.yml)). The checks must pass first, and a small Linux job decides whether there is anything to upload, so no Mac time is spent finding out. It needs, once:
 
-1. An app record in App Store Connect with **both the iOS and the macOS platform**. If its bundle ID isn't `dev.blood.garden`, set yours as the repository variable `GARDEN_BUNDLE_ID`.
+1. An app record in App Store Connect with **both the iOS and the macOS platform**. If its bundle ID isn't `com.joebad.garden`, set yours as the repository variable `GARDEN_BUNDLE_ID`.
 2. An App Store Connect API key. Apple's cloud signing for distribution most likely needs the **Admin** role.
 3. Four secrets: `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, and the key itself, from the machine that has it:
 

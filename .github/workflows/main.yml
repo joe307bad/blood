@@ -43,7 +43,7 @@ jobs:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-      APP_ID: ${{ vars.GARDEN_BUNDLE_ID || 'dev.blood.garden' }}
+      APP_ID: ${{ vars.GARDEN_BUNDLE_ID || 'com.joebad.garden' }}
       # Higher every time, also when a run is repeated.
       BUILD: ${{ github.run_number }}.${{ github.run_attempt }}
     steps:
