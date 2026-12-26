@@ -1,0 +1,50 @@
+---
+title: "Sync rules"
+order: 2
+description: "Say which rows go to whom, and who may write."
+---
+
+Rules are a YAML file. They use a subset of PowerSync's language. Anything outside the subset is refused when the service starts, never ignored.
+
+```yaml
+bucket_definitions:
+  team:
+    parameters: SELECT request.jwt() ->> 'team' AS team
+    data:
+      - SELECT * FROM runs WHERE team = bucket.team
+      - SELECT id, name FROM people WHERE team = bucket.team AND hidden = 'no'
+
+writes:
+  runs: team = request.jwt() ->> 'team'
+```
+
+## Buckets
+
+A bucket is a set of rows that some clients share. `parameters` gives each client its values. `data` says which rows belong to the bucket with those values.
+
+| A parameter can come from | Written as |
+|---|---|
+| the user | `request.user_id()` |
+| the token | `request.jwt() ->> 'name'` |
+| the client's own request | `request.parameters() ->> 'name'` |
+
+<Note>
+
+A client chooses its own request parameters. Use them to narrow what someone gets, never to decide what they may see.
+
+</Note>
+
+## Data queries
+
+- One table each, and no joins.
+- `*`, or a list of columns that includes `id`.
+- `WHERE` checks that columns equal constants or `bucket.` parameters, joined by `AND`.
+- Every parameter must be used. Otherwise one client's bucket would hold everybody's rows.
+
+If a client lacks a value, it gets no bucket. It never gets an unfiltered one.
+
+## Writes
+
+`writes` is Sync's own addition; PowerSync leaves writing to your backend. A line names a table and the column whose value must be the caller's own. A table that isn't listed can't be written.
+
+The service sets that column itself on every write, and only changes or deletes rows that already have the caller's value. A client parameter can't be used here.

@@ -1,0 +1,33 @@
+---
+title: "Getting started"
+order: 0
+description: "What is in this workspace, what works today, and where to begin."
+---
+
+This workspace rebuilds five kinds of software in one language, [Blood](https://github.com/anomalyco/blood), and measures each against what it would replace.
+
+| Product | What it is | Measured against |
+|---|---|---|
+| [Plasma](/docs/plasma/) | Native Mac and iPhone apps, with Apple's guidelines enforced | TextEdit, Calculator, Activity Monitor |
+| [Garden](/docs/garden/) | Says whether software is finished and fast enough | |
+| [Sync](/docs/sync/) | Keeps local SQLite databases in step with Postgres | PowerSync |
+| [Vessel](/docs/vessel/) | Runs containers, with no daemon | Docker, Podman, runc, crun |
+| [Marrow](/docs/marrow/) | A small operating system where every service is a container | BurmillaOS |
+
+[Bank](/docs/bank/), a container registry, is planned and has no code.
+
+<Note>
+
+Everything here is an experiment. Blood is pre-alpha, and its TLS and cryptography are unaudited. Don't put any of it in production.
+
+</Note>
+
+## Where to go next
+
+- To build and test everything, read [Build and test](/docs/start/build/).
+- To see how the parts fit together, read [How it fits together](/docs/start/architecture/).
+- To know what is missing, run `garden status`, or read the list in [the blog post](/blog/from-the-button-to-the-boot/#what-finished-would-take).
+
+## How these pages are made
+
+Guides are written by hand. Each folder also has a **Reference** in the sidebar, which is read from the Blood sources when the site is built: every package, what it may touch, and everything public in it. The build stops if a folder has no documentation or a link leads nowhere.

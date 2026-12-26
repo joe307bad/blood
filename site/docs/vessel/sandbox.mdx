@@ -1,0 +1,36 @@
+---
+title: "The sandbox"
+order: 2
+description: "What a container is kept from, and how sure we are."
+---
+
+A container starts with Docker's defaults, except where this page says otherwise.
+
+## What it gets
+
+| Boundary | Default |
+|---|---|
+| Processes, mounts, hostname, IPC, cgroup | Its own |
+| Network | The host's. `--net none` gives it its own, empty one |
+| Users | The host's. Root inside is root outside, with fewer rights |
+| Capabilities | Docker's default set. Other users than root keep none |
+| `/proc` and `/sys` | Sensitive files are hidden or read-only |
+| Devices | Only the usual ones, such as `/dev/null` and terminals |
+| New privileges | Not through setuid programs |
+
+## The system call filter
+
+Vessel lists the calls it **refuses**: those that reach deep into the kernel and that ordinary programs don't need. Docker lists the calls it **allows**, which is safer, because a new call is refused until someone thinks about it. Treat Vessel as the weaker of the two.
+
+## Order matters
+
+The container's first process builds its file tree and gives up its rights before it becomes your program. If any step fails, the program doesn't start.
+
+That promise is tested. On the [simulated kernel](/docs/sys/simulation/), a test makes every single kernel call of a launch fail in turn, and checks that the program never runs and nothing is left behind.
+
+## Untrusted images
+
+- A layer is read by [code that can't open a file](/docs/layer/).
+- Files are written beneath one folder, and links planted in an image aren't followed out of it.
+- Every download is checked against its digest before it can be used.
+- A layer may not unpack to more than 64 GiB.

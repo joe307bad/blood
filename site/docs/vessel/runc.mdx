@@ -1,0 +1,32 @@
+---
+title: "vessel-runc"
+order: 3
+description: "An OCI runtime for use under other tools, in place of runc."
+---
+
+`vessel-runc` runs a *bundle*: a folder with a `config.json` and a file tree, as the [OCI runtime spec](https://github.com/opencontainers/runtime-spec) describes.
+
+```sh
+vessel-runc run -b /bundle my-container
+```
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `run ID` | Creates, starts, waits and deletes |
+| `create ID` | Prepares it, and stops just before the program |
+| `start ID` | Lets the program run |
+| `state ID` | Prints its state as JSON |
+| `kill ID [SIGNAL]` | Sends a signal |
+| `delete [-f] ID` | Removes it |
+| `exec ID CMD...` | Runs another program inside |
+| `pause ID`, `resume ID` | Freezes and thaws it |
+| `update -r FILE ID` | Changes its limits |
+| `list [-q]`, `features` | Lists containers; describes the runtime |
+
+`-b` names the bundle, `-d` leaves it running, `--pid-file` writes its process id, and `--console-socket` receives its terminal. `--root` says where state is kept.
+
+## Conformance
+
+The official [runtime test suite](/docs/conformance/) has 58 tests. Vessel passes 17, skips 20 and fails 21. In the same setup crun passes 16, and youki and runc 12 each, so many failures belong to the suite or the setup. It is still not a clean pass.

@@ -1,0 +1,48 @@
+---
+title: "Using it in an app"
+order: 3
+description: "Tables, local changes and syncing, from Blood."
+---
+
+Your app keeps its own tables in SQLite and tells Sync about them.
+
+## Set up
+
+```blood
+sync.local.setup(mut db)?
+let tables: Vec<sync.local.Table> = [sync.local.Table { name: "runs", columns: ["team", "product", "started"] }]
+```
+
+`setup` adds Sync's own tables, whose names start with `ps_`. Each of your tables needs an `id`. Columns that the service sends and you don't name are ignored.
+
+## Change something
+
+Tell Sync in the same transaction as the change:
+
+```blood
+let _ = db.exec("BEGIN IMMEDIATE")?
+let _ = db.exec("UPDATE runs SET product = 'vessel' WHERE id = 'r1'")?
+sync.local.changed(mut db, "runs", "r1")?
+let _ = db.exec("COMMIT")?
+```
+
+Use `removed` after deleting a row. `waiting` says how many changes haven't been sent.
+
+These functions are in `sync.local`, which has no network access. An app that only reads and writes needs nothing more.
+
+## Sync
+
+```blood
+let service = sync.client.Service { url: "https://sync.example.org", token }
+let report = sync.client.follow(mut db, tables, service, 0)?
+```
+
+`follow` sends the queue, then receives until your tables show everything the service has. The last number is how many more milliseconds to wait for news after that. `0` returns at once.
+
+## When it breaks off
+
+Call `follow` again. Changes that weren't confirmed are sent again, which changes nothing the second time. A bucket whose checksum is wrong is fetched again.
+
+## Who wins
+
+The server does. A local change shows immediately, and is replaced by what Postgres holds once that comes back.

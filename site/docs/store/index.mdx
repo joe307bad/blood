@@ -1,0 +1,40 @@
+---
+title: "store"
+order: 0
+description: "Images on disk, and a writable file tree for each container."
+---
+
+## On disk
+
+Everything is beneath one folder, `/var/lib/vessel` for Vessel:
+
+| Folder | Holds |
+|---|---|
+| `images/` | One JSON file for each image: its layers and defaults |
+| `layers/` | Unpacked layers, named by digest and shared between images |
+| `containers/` | Each container's own files |
+| `tmp/` | Layers that are still arriving |
+
+## Pull
+
+`store.pull` fetches the layers it doesn't have, several at a time. Each is downloaded, checked, unpacked and committed as its bytes arrive. It moves into `layers/` only when both of its digests match, so a broken download is never seen.
+
+## Unpacking
+
+`Applier` carries out the [plan of a layer](/docs/layer/). It opens every parent folder confined to the layer's root and never follows the last part of a path. A link from an earlier entry can't lead a later one outside.
+
+A layer may not unpack to more than 64 GiB, whatever its few compressed bytes claim.
+
+## A container's files
+
+```blood
+let files = store.RootFs.mount(root, id, image)?
+// files.path() is the bundle; the tree is in its rootfs folder
+files.remove()
+```
+
+This is an overlay: the image's layers stay as they are, and changes go to the container's own folder. `RootFs` is linear. Call `remove`, or `keep` for a container that goes on running.
+
+## Delete
+
+`remove_image` forgets an image, then deletes the layers that no other image uses.

@@ -1,0 +1,32 @@
+---
+title: "Plasma"
+order: 0
+description: "Native Mac and iPhone apps written only in Blood, with Apple's guidelines enforced by the compiler where that is possible."
+---
+
+Plasma draws apps with Apple's own controls. You describe a screen; Plasma turns it into AppKit views on a Mac and UIKit views on an iPhone. Liquid Glass, dark mode, Dynamic Type and VoiceOver come with those controls.
+
+There is no Swift or Objective-C in it. Blood calls Apple's frameworks directly.
+
+<Shot src="garden-mac-dark.png" alt="Garden for Mac in dark mode">Garden for Mac, drawn by Plasma.</Shot>
+
+## The packages
+
+| Package | Job |
+|---|---|
+| [`plasma`](/docs/plasma/reference/plasma/) | Describes a screen. It has no platform code and `caps: []` |
+| [`plasma.mac`](/docs/plasma/reference/plasma-mac/) | Draws it on macOS 26 |
+| [`plasma.phone`](/docs/plasma/reference/plasma-phone/) | Draws it on iOS 26 |
+| [`plasma.window`](/docs/plasma/reference/plasma-window/) | Measures how long any Mac app takes to show a window |
+
+## Where to go next
+
+- [Your first app](/docs/plasma/first-app/) builds a small Mac app.
+- [Screens](/docs/plasma/screens/) lists everything a screen can hold.
+- [Guidelines](/docs/plasma/guidelines/) shows what is refused, and when.
+- [iPhone](/docs/plasma/iphone/) covers what is different there.
+- [Shipping an app](/docs/plasma/shipping/) covers bundles, signing and TestFlight.
+
+## What it can't do yet
+
+Text fields, sheets, alerts other than confirmations, contrast checks and iPad layouts. There is no way to draw something of your own.

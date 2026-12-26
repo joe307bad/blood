@@ -1,0 +1,34 @@
+---
+title: "How a launch works"
+order: 1
+description: "The steps from a config to a running program, and what happens when one fails."
+---
+
+## Before anything is made
+
+The config's limits, capabilities and filter are turned into numbers first. A config the kernel can't honour is refused while there is still nothing to undo.
+
+## The steps
+
+1. Create the cgroup, with its limits set, before any process is in it.
+2. Start the child with `clone3`. It is born in its namespaces and its cgroup.
+3. The child waits while the parent sets id maps and runs hooks.
+4. The child [builds the file tree](#the-file-tree), and the old root disappears.
+5. It sets limits, user, capabilities and the filter, in the order that keeps each step possible.
+6. It becomes the program, or waits for `start` if it was only created.
+
+## How failures travel
+
+The child holds one end of a pipe that closes by itself when the program starts. If a step fails, the child writes the reason there instead. The parent then takes everything down and fails with that reason, which names the step and what it was working on:
+
+```text
+mount /proc: operation not permitted
+```
+
+## The file tree
+
+Every path from a config is opened with `openat2`, confined to the container's root. A link planted in an image can't point a mount or a device at the host.
+
+## Cgroups
+
+Each container has one directory, and only the controllers it needs are turned on. `Cgroup` is linear as well: code that neither removes it nor hands it over doesn't compile.

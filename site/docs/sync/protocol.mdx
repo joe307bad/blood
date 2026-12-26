@@ -1,0 +1,58 @@
+---
+title: "The protocol"
+order: 4
+description: "What goes over the wire, for writing another client."
+---
+
+Sync speaks PowerSync's HTTP streaming protocol, limited to newline-delimited JSON with `raw_data`.
+
+## Requests
+
+| Address | Does |
+|---|---|
+| `POST /sync/stream` | Streams what the client may see, until its token ends |
+| `POST /upload` | Writes a batch of local changes, all or none |
+| `GET /write-checkpoint2.json?client_id=ID` | Asks to be told when everything written so far has come back |
+| `GET /probes/liveness` | Says that the service is up |
+
+All but the last need a token.
+
+### Asking for a stream
+
+```json
+{
+  "client_id": "a1b2",
+  "raw_data": true,
+  "parameters": {},
+  "buckets": [{ "name": "team[\"red\"]", "after": "1700" }]
+}
+```
+
+`buckets` lists what the client has already, and up to which operation.
+
+### Uploading
+
+```json
+{
+  "crud": [
+    { "op": "PUT", "table": "runs", "id": "r1", "data": { "product": "vessel" } },
+    { "op": "DELETE", "table": "runs", "id": "r2" }
+  ]
+}
+```
+
+`op` is `PUT`, `PATCH` or `DELETE`. A write that a rule forbids is answered with `403` and the reason.
+
+## Lines in the stream
+
+| Line | Means |
+|---|---|
+| `checkpoint` | Everything the client should end up with: buckets, counts and checksums |
+| `checkpoint_diff` | What changed since the last one |
+| `data` | Operations of one bucket |
+| `checkpoint_complete` | All of it has been sent. Verify, then show it |
+| `token_expires_in` | A sign of life, with the seconds left |
+
+## Checksums
+
+A row's checksum is the first four bytes of a SHA-256, as PowerSync defines it. A bucket's checksum is the sum of those of its operations, whatever their order.

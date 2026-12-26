@@ -4,7 +4,7 @@ name: main
 on:
   push:
     branches: [main]
-    paths-ignore: ["**/*.md", "blog/**", "docs/shots/**"]
+    paths-ignore: ["**/*.md", "site/**", "docs/shots/**"]
   workflow_dispatch:
 # Uploads are never cut short. While one runs, only the newest merge waits its turn.
 concurrency: { group: main, cancel-in-progress: false }

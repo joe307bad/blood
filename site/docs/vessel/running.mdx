@@ -1,0 +1,60 @@
+---
+title: "Running containers"
+order: 1
+description: "Every command and option of vessel, with examples."
+---
+
+## Run
+
+```sh
+vessel run --rm alpine echo hello
+vessel run -d --name web -v /srv/site:/site:ro python:3-slim python -m http.server -d /site
+vessel run --rm --net none --memory 64m --pids 20 --read-only alpine sh -c 'id'
+```
+
+The image is fetched first if it isn't here.
+
+| Option | Effect |
+|---|---|
+| `--rm` | Delete the container when it ends |
+| `-d` | Run in the background, and print the id |
+| `-t` | Give it a terminal |
+| `--name N` | Its id, instead of a random one |
+| `-e K=V` | Set an environment variable |
+| `-v SRC:DST[:ro]` | Show a host folder in the container. Both paths start with `/` |
+| `-w DIR` | The folder to start in |
+| `-u USER[:GROUP]` | Who to run as, by name or number |
+| `--net host` or `none` | The host's network, or only a loopback |
+| `--memory BYTES` | A limit, such as `64m` or `2g`. Swap isn't added to it |
+| `--pids N` | How many processes it may have |
+| `--read-only` | Its files can't be changed |
+| `--entrypoint PROG` | Instead of the image's own |
+
+`vessel run` ends with the program's exit code. If a signal ended it, that is 128 plus the signal's number. `125` means that Vessel itself couldn't do it.
+
+Without `-d` the container is removed when it ends, whether or not you give `--rm`.
+
+## Look and step in
+
+```sh
+vessel ps                  # containers
+vessel exec web sh -c 'ps' # another program in a running one
+```
+
+## Stop and delete
+
+| Command | Does |
+|---|---|
+| `vessel stop ID` | Asks it to end, and ends it by force after 10 seconds |
+| `vessel kill ID` | Ends it at once |
+| `vessel rm ID...` | Deletes stopped containers. `rm -f` stops them first |
+
+## Images
+
+```sh
+vessel pull ghcr.io/example/app:1.2
+vessel images
+vessel rmi alpine
+```
+
+`rmi` also deletes the layers that no other image uses. Images are for `linux/amd64`. Vessel can't log in to a private registry.

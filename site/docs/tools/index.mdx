@@ -1,0 +1,33 @@
+---
+title: "tools"
+order: 0
+description: "Renames an application everywhere, and proves that it can."
+---
+
+## Rename an application
+
+```sh
+sh tools/rename.sh sync relay
+git diff
+```
+
+This changes folders, packages, programs, settings such as `SYNC_KEY`, scripts, pipelines, photographs, these docs and the catalogue. The new name is lower-case letters and digits. It needs `garden` and Perl.
+
+Read the diff before you commit. Lower-case words in prose are left alone, because "sync" is also a verb.
+
+## What stays
+
+| Stays | Because |
+|---|---|
+| Records in `docs/records/` | They say what was measured, under the name it had |
+| The app's bundle identifier | It can't change once the app is on TestFlight. Nobody sees it |
+| `~/.garden/garden.db` | People's data is there |
+| `/sync/stream` | It is PowerSync's address, not ours |
+
+## Prove it
+
+```sh
+sh tools/rename.sh --check
+```
+
+This copies the workspace, renames all five applications in the copy and compiles the result. It also checks that history recorded under the old names still counts. It takes less than a minute and changes nothing outside the copy. CI runs it as one of Garden's use cases.

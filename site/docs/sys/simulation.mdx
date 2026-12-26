@@ -1,0 +1,63 @@
+---
+title: "The simulated kernel"
+order: 1
+description: "Test container code without Linux or root, and make any single call fail."
+---
+
+`sys.Kernel.Sim` keeps a small machine in memory. Code under test can't tell the difference, for the calls a container needs.
+
+## Use one
+
+```blood
+test "a container is launched and recorded" {
+    let m = sys.Machine.new()
+    defer m.close()
+    m.add_dir("/bundle")
+    m.add_dir("/bundle/rootfs")
+    provide { sys.Kernel.Sim(m) } {
+        let c = launch(standard(), order("c1", false))?
+        assert m.has("/run/v/c1/state.json")
+        c.destroy()
+    }
+}
+```
+
+`runtime/tests.blood` has this test, and the two helpers it calls.
+
+## Look at it afterwards
+
+| Method | Answers |
+|---|---|
+| `has(path)` | Whether a file is there |
+| `calls()` | Every call that was made, in order |
+| `started()` | The programs that were run |
+| `left()` | What is still held: descriptors, processes, cgroups, files under `/run` |
+
+## Make a call fail
+
+`fail_call(n, code)` makes the `n`th call from now fail. A loop over `n` then tries every possible failure:
+
+```blood
+let n: u64 = 1
+let reached = true
+while reached {
+    let m = machine()
+    defer m.close()
+    m.fail_call(n, 5)
+    provide { sys.Kernel.Sim(m) } {
+        try { let made = launch(c, order("c1", hold))?; made.destroy() } catch { _ => () }
+    }
+    reached = m.failed() != ""
+    n += 1
+}
+```
+
+After each round the test checks that nothing is left. This found a leaked descriptor that no test on a real kernel had.
+
+## Be the child
+
+`clone` returns twice on Linux: in the parent and in the new process. `be_child()` makes the next one answer as the child, so that side can be tested too.
+
+## What it doesn't show
+
+It is a model. It doesn't enforce permissions, run programs or behave like a particular kernel version. The [use cases](/docs/vessel/) run on real Linux for that.

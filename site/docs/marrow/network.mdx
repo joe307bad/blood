@@ -1,0 +1,21 @@
+---
+title: "Network and time"
+order: 4
+description: "What marrow-net does, in its three small services."
+---
+
+One program, `marrow-net`, runs as three services:
+
+| Command | Service | Does |
+|---|---|---|
+| `marrow-net up` | `network` | Gets an address by DHCP, sets the route and writes `resolv.conf`. Runs once |
+| `marrow-net keep` | `lease` | Renews the address before it runs out |
+| `marrow-net time HOST` | `time` | Asks a time server, and sets the clock |
+
+They share the folder `/run/net`. Only `time` may set the clock, and only the other two may change the network.
+
+It uses the first network card that isn't the loopback. A lost packet is sent again with more patience each time, for up to a minute.
+
+## Reading strangers' packets
+
+`dhcp.blood` turns bytes into an offer or into nothing, however broken they are. It has no access to a socket.

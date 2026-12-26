@@ -26,9 +26,13 @@ A first version of steps 1 to 5 exists, all in Blood. Medians, less is better; e
 | **Marrow**: power-on until containers run | 1.75 s | BurmillaOS 10.70 s | [marrow](docs/records/marrow.json) |
 | **Marrow**: idle memory | 163 MB | BurmillaOS 695 MB | |
 
-Garden produced every number and refuses a release when a limit doesn't clearly hold. Its gates run in [`bench.yml`](.github/workflows/bench.yml) and [`mac.yml`](.github/workflows/mac.yml). The story with pictures is in [`blog/`](blog): `cd blog && npm install && npm run dev`.
+Garden produced every number and refuses a release when a limit doesn't clearly hold. Its gates run in [`bench.yml`](.github/workflows/bench.yml) and [`mac.yml`](.github/workflows/mac.yml). The documentation and the story with pictures are in [`site/`](site): `cd site && npm install && npm run dev`.
 
-Not done: Bank, the TestFlight upload (it needs [credentials](plasma/README.md#testflight)), and the limits each README lists. The plan below is the original one, and differs where building taught us better. Most of all, **Plasma has no Swift**: Blood calls AppKit and UIKit itself.
+**What must work** for each step to be finished is in [`catalog.toml`](catalog.toml): applications, their scenarios and the use cases of each, with a test for every one that has been built. `garden status` says how far each is. None is feature complete yet, and the list says what is missing. Agents drive all of it [over MCP](garden/README.md#for-agents).
+
+The names are only names: `sh tools/rename.sh sync relay` [changes one everywhere](garden/README.md#changing-names).
+
+Not done: Bank, a first [TestFlight upload](plasma/README.md#testflight), and the limits each README lists. The plan below is the original one, and differs where building taught us better. Most of all, **Plasma has no Swift**: Blood calls AppKit and UIKit itself.
 
 Why the names: **plasma** is the clear, translucent part of blood, like Liquid Glass. A **garden** is many different plants tended into one healthy whole, as good software is many parts tested and tuned together. A **vessel** carries blood, the way a container carries a process. **Marrow** is where blood is made: the base of the system that everything else grows from. A blood **bank** stores blood until it's needed, the way a registry stores images.
 

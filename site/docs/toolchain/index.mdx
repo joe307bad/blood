@@ -1,0 +1,21 @@
+---
+title: "toolchain"
+order: 0
+description: "The pinned Blood compiler as a container image, used by every Linux build."
+---
+
+```sh
+docker build -t blood-toolchain toolchain
+docker run --rm -v "$PWD:/src" -e HOME=/tmp blood-toolchain blood check
+```
+
+The image is Ubuntu 24.04 with Clang, LLD, musl and one release of Blood, checked against its SHA-256. A laptop and the pipeline build with the same one.
+
+## Update Blood
+
+1. Change `BLOOD_VERSION` and `BLOOD_SHA256` in `toolchain/Dockerfile`.
+2. Change `toolchain` in `workspace.blood`.
+3. Change the version and checksum in `.github/blood.sh`, which installs it on Macs.
+4. Run `blood check` and `blood test`.
+
+Blood promises no compatibility before 1.0, so expect to change code as well.

@@ -1,0 +1,37 @@
+---
+title: "Bank"
+order: 0
+description: "A container registry. It is planned, and has no code yet."
+---
+
+<Note>
+
+Nothing on this page exists. It is the plan, kept here so that the folder isn't a mystery.
+
+</Note>
+
+Bank would store and serve container images, as Docker Hub does. It comes after Vessel can push images.
+
+## Why it should be cheap to build
+
+Most of it exists already, in packages that Vessel uses:
+
+| Package | Gives Bank |
+|---|---|
+| [`distribution`](/docs/distribution/) | Names, digests and the registry's messages |
+| [`store`](/docs/store/) | Layers on disk, checked by digest |
+| [`oci`](/docs/oci/) | The image and runtime formats |
+
+## The design
+
+- **Serving without copying.** Layers never change, so the kernel can send them straight from disk.
+- **Parsing can't touch storage.** Uploads and manifests would be checked by code with `caps: []`.
+- **Embedding.** The same server could run inside Marrow as a local cache.
+
+## Milestones
+
+1. `vessel push` and `vessel pull` against a local Bank
+2. The official distribution conformance suite
+3. This workspace's own images, used by its pipeline
+4. Caching Docker Hub
+5. Benchmarks against `distribution` and `zot`

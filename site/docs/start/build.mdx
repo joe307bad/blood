@@ -1,0 +1,71 @@
+---
+title: "Build and test"
+order: 1
+description: "Compile every program, run the tests, and measure against the rivals."
+---
+
+## What you need
+
+Linux on x86-64 with Docker is enough for everything except the Apple apps. Those need a Mac with macOS 26 and Xcode 26.
+
+The compiler is pinned to Blood 0.0.23. You don't need to install it on Linux: the [toolchain image](/docs/toolchain/) holds it.
+
+```sh
+docker build -t blood-toolchain toolchain
+alias blood='docker run --rm -v "$PWD:/src" -e HOME=/tmp blood-toolchain blood'
+```
+
+## Check and test
+
+```sh
+blood pkg fetch     # the packages this workspace depends on
+blood check         # compile everything, without making programs
+blood test          # every test
+blood test runtime  # the tests of one package
+```
+
+No test needs root or a real container. The container runtime is tested on a [simulated kernel](/docs/sys/simulation/).
+
+## Build the programs
+
+```sh
+mkdir -p target
+for p in garden.cli:garden vessel.cli:vessel vessel.runc:vessel-runc \
+         sync.service:sync-service sync.load:sync-load \
+         marrow.init:marrow-init marrow.net:marrow-net marrow.watch:marrow-watch; do
+  blood build "${p%:*}.main" --target x86_64-unknown-linux-musl -o "target/${p#*:}"
+done
+```
+
+Each is one static file with nothing to install beside it.
+
+## Measure
+
+Every product has a script that sets up its rivals, runs its use cases and benchmarks, and writes a record to `target/records/`:
+
+```sh
+sh vessel/bench.sh                    # everything
+sh vessel/bench.sh vessel/isolate     # one scenario
+sh vessel/bench.sh --only "run --rm"  # one benchmark
+```
+
+The scripts take `CPUS` to limit how much of the machine they use, and `SRC` when Docker sees this folder at another path than you do.
+
+## On a Mac
+
+```sh
+blood build garden.mac.main -o target/garden-mac
+target/garden-mac
+```
+
+This runs the app without a bundle. [Shipping an app](/docs/plasma/shipping/) explains bundles, signing and TestFlight.
+
+## What runs when
+
+| Pipeline | Starts on | Does |
+|---|---|---|
+| `ci.yml` | pull requests | checks, tests, Garden's use cases, and a trial rename |
+| `bench.yml` | pull requests that touch a Linux product | that product against its rivals |
+| `mac.yml` | pull requests that touch the apps | photographs, the layout audit, limits against Apple's apps |
+| `site.yml` | pull requests that touch code or docs | builds this site |
+| `main.yml` | merges to `main` | the checks once, then both apps to TestFlight if they changed |

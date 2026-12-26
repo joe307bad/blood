@@ -1,0 +1,77 @@
+---
+title: "Your first app"
+order: 1
+description: "A small Mac app with a main action and a delete button that has to ask first."
+---
+
+An app is three things: a **model**, a function that **draws** it as a screen, and a function that **changes** it when something is pressed.
+
+## The package
+
+Make a folder with a `package.blood`, and add the folder to `members` in `workspace.blood`:
+
+```blood
+Package {
+    name: "tea"
+    src: "."
+    entry: "tea.main"
+    caps: []
+    deps: [Dep { name: "plasma" }, Dep { name: "plasma.mac", allow_ffi: true }]
+}
+```
+
+`caps: []` is right: the app touches no files and no network. `allow_ffi` lets it use `plasma.mac`, which calls AppKit. The app itself still can't.
+
+## The app
+
+```blood
+namespace tea
+
+struct Model { cups: u64 }
+
+const BREW: u32 = 1
+const EMPTY: u32 = 2
+
+fn draw(m: Model) -> plasma.Screen {
+    let brew = plasma.Button.icon(.Drop, "Brew", plasma.Msg { kind: BREW })
+    let s = plasma.Screen.new("Tea", plasma.Primary.action(brew))
+    let ask = plasma.Confirmation.new("Pour it all away?", "You'd have to brew again.", "Pour Away")
+    s.tools.push(plasma.Button.destructive("Pour Away", plasma.Msg { kind: EMPTY }, ask).enabled_if(m.cups > 0))
+    s.body.push(plasma.text("${m.cups} cups", .Title))
+    s.body.push(plasma.note("Brew a cup, or pour them all away."))
+    s
+}
+
+fn change(mut m: Model, move msg: plasma.Msg) {
+    if msg.kind == BREW { m.cups += 1 }
+    if msg.kind == EMPTY { m.cups = 0 }
+}
+
+pub fn main() {
+    provide { plasma.mac.Kit } {
+        plasma.mac.run<Model>("Tea", Model { cups: 0 }, |m: Model| -> plasma.Screen { draw(m) }, |mut m: Model, move msg: plasma.Msg| { change(mut m, msg) })
+    }
+}
+```
+
+After every press, Plasma calls `change`, then `draw`, and updates the window.
+
+## Run it
+
+```sh
+blood build tea.main -o target/tea && target/tea
+```
+
+## Test it without a Mac
+
+`draw` is a plain function, so its screen can be checked anywhere:
+
+```blood
+test "the screen follows the guidelines" {
+    assert plasma.audit(draw(Model { cups: 3 })) == []
+}
+```
+
+## Try to break it
+
+Leave out the confirmation, or make the main button a second time. Neither compiles. [Guidelines](/docs/plasma/guidelines/) lists the rest.

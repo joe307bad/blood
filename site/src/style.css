@@ -1,4 +1,18 @@
 @import 'tailwindcss';
 @plugin '@tailwindcss/typography';
+@source '../docs';
+@source '../content';
 
 :root { color-scheme: light dark; }
+
+.shiki { background-color: var(--shiki-light-bg); color: var(--shiki-light); border: 1px solid var(--color-neutral-200); }
+.shiki span { color: var(--shiki-light); }
+@media (prefers-color-scheme: dark) {
+  .shiki { background-color: var(--shiki-dark-bg); color: var(--shiki-dark); border-color: var(--color-neutral-800); }
+  .shiki span { color: var(--shiki-dark); }
+}
+.code { position: relative; }
+.copy { position: absolute; top: 0.4rem; right: 0.4rem; padding: 0.15rem 0.5rem; border-radius: 0.25rem; font-size: 0.75rem; cursor: pointer; color: light-dark(#404040, #d4d4d4); background: light-dark(#fff, #171717); border: 1px solid light-dark(#d4d4d4, #404040); opacity: 0; }
+.code:hover .copy, .copy:focus-visible { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.prose table { display: block; overflow-x: auto; }

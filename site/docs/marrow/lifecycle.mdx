@@ -1,0 +1,28 @@
+---
+title: "How it starts and stops"
+order: 3
+description: "From the kernel's first program to a running machine, and back."
+---
+
+## Starting
+
+1. The kernel starts `marrow-init` from the `initrd`.
+2. It waits up to 10 seconds for `/dev/vda`, mounts it read-only and moves into it.
+3. It mounts `/run` in memory, and `/var` from `/dev/vdb` if there is one.
+4. It reads the services file and starts everything that waits for nothing.
+
+A service gets a fresh writable layer over its read-only image. Its container is the [runtime's](/docs/runtime/), with only the capabilities it names.
+
+## The supervisor
+
+`marrow.core` decides what happens, and `marrow.init` does it. The deciding half is a pure function: events and the time go in, actions come out. That makes it possible to test any history.
+
+One test puts it through random services, exits, failures and shutdowns. It checks that none starts early, twice or during a shutdown, and that none is forgotten.
+
+## Restarts
+
+A service that ends is started again after a pause. The pause doubles while it keeps failing, up to 30 seconds. Running for 10 seconds counts as healthy, and forgets earlier failures.
+
+## Stopping
+
+`poweroff` and `reboot` work as usual. Every service is asked to end, and has 5 seconds. Then those that remain are ended by force, disks are written, and the machine stops.

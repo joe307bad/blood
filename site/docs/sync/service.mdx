@@ -1,0 +1,51 @@
+---
+title: "Running the service"
+order: 1
+description: "Set up Postgres, start the service and give clients a token."
+---
+
+## Prepare Postgres
+
+Logical replication must be on:
+
+```sql
+ALTER SYSTEM SET wal_level = 'logical';  -- then restart Postgres
+```
+
+The service connects as a user that may replicate and create a publication. It makes the publication `blood_sync` itself, for the tables your rules name.
+
+## Start it
+
+```sh
+export SYNC_DATABASE=postgres://sync:password@db.internal:5432/app
+export SYNC_RULES=rules.yaml
+export SYNC_KEY=...   # at least 32 bytes, as base64url
+sync-service
+```
+
+| Variable | Is | Unless given |
+|---|---|---|
+| `SYNC_DATABASE` | `postgres://user:password@host:port/database` | required |
+| `SYNC_RULES` | The [rules](/docs/sync/rules/) file | required |
+| `SYNC_KEY` | The secret that tokens are signed with | required |
+| `SYNC_AUDIENCE` | The `aud` a token must have | not checked |
+| `SYNC_PORT` | The port to listen on | `8080` |
+
+It copies the tables as of one moment, then follows changes from exactly that moment. When it is ready it says how many rows it read. `GET /probes/liveness` answers without a token.
+
+<Note>
+
+The connection to Postgres isn't encrypted, and the service offers no TLS of its own. Keep both on a private network.
+
+</Note>
+
+## Tokens
+
+Clients send a JWT signed with HS256, as `Authorization: Bearer ...`. Your own backend makes them.
+
+| Claim | Is |
+|---|---|
+| `sub` | The user. Required |
+| `exp` | When it ends. The stream ends with it |
+| `aud` | Must match `SYNC_AUDIENCE`, if that is set |
+| anything else | Can be used in rules |

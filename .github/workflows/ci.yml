@@ -1,7 +1,7 @@
 # The checks that need nothing but Linux. Pull requests run them, and `main` calls them.
 name: ci
 on:
-  pull_request: { branches: [main], paths-ignore: ["**/*.md", "blog/**", "docs/shots/**"] }
+  pull_request: { branches: [main], paths-ignore: ["**/*.md", "site/**", "docs/shots/**"] }
   workflow_call:
 concurrency: { group: "ci-${{ github.head_ref || github.run_id }}", cancel-in-progress: true }
 permissions: { contents: read }

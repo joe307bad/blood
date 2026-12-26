@@ -1,0 +1,39 @@
+---
+title: "Vessel"
+order: 0
+description: "Pulls images and runs containers, with one program and no daemon."
+---
+
+Vessel does what most people use Docker for: it fetches an image and runs it. There is no daemon. The program you type is the whole runtime.
+
+```sh
+vessel run --rm alpine echo hello
+```
+
+<Shot src="vessel.png" alt="Vessel running containers in a terminal">Vessel at work, on Marrow.</Shot>
+
+## Two programs
+
+| Program | For |
+|---|---|
+| `vessel` | People: `pull`, `run`, `ps`, `stop` and the rest |
+| `vessel-runc` | Other container tools: an [OCI runtime](/docs/vessel/runc/) used in place of `runc` |
+
+Both are thin. The work is in shared packages: [runtime](/docs/runtime/) runs containers, [store](/docs/store/) keeps images, [distribution](/docs/distribution/) fetches them, and [sys](/docs/sys/) calls Linux.
+
+## What it needs
+
+Linux on x86-64 with cgroup v2 and overlayfs, and root. Images are kept in `/var/lib/vessel`, or in `$VESSEL_ROOT`.
+
+## Where to go next
+
+- [Running containers](/docs/vessel/running/) covers every command and option.
+- [The sandbox](/docs/vessel/sandbox/) says what a container can't do.
+- [Against its rivals](/docs/vessel/measuring/) has the numbers, and what the rivals do that Vessel doesn't.
+
+## Limits
+
+- Networking is the host's own, or none. There are no port mappings.
+- Volumes are folders you name. There are no named volumes.
+- It can't build images, or unpack layers compressed with zstd.
+- Terminals, user namespaces, pausing, and use under `dockerd` are untested.

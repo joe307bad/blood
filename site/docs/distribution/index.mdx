@@ -1,0 +1,39 @@
+---
+title: "distribution"
+order: 0
+description: "Image names, and fetching images from a registry."
+---
+
+## Names
+
+```blood
+let r = distribution.Reference.parse("alpine")?
+// registry-1.docker.io, library/alpine, latest
+```
+
+Names work as they do with Docker: the registry, `library/` and `latest` are filled in. `text()` gives the name as people write it. A digest can stand in for the tag.
+
+## Fetch
+
+```blood
+provide { distribution.Host } {
+    let (session, image) = distribution.resolve(r)?
+    for l in image.layers {
+        let stream = session.open_blob(l.digest)?
+        // read, hash, and close it
+    }
+}
+```
+
+`resolve` finds the `linux/amd64` image and reads its config. `open_blob` opens one layer as a stream. The caller checks its digest while reading, as [store](/docs/store/) does.
+
+## What it guards against
+
+- Everything beneath the tag is checked by digest.
+- Only a registry on this machine may be used without TLS.
+- The access token goes to the registry, and never to the storage host it redirects to.
+- A digest must be `sha256:` and 64 hexadecimal digits before it gets near a file name.
+
+## Limits
+
+It can't log in to private registries, push, or fetch for other processors.

@@ -1,0 +1,26 @@
+---
+title: "Against PowerSync"
+order: 5
+description: "The benchmarks, and why the gap is as wide as it is."
+---
+
+```sh
+sh sync/bench.sh
+```
+
+This starts Postgres, MongoDB, the official service and Sync in containers, on a network of their own. The same clients then talk to both services.
+
+| Median | Sync | PowerSync |
+|---|---|---|
+| First copy of 100,000 rows | 9.8 ms | 645.5 ms |
+| 100 clients connect, 1,000 rows each | 40.7 ms | 862.9 ms |
+| A commit reaches 100 clients | 3.2 ms | 74.3 ms |
+| Memory | 120 MB | 383 MB |
+
+## Why
+
+Sync keeps every bucket in memory, as text that is ready to send. A first copy is little more than one large write.
+
+PowerSync keeps buckets on disk, in MongoDB, and builds each answer from there. That costs time, and buys what Sync lacks: a restart without reading Postgres again, data larger than memory, and several service processes at once.
+
+`KEEP=1` leaves the servers running afterwards, to look around.

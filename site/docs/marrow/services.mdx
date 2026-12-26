@@ -1,0 +1,56 @@
+---
+title: "Services"
+order: 2
+description: "The format of services.toml, which says what runs on the machine."
+---
+
+`marrow/image/services.toml` is packed into the image as `/etc/services.toml`. This is part of it:
+
+```toml
+[[service]]
+name = "network"
+run = ["/marrow-net", "up"]
+keep = "once"
+caps = ["CAP_NET_ADMIN", "CAP_NET_RAW", "CAP_NET_BIND_SERVICE"]
+mounts = ["/run/net:/run/net"]
+
+[[service]]
+name = "time"
+image = "network"
+run = ["/marrow-net", "time", "pool.ntp.org"]
+after = ["network"]
+caps = ["CAP_SYS_TIME"]
+mounts = ["/run/net:/run/net:ro"]
+```
+
+## Keys
+
+| Key | Meaning | Unless given |
+|---|---|---|
+| `name` | Lower-case letters, digits and dashes | required |
+| `run` | The program and its arguments | required |
+| `image` | The folder under `/services` with its files | the name |
+| `after` | Services that must be ready first | none |
+| `keep` | `always` starts it again whenever it ends. `once` runs it to its end | `always` |
+| `caps` | Capabilities it needs | none |
+| `mounts` | Host folders, as `/host:/inside` or `/host:/inside:ro` | none |
+| `tty` | The terminal it talks to, such as `console` | a log file |
+| `trusted` | Shares the machine's processes, devices and full rights | `false` |
+
+`trusted` is for the console, and nothing else.
+
+## Ready
+
+A `once` service is ready when it has ended well. An `always` service is ready as soon as it has started. Services wait for each other through `after`, and everything that can start does so at once.
+
+## Mistakes
+
+The whole file is refused for an unknown key, a name used twice, a service that waits for one that isn't there, or services that wait for each other in a circle. The console then says which line or service it was.
+
+## Add one
+
+1. Put its files in `/services/NAME` in `marrow/image/build.sh`.
+2. Add it to `services.toml`.
+3. Build the image again.
+
+Its output is in `/run/log/NAME.log`.

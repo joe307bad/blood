@@ -1,0 +1,24 @@
+---
+title: "Against BurmillaOS"
+order: 5
+description: "The boot benchmark, and how a boot is timed from outside."
+---
+
+```sh
+sh marrow/bench.sh
+```
+
+Both systems boot **the same kernel** on the same virtual machine. The script wants `/dev/kvm`; without it everything is emulated and slow.
+
+| Median | Marrow | BurmillaOS |
+|---|---|---|
+| Power-on to a shell | 1.64 s | 9.42 s |
+| Power-on until containers can run | 1.75 s | 10.70 s |
+| Memory in use when idle | 163 MB | 695 MB |
+| Size without the kernel | 6.4 MB | 121.6 MB |
+
+BurmillaOS 3.0.0-beta5 is timed on its second boot, after it has set itself up. It also does more: SSH, udev, ACPI, logs, cloud-init and an installer.
+
+## How it is timed
+
+`marrow-watch` connects to the machine's serial console and types a sum until something answers with the result. Only a shell can do that, so it can't be fooled by a line in a log. It works for any system with a serial console.

@@ -1,0 +1,45 @@
+---
+title: "sys"
+order: 0
+description: "The only package that calls the Linux kernel, offered as a service that tests can replace."
+---
+
+`sys` makes system calls. No other package in the workspace may. It does so through one C symbol, `syscall`.
+
+## A service, not functions
+
+The calls are methods of `sys.Kernel`. Code that uses them says so in its signature:
+
+```blood
+pub fn load_record(root: str, id: str) -> Record needs { sys.Kernel } fails { Error }
+```
+
+Whoever calls it decides which kernel it gets:
+
+| Version | Is |
+|---|---|
+| `sys.Host` | The real one |
+| `sys.Kernel.Sim(machine)` | [Files, processes and cgroups in memory](/docs/sys/simulation/) |
+
+```blood
+pub fn main() -> u8 {
+    provide { std.sys.Host, sys.Host } {
+        // here, sys.Kernel is Linux
+        0
+    }
+}
+```
+
+## What it covers
+
+Processes (`clone3`, `exec`, `wait`), mounts, files opened safely beneath a folder (`openat2`), cgroups, seccomp and device filters, capabilities, sockets, terminals, signals and the clock. The [reference](/docs/sys/reference/sys/) lists every call.
+
+Numbers in `consts.blood` have the kernel's own names. They are for x86-64.
+
+## Helpers
+
+A few functions combine calls: `read_file`, `write_file`, `write_control` for files such as cgroup limits, `mkdir_all`, `exists` and `list_dir`.
+
+## Errors
+
+Calls fail with `std.os.Errno`, which has the number and can say what it means.

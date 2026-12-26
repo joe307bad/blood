@@ -1,0 +1,46 @@
+---
+title: "Build and boot it"
+order: 1
+description: "Pack an image and start it in QEMU."
+---
+
+## Build the programs
+
+You need `target/marrow-init`, `target/marrow-net` and `target/vessel`. [Build and test](/docs/start/build/#build-the-programs) makes them.
+
+## Pack the image
+
+```sh
+docker build -t marrow-tools marrow/image
+docker run --rm -v "$PWD:/src" -w /src -v "$PWD/target/marrow:/m" marrow-tools \
+  sh marrow/image/build.sh /m
+```
+
+That leaves two files:
+
+| File | Holds |
+|---|---|
+| `initrd` | `marrow-init`, and nothing else |
+| `system.img` | Everything else, read-only and already unpacked: the services file, the console and the network service |
+
+## Start it
+
+You bring a kernel. The benchmarks use BurmillaOS's.
+
+```sh
+truncate -s 1G data.img && mkfs.ext4 -q data.img
+qemu-system-x86_64 -M q35 -accel kvm -cpu host -m 4096 -smp 2 -nographic \
+  -kernel vmlinuz -initrd target/marrow/initrd -append "console=ttyS0 quiet" \
+  -drive file=target/marrow/system.img,if=virtio,format=raw,readonly=on \
+  -drive file=data.img,if=virtio,format=raw \
+  -nic user,model=virtio-net-pci
+```
+
+The order of the drives matters: the system comes first. Without a data disk, `/var` is in memory and is lost when the machine stops.
+
+## Try it
+
+```sh
+vessel run --rm alpine echo hello
+poweroff
+```

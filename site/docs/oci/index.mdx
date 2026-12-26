@@ -1,0 +1,42 @@
+---
+title: "oci"
+order: 0
+description: "The container formats as types, and compilers from their settings to what the kernel takes."
+---
+
+`oci` reads the [OCI runtime spec](https://github.com/opencontainers/runtime-spec)'s `config.json`, and turns its settings into numbers and small programs for the kernel. It has `caps: []`, because a config can come from anywhere.
+
+## Read a config
+
+```blood
+let c = oci.Config.parse(text)?
+```
+
+Unknown members are ignored, as the spec asks. `oci.Config.standard(id, rootfs)` gives the config that `vessel run` starts from, with Docker's default capabilities, mounts and hidden paths.
+
+## From settings to the kernel
+
+| Setting | Becomes | With |
+|---|---|---|
+| Mount options, such as `ro` or `nosuid` | Flags for `mount` | `MountPlan.from_options` |
+| Capability names | A set of bits | `capability_bits` |
+| Resource limits | Numbers | `rlimit_number` |
+| A seccomp profile | [A filter program](#the-system-call-filter) | `Seccomp.compile` |
+| Device rules | An eBPF program that the kernel runs on every `open` | `compile_device_filter` |
+
+A setting the kernel can't honour fails with `Unsupported`. It isn't skipped.
+
+## The system call filter
+
+The kernel runs this filter on every system call, so its length matters. Neighbouring calls with the same answer are merged into ranges, and the program finds the right range by halving. A call costs a handful of comparisons instead of one for each rule.
+
+Calls made in another format, such as 32-bit ones, get the default answer. If the default is to allow, they are killed, so they can't go around the rules.
+
+### Trying a filter
+
+`evaluate` runs a compiled filter as the kernel would, for tests or to explain a profile:
+
+```blood
+let program = profile.compile()?
+let verdict = oci.evaluate(program, arch, number, args)
+```

@@ -1,0 +1,26 @@
+---
+title: "conformance"
+order: 0
+description: "The official OCI runtime test suite, built from a pinned commit."
+---
+
+`conformance/oci.Dockerfile` builds the Open Container Initiative's [runtime-tools](https://github.com/opencontainers/runtime-tools), at one fixed commit so that results can be compared.
+
+```sh
+docker build -t oci-conformance -f conformance/oci.Dockerfile .
+```
+
+The image has the suite in `/rt`, compiled, and the commit in `/rt/COMMIT`. Its tests take the runtime to try from the environment variable `RUNTIME`, and need a privileged container.
+
+## Results
+
+| Runtime | Passes, of 58 |
+|---|---|
+| [vessel-runc](/docs/vessel/runc/) | 17, with 20 skipped |
+| crun | 16 |
+| youki | 12 |
+| runc | 12 |
+
+All ran in the same setup. The suite is old, and expects things that a container inside a container can't offer, which explains why runc, the reference, does no better.
+
+This isn't a use case in Garden's catalogue with a passing test yet, and nothing runs it by itself.

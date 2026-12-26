@@ -8,7 +8,7 @@ See the [workspace plan](../README.md) for the shared architecture and phases.
 
 ## What exists
 
-`vessel pull|run|ps|stop|rm|images…` and `vessel-runc`, an OCI runtime. No daemon. `sh vessel/bench.sh` runs [`garden.toml`](garden.toml) in an isolated container. Medians on an i7-6700 ([record](../docs/records/vessel.json)):
+`vessel pull|run|ps|stop|rm|images…` and `vessel-runc`, an OCI runtime. No daemon. `sh vessel/bench.sh` has Garden run its use cases and [benchmarks](garden.toml) in an isolated container. Medians on an i7-6700 ([record](../docs/records/vessel.json)):
 
 | | Vessel | Rivals |
 |---|---|---|

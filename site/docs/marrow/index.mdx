@@ -1,0 +1,32 @@
+---
+title: "Marrow"
+order: 0
+description: "A small operating system for virtual machines, where every service is a container."
+---
+
+Marrow boots a stock Linux kernel into one program, `marrow-init`. That program starts every service as a container, with [Vessel's runtime](/docs/runtime/) linked in. There is no Docker daemon behind it.
+
+<Shot src="marrow.png" alt="Marrow's console with its processes, network address and memory">Marrow's console. Everything the machine runs is on this screen.</Shot>
+
+It is modelled on [BurmillaOS](https://burmillaos.org), which boots a Docker daemon to run its own services.
+
+## The packages
+
+| Package | Job |
+|---|---|
+| [`marrow.core`](/docs/marrow/reference/marrow-core/) | The services file, and the rules for starting and stopping. Pure |
+| [`marrow.init`](/docs/marrow/reference/marrow-init/) | The first program of the machine |
+| [`marrow.net`](/docs/marrow/reference/marrow-net/) | Gets a network address and the right time |
+| [`marrow.watch`](/docs/marrow/reference/marrow-watch/) | Measures a boot from outside |
+
+## Where to go next
+
+- [Build and boot it](/docs/marrow/boot/)
+- [Services](/docs/marrow/services/)
+- [How it starts and stops](/docs/marrow/lifecycle/)
+
+## Limits
+
+- It is for virtual machines. The system must be on `/dev/vda` and data on `/dev/vdb`. There is no installer.
+- It has no SSH, udev, `cloud-config` or upgrades.
+- The kernel is Linux, and the console is Alpine's shell and tools. Neither is written in Blood.

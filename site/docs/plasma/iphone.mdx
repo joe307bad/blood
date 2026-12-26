@@ -1,0 +1,42 @@
+---
+title: "iPhone"
+order: 4
+description: "How an iPhone app starts, moves between screens and checks itself."
+---
+
+The same screens work on an iPhone. The way an app starts is different, because UIKit owns the main loop and calls the app.
+
+## Three callbacks
+
+An app exports three functions that UIKit calls, and hands them to `plasma.phone.start`:
+
+| Function | Called when | Usually calls |
+|---|---|---|
+| `opened` | the app appears | `plasma.phone.open` with the first screen of each main view |
+| `chosen` | a row of the first list is tapped | `plasma.phone.enter` with that place's screen |
+| `pressed` | a button or link is tapped | `enter` for a new screen, `update` to redraw this one |
+
+Plasma keeps no state for the app. Each callback loads the model and draws. `plasma.phone.here` gives the message the current screen was opened with, which is how it can be drawn again.
+
+`garden/phone/main.blood` is a complete example of about 100 lines.
+
+## Navigation
+
+An app with several main views gets a tab bar, and each tab keeps its own place. `plasma.phone.turn` changes tabs from code.
+
+A first screen with places lists those at level 0. One without shows its content. Every other screen is pushed on top, with the usual back button and swipe.
+
+## Launch options for tests
+
+| Option | Effect |
+|---|---|
+| `-PlasmaOpen WHAT` | the app decides what to open, through `plasma.phone.asked_for()` |
+| `-PlasmaAudit 1` | the app checks its screens, through `plasma.phone.auditing()` and `audit()` |
+
+## Build one
+
+```sh
+sh plasma/phone/bundle.sh PACKAGE ENTRY NAME IDENTIFIER VERSION BUILD sim OUT_DIR ICON.png
+```
+
+`sim` builds for the simulator and `device` for a phone. Files named after the icon are copied into the app's `records/` folder.

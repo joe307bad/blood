@@ -1,0 +1,57 @@
+---
+title: "site"
+order: 0
+description: "How this site is built, and how to add a page."
+---
+
+The site is a set of plain HTML pages made by Vite, MDX and Tailwind. A small script adds copy buttons; everything else works without JavaScript.
+
+```sh
+cd site && npm install
+npm run dev      # write, and see it
+npm run build    # into site/dist
+```
+
+## Add a page
+
+Put an `.mdx` file in `site/docs/FOLDER/`. The file name becomes the address.
+
+```yaml
+---
+title: "Services"
+order: 2
+description: "One sentence. It is also what a shared link shows."
+---
+```
+
+`index.mdx` is a folder's overview. A new folder also needs a line in `src/nav.js`. Its place in the sidebar follows from `order`, and its headings appear beneath it.
+
+Posts go in `site/content/blog/` and have a `date` instead of an `order`.
+
+### Components
+
+| Component | Shows |
+|---|---|
+| `<Shot src alt>` | A picture from `docs/shots/`, with a caption |
+| `<Bars record benchmark>` | A chart from a record |
+| `<Finished />` | Every application's scenarios and use cases |
+| `<Note>` | Something the reader must not miss |
+
+## The reference
+
+`src/api.js` reads every `package.blood` and the public items beside it, with their comments. To improve a reference page, improve the comment in the code.
+
+## Pictures for shared links
+
+Each page gets its own 1200 by 630 picture, drawn from its title and description during the build. Sites that show such pictures need a full address, so tell the build where the site will live:
+
+```sh
+SITE_URL=https://example.org/blood/ npm run build
+```
+
+## What stops the build
+
+- a folder of the workspace without documentation
+- a link to a page, heading or file that isn't there
+- a chart of a benchmark that doesn't exist
+- code in a language the highlighter doesn't know

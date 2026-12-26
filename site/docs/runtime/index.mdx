@@ -1,0 +1,39 @@
+---
+title: "runtime"
+order: 0
+description: "Creates, starts, watches and removes containers. Vessel and Marrow both link it in."
+---
+
+`runtime` turns a bundle into a running container. It does nothing to the machine by itself: everything goes through the [`sys.Kernel`](/docs/sys/) it is given.
+
+## Run a container
+
+```blood
+let text = runtime.read_config(bundle)?
+let config = runtime.parse_config(text)?
+let signals = runtime.watch_signals()?
+let made = runtime.launch(config, runtime.Launch { id: "web", bundle, root: "/run/vessel", config: text })?
+let code = runtime.supervise(made.pid_of(), signals)?
+made.destroy()
+```
+
+`watch_signals` comes before `launch`, so that no signal is missed. `supervise` passes signals on and answers with the exit code.
+
+## A container can't be forgotten
+
+`launch` returns a linear `Container`. The compiler insists that you do one of two things with it:
+
+- `destroy()` kills what is left, and removes the cgroup and the record.
+- `detach()` leaves it running for later commands.
+
+## Containers from earlier
+
+A record stays in `ROOT/ID/state.json`. These functions work from it:
+
+| Function | Does |
+|---|---|
+| `state`, `list`, `status_of` | Say how containers are, by asking the kernel |
+| `start` | Lets a created container's program run |
+| `signal`, `set_frozen`, `update` | Signal it, pause it, change its limits |
+| `exec` | Runs another program inside, with the same restrictions |
+| `delete` | Removes it |

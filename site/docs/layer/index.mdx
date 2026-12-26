@@ -1,0 +1,36 @@
+---
+title: "layer"
+order: 0
+description: "Reads an image layer from a stranger, and can't touch a file while doing it."
+---
+
+An image layer is a tar archive that someone else made. `layer` reads it and answers with a *plan*: a list of file operations. With `caps: []` and no kernel, a mistake in here can't write anywhere.
+
+## Use it
+
+```blood
+let p = layer.Planner.new()
+p.push(chunk)
+while p.next()? is .Some(op) {
+    // hand `op` to store.Applier
+}
+p.finish()?
+```
+
+Push bytes as they arrive. `next` answers `.None` when it needs more. `finish` fails if the layer was cut short, because half a layer must not pass for a whole one.
+
+## Operations
+
+| Operation | Means |
+|---|---|
+| `Dir`, `File`, `Symlink`, `Hardlink` | Make one |
+| `Data` | The next bytes of the open file. `Planner.bytes` gives them |
+| `EndFile` | The file is complete |
+| `Whiteout` | Delete this path from the layers below |
+| `Opaque` | Hide everything the layers below have in this folder |
+
+## Paths
+
+Every path in a plan is relative and has no `..`. `clean_path` refuses the rest, and the whole layer with it.
+
+The targets of symbolic links are left as they are, because images are full of absolute ones. They are never followed on the host. [store](/docs/store/#unpacking) sees to that.

@@ -1,0 +1,30 @@
+---
+title: "docs"
+order: 0
+description: "The records and pictures that back up what this site says."
+---
+
+The folder `docs/` isn't this documentation. It holds evidence.
+
+## Records
+
+`docs/records/` has the files Garden wrote when it measured each product:
+
+| File | Holds |
+|---|---|
+| `APP.json` | The newest run of an application's benchmarks, with every sample |
+| `APP-cases.json` | The newest run of its use cases |
+
+The charts and lists on this site are drawn from them, and Garden's apps carry them, so there is something to see before the first run of your own. To put them in your Garden:
+
+```sh
+garden import docs/records/*.json
+```
+
+## Pictures
+
+`docs/shots/` has photographs of the apps, taken by the Mac pipeline on a real Mac and a simulated iPhone. The site uses them as they are.
+
+## Update them
+
+Run the product's `bench.sh` and copy its record from `target/records/`. For photographs, start the `mac` pipeline and download its files. Don't edit a record by hand.

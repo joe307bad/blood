@@ -1,0 +1,24 @@
+---
+title: "Against its rivals"
+order: 4
+description: "The benchmarks, and what Docker and Podman do that Vessel doesn't."
+---
+
+```sh
+sh vessel/bench.sh
+```
+
+Everything runs in one privileged container that shares nothing with the host's own Docker. The registry is local, so a pull measures the client and not the network.
+
+| Median | Vessel | Rivals |
+|---|---|---|
+| OCI runtime, `run` of `/bin/true` | 7.8 ms | crun 14.4 ms, runc 45.3 ms |
+| `run --rm` | 13.6 ms | Docker 288.9 ms, Podman 180.0 ms |
+| Pull and unpack `python:3-slim` | 792 ms | Docker 1491 ms, Podman 1367 ms |
+| Memory for 10 idle containers | 3.1 MB | Docker 255 MB, Podman 186 MB |
+
+## Read this before quoting it
+
+- Every tool used host networking. Docker's usual bridge would cost it more.
+- Docker does more for its time. It has a daemon with an API, collects logs and uses a stricter filter.
+- The numbers are from one i7-6700 machine. Yours will differ; the ratios should be closer.
