@@ -52,3 +52,13 @@ gh secret set ASC_KEY_P8 < ~/Downloads/AuthKey_XXXXXXXXXX.p8
 Versions are `0.0.N`, where N is also the build number. Each merge to `main` that changes the apps since the last release adds one, and makes a GitHub release `v0.0.N` with the Mac app and the changes since the one before.
 
 The Mac app there is signed with a Developer ID and notarized if the API key may do that. If not, the release says how to open it.
+
+## From your own Mac
+
+When GitHub has no Mac free, `tools/release.sh` does the same from yours: it builds both apps, makes the GitHub release and uploads to TestFlight. It needs Apple silicon, Xcode 26 with iOS, and `gh`, logged in.
+
+```sh
+ASC_ISSUER_ID=... APPLE_TEAM_ID=... sh tools/release.sh ~/Downloads/AuthKey_ABC123.p8
+```
+
+It releases the newest `main`, as the next version. If one upload fails, run it again with `phone` or `mac` at the end. The version stays the same.
