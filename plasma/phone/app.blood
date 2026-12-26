@@ -73,7 +73,8 @@ pub fn link_of(contexts: Obj) -> Option<str> needs { Kit } {
     if Kit.count(all) == 0 { return .None }
     .Some((Kit.utf8(Kit.address(Kit.url(Kit.at(all, 0)))).to_str() ?? return .None).clone())
 }
-pub fn first_link(options: Obj) -> Option<str> needs { Kit } { link_of(Kit.contexts(options)) }
+/// Nothing at all, not an empty set, when no link opened the app.
+pub fn first_link(options: Obj) -> Option<str> needs { Kit } { link_of(Kit.contexts(options) ?? return .None) }
 
 /// What the pressed control means, or nothing if the screen has changed since.
 pub fn message_of(this: Obj, control: Obj) -> Option<plasma.Msg> needs { Kit } {
@@ -242,3 +243,12 @@ pub fn home(this: Obj) needs { Kit } { if Kit.attached(this, Kit.sel(c"plasmaNav
 
 /// What to open at once, for tests and screenshots: `-PlasmaOpen WHAT` when launching.
 pub fn asked_for() -> Option<str> needs { Kit } { .Some((Kit.utf8(Kit.get(Kit.defaults(class(c"NSUserDefaults")), str_of("PlasmaOpen")) ?? return .None).to_str() ?? return .None).clone()) }
+
+/// For tests, which can't tap: `-PlasmaType TEXT -PlasmaPress KIND` when launching fills in the
+/// screen's field and does what a button with a message of that kind would.
+pub fn act_as_asked(this: Obj) needs { Kit } {
+    let all = Kit.defaults(class(c"NSUserDefaults"))
+    if Kit.get(all, str_of("PlasmaType")) is .Some(text) { if Kit.attached(this, Kit.sel(c"plasmaField")) is .Some(box) { Kit.set_text(box, text) } }
+    let kind = Kit.integer(all, str_of("PlasmaPress"))
+    if kind > 0 { soon(this, plasma.Msg { kind: kind.to_u32() }) }
+}

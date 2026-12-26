@@ -59,7 +59,7 @@ pub extern service Kit {
     @objc("popToRootViewControllerAnimated:") fn pop_all(n: Obj, animated: bool) -> Option<Obj>
     @objc("topViewController") fn top_controller(n: Obj) -> Obj
     @objc("performSelector:withObject:afterDelay:") fn later(o: Obj, s: Sel, with: Obj, seconds: f64)
-    @objc("URLContexts") fn contexts(options: Obj) -> Obj
+    @objc("URLContexts") fn contexts(options: Obj) -> Option<Obj>
     @objc("allObjects") fn everything(set: Obj) -> Obj
     @objc("URL") fn url(context: Obj) -> Obj
     @objc("absoluteString") fn address(u: Obj) -> Obj
