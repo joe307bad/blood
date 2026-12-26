@@ -64,6 +64,9 @@ pub fn here(this: Obj) -> Option<plasma.Msg> needs { Kit } {
 fn packed(m: plasma.Msg) -> Obj needs { Kit } { Kit.number(class(c"NSNumber"), m.kind.to_u64() << 32 | m.arg & 0xffffffff) }
 fn unpacked(n: Obj) -> plasma.Msg needs { Kit } { let v = Kit.value(n); plasma.Msg { kind: (v >> 32).to_u32(), arg: v & 0xffffffff } }
 
+/// Opens a web page in the browser.
+pub fn browse(page: str) needs { Kit } { if Kit.url_of(class(c"NSURL"), str_of(page)) is .Some(u) { Kit.open_url(Kit.running(class(c"UIApplication")), u, Kit.nothing(class(c"NSDictionary")), .None) } }
+
 /// What the screen's field holds now.
 pub fn typed(this: Obj) -> str needs { Kit } { told(Kit.text(Kit.attached(this, Kit.sel(c"plasmaField")) ?? return "")) }
 

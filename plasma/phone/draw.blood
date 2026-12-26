@@ -53,6 +53,8 @@ fn press(b: plasma.Button, p: Pressables) -> Obj needs { Kit } {
     if b.symbol() is .Some(s) { Kit.set_image(look, symbol(s)) }
     let v = Kit.button(class(c"UIButton"), look, .None)
     note_press(v, b.message(), p)
+    Kit.set_spoken(v, .Some(str_of(b.title())))
+    Kit.set_active(Kit.at_least(Kit.height(v), SMALLEST_TAP), true)
     Kit.set_enabled(v, b.is_enabled() && b.confirmation() is .None)
     // Touch up inside.
     Kit.on_press(v, p.target, Kit.sel(c"plasmaPress:"), 64)

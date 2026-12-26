@@ -29,6 +29,9 @@ sync-service
 | `SYNC_RULES` | The [rules](/docs/sync/rules/) file | required |
 | `SYNC_KEY` | The secret that tokens are signed with | required |
 | `SYNC_AUDIENCE` | The `aud` a token must have | not checked |
+| `SYNC_LOGIN` | The issuer of an OpenID Connect provider whose logins are accepted too | none |
+| `SYNC_LOGIN_CLIENT` | The client that apps sign in with, told to them at `/login` | empty |
+| `SYNC_LOGIN_KEYS` | Where the provider's public keys are | `/protocol/openid-connect/certs` below the issuer, as Keycloak has it |
 | `SYNC_PORT` | The port to listen on | `8080` |
 | `SYNC_HOST` | The one address to listen on | all of them |
 | `SYNC_PAGE` | An HTML file to show at `/` | nothing is there |
@@ -53,3 +56,11 @@ Clients send a JWT signed with HS256, as `Authorization: Bearer ...`. Your own b
 | `exp` | When it ends. The stream ends with it |
 | `aud` | Must match `SYNC_AUDIENCE`, if that is set |
 | anything else | Can be used in rules |
+
+## Logins
+
+With `SYNC_LOGIN`, the service also accepts access tokens from a provider such as Keycloak, next to those signed with `SYNC_KEY`. They must be signed with Ed25519 (`EdDSA`) and have that issuer, the audience in `SYNC_AUDIENCE`, and `typ` set to `Bearer`. Their claims work in rules like any others. The public keys are fetched when a token names one that isn't known yet.
+
+## The same id twice
+
+If a table's primary key has more columns than `id`, such as `(team, id)`, two teams can use the same `id`. Clients only ever see their own.

@@ -66,3 +66,21 @@ test "COPY text reads back" {
     let row = copy_row("a\\tb\t\\N\t\tc\\\\\n")
     assert row == [.Some("a\tb"), .None, .Some(""), .Some("c\\")]
 }
+
+fn asked(team: str, id: str) -> Vec<Cell> { [.Text { value: id.clone() }, .Text { value: team.clone() }] }
+test "two teams can use the same id" {
+    let m = Mirror.new(Rules.parse("bucket_definitions:\n  team:\n    parameters: SELECT request.jwt() ->> 'team' AS team\n    data:\n      - SELECT * FROM asks WHERE team = bucket.team\n")?, 1)
+    m.apply(.Relation { relation: Relation { id: 1, name: "asks", columns: [Column { name: "id", kind: 25, key: true }, Column { name: "team", kind: 25, key: true }] } })?
+    assert m.key_columns("asks") == ["id", "team"] && m.key_columns("other") == ["id"]
+    m.apply(.Insert { relation: 1, row: asked("a", "shop/buy") })?
+    m.apply(.Insert { relation: 1, row: asked("b", "shop/buy") })?
+    assert m.rows.len() == 2
+    m.apply(.Delete { relation: 1, old: asked("a", "shop/buy") })?
+    assert m.rows.len() == 1
+    // Neither a team nor an id can be made to look like another pair.
+    m.apply(.Insert { relation: 1, row: asked("a", "1:bshop/buy") })?
+    m.apply(.Insert { relation: 1, row: asked("a1:b", "shop/buy") })?
+    assert m.rows.len() == 3
+    m.apply(.Truncate { relations: [1] })?
+    assert m.rows.len() == 0
+}

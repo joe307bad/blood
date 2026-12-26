@@ -52,6 +52,7 @@ Every key of [`services.toml`](/docs/marrow/services/) works, except `trusted`. 
 | Key | Meaning |
 |---|---|
 | `from` | An image whose files the service gets |
+| `prepare` | A command to run on that image while building, as a list. What it leaves behind is kept |
 | `files` | Files to add, as `FROM:/to`. Built programs are named here, and have to be built before |
 | `settings` | `true` gives the service everything in `[settings]` as environment variables |
 
@@ -59,7 +60,7 @@ A service with neither `from` nor `files` uses the files of the service that `im
 
 ## Settings
 
-A value can use `{host}` and `{port}` from `listen`, `{port+1}`, and any setting above it. `{random}` is made once and kept in `~/.marrow/NAME/settings`, which only you can read. Settings are never in the image.
+A value can use `{host}` and `{port}` from `listen`, `{port+1}`, `{port+2}`, and any setting above it. `{random}` is made once and kept in `~/.marrow/NAME/settings`, which only you can read. Settings are never in the image.
 
 ## Commands
 

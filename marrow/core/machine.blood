@@ -5,7 +5,7 @@ namespace marrow.core
 
 /// Where the files of one service come from.
 @derive(Eq, Show)
-pub struct Made { pub name: str, pub from: str, pub files: Vec<(str, str)> }
+pub struct Made { pub name: str, pub from: str, pub prepare: Vec<str> = [], pub files: Vec<(str, str)> }
 
 @derive(Eq, Show)
 pub struct Machine {
@@ -58,7 +58,7 @@ pub fn Machine.parse(text: str) -> Machine fails { BadServices } {
     }
     if m.listen != "" { let _ = m.port()? }
     for f in texts(head, "folders", "machine")? { let _ = pair(f, "machine")?; m.folders.push(f.clone()) }
-    m.services = services_of(doc, ["from", "files", "settings"])?
+    m.services = services_of(doc, ["from", "prepare", "files", "settings"])?
     for s in doc.get_array("service") ?? [] {
         let name = s.get_str("name") ?? ""
         let at = "service $name"
@@ -67,7 +67,12 @@ pub fn Machine.parse(text: str) -> Machine fails { BadServices } {
         let from = s.get_str("from") ?? ""
         if from != "" && (!safe(from) || from.starts_with("-")) { fail bad(at, "`from` isn't an image") }
         let image = s.get_str("image") ?? ""
-        if image != "" && image != name { if from != "" || files.len() > 0 { fail bad(at, "uses the files of $image, so it has none of its own") } } else if from == "" && files.is_empty() { fail bad(at, "needs `from`, `files`, or the `image` of another service") } else { m.made.push(Made { name: name.clone(), from, files }) }
+        if image != "" && image != name { if from != "" || files.len() > 0 { fail bad(at, "uses the files of $image, so it has none of its own") } } else if from == "" && files.is_empty() { fail bad(at, "needs `from`, `files`, or the `image` of another service") } else { 
+            let prepare = texts(s, "prepare", at)?
+            if from == "" && !prepare.is_empty() { fail bad(at, "has nothing to `prepare` without `from`") }
+            for p in prepare { let raw: [u8] = p; for b in raw { if b < 32 { fail bad(at, "`prepare` has a character that isn't allowed") } } }
+            m.made.push(Made { name: name.clone(), from, prepare, files })
+        }
         for i in 0..m.services.len() { if m.services[i].name == name {
             if s.get_bool("settings") ?? false { m.services[i].secrets = SETTINGS }
             m.stop = std.num.max(m.stop, m.services[i].stop_ms / 1000 + 5)
@@ -86,7 +91,7 @@ const SETTINGS: str = "/settings/env"
 fn Machine.port(m: Machine) -> u64 fails { BadServices } {
     let i = m.listen.find(":") ?? fail bad("machine", "`listen` is HOST:PORT")
     let port = std.num.parse_u64(m.listen[i + 1..]) catch { _ => fail bad("machine", "`listen` is HOST:PORT") }
-    if port == 0 || port > 65534 || !safe(m.listen) { fail bad("machine", "`listen` is HOST:PORT") }
+    if port == 0 || port > 65533 || !safe(m.listen) { fail bad("machine", "`listen` is HOST:PORT") }
     port
 }
 
@@ -103,7 +108,7 @@ pub fn Machine.settle(m: Machine, kept: str, random: || -> str) -> str fails { B
         }
         if v.contains("{host}") || v.contains("{port") {
             let port = m.port()?
-            v = v.replace("{host}", m.listen[..m.listen.find(":") ?? 0]).replace("{port+1}", "${port + 1}").replace("{port}", "$port")
+            v = v.replace("{host}", m.listen[..m.listen.find(":") ?? 0]).replace("{port+1}", "${port + 1}").replace("{port+2}", "${port + 2}").replace("{port}", "$port")
         }
         for (other, known) in done { v = v.replace("{$other}", known) }
         if v.contains("{") { fail bad("settings", "`$name` uses something that isn't above it") }
@@ -131,7 +136,7 @@ pub fn Machine.services_file(m: Machine) -> str {
 /// and each service's files under `files/NAME/`, numbered.
 pub fn Machine.recipe(m: Machine) -> str {
     let out: str = "# Written by `marrow up`.\n"
-    for x in m.made { if x.from != "" { out.push("FROM ${x.from} AS made-${x.name}\n") } }
+    for x in m.made { if x.from != "" { out.push("FROM ${x.from} AS made-${x.name}\n"); if !x.prepare.is_empty() { out.push("RUN ${list(x.prepare)}\n") } } }
     out.push("FROM scratch\n")
     for d in ["proc", "sys", "dev", "run", "var", "settings"] { out.push("COPY none /$d/\n") }
     for f in m.folders { out.push("COPY none ${f[(f.find(":") ?? 0) + 1..]}/\n") }

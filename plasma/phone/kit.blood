@@ -90,6 +90,10 @@ pub extern service Kit {
     @objc("trailingAnchor") fn trailing(v: Obj) -> Obj
     @objc("centerYAnchor") fn middle(v: Obj) -> Obj
     @objc("imageWithTintColor:renderingMode:") fn tinted(i: Obj, c: Obj, mode: i64) -> Obj
+    @objc("sharedApplication") fn running(c: Obj) -> Obj
+    @objc("dictionary") fn nothing(c: Obj) -> Obj
+    @objc("URLWithString:") fn url_of(c: Obj, text: Obj) -> Option<Obj>
+    @objc("openURL:options:completionHandler:") fn open_url(a: Obj, url: Obj, options: Obj, then: Option<Obj>)
     @objc("setPlaceholder:") fn set_hint(o: Obj, t: Obj)
     @objc("setBorderStyle:") fn set_border(o: Obj, style: i64)
     @objc("setKeyboardType:") fn set_keyboard(o: Obj, kind: i64)

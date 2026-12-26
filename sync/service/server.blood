@@ -7,7 +7,7 @@ const MAX_CLIENTS: u64 = 20000
 const KEEPALIVE: u64 = 20_000_000_000
 const REQUEST_TIME: u64 = 15_000_000_000
 
-pub struct Settings { pub key: jwt.VerifyingKey, pub audience: Option<str>, pub port: u16, pub host: Option<std.sys.Ipv4Addr> = .None, pub page: str = "" }
+pub struct Settings { pub login: Option<Login> = .None, pub key: jwt.VerifyingKey, pub audience: Option<str>, pub port: u16, pub host: Option<std.sys.Ipv4Addr> = .None, pub page: str = "" }
 
 /// What a client is being sent: for each bucket, how far it has got and how far this checkpoint goes.
 struct Session {
@@ -58,7 +58,7 @@ fn Server.close(move s: Server) needs { std.sys.Net, std.sys.Poll } {
 
 fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 
-pub fn Server.run(mut s: Server, mut stream: Replication, mut sql: pg.Conn, listener: std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Broken } {
+pub fn Server.run(mut s: Server, mut stream: Replication, mut sql: pg.Conn, listener: std.os.Fd) needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Broken } {
     let want = std.sys.Interest.of(.Readable)
     std.sys.Poll.register_fd(mut s.poll, stream.fd.borrow(), std.sys.Token { raw: 0 }, want) catch { e => fail Broken { why: "$e" } }
     std.sys.Poll.register_fd(mut s.poll, listener.borrow(), std.sys.Token { raw: 1 }, want) catch { e => fail Broken { why: "$e" } }
@@ -145,7 +145,7 @@ fn Server.settle(mut s: Server, stream: Replication) -> bool needs { std.sys.Net
     done
 }
 
-fn Server.welcome(mut s: Server, listener: std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+fn Server.welcome(mut s: Server, listener: std.os.Fd) needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     for _ in 0..256 {
         let fd = std.sys.Net.accept_nonblocking(listener) catch { _ => return }
         if s.clients.len() - s.free.len() >= MAX_CLIENTS { std.sys.Net.close_quiet(move fd); continue }
@@ -163,7 +163,7 @@ fn Server.put(mut s: Server, i: u64, move c: Client) needs { std.sys.Net } {
 }
 
 /// Reads from client `i` and acts on whole requests.
-fn Server.hear(mut s: Server, i: u64, mut sql: pg.Conn) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+fn Server.hear(mut s: Server, i: u64, mut sql: pg.Conn) needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     if i >= s.clients.len() { return }
     let c = std.mem.replace<Option<Client>>(mut s.clients[i], .None) ?? return
     for _ in 0..16 {
@@ -208,22 +208,31 @@ fn scalars(m: Map<str, std.json.Value>) -> Map<str, str> {
     out
 }
 
-fn Server.caller(s: Server, rx: [u8], head: http.RequestHead) -> Option<Caller> needs { std.sys.Clock } {
+fn Server.caller(mut s: Server, rx: [u8], head: http.RequestHead) -> Option<Caller> needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let span = try { http.header(rx, head, "Authorization")? } catch { _ => return .None }
     let value = std.text.from_utf8_lossy(rx[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()])
     let token: str = if value.starts_with("Bearer ") { value[7..].clone() } else if value.starts_with("Token ") { value[6..].clone() } else { return .None }
-    let rules = jwt.Validation { allowed_algorithms: jwt.AlgorithmSet.only(.HS256), now: seconds(), require_sub: true, audience: s.settings.audience.clone() }
+    let audience = s.settings.audience.clone()
+    if s.settings.login is .Some(_) { if signed_in(token) is .Some(kid) {
+        let login = s.settings.login.clone() ?? return .None
+        login.learn(kid)
+        s.settings.login = .Some(login.clone())
+        return login.caller(token, kid, audience)
+    } }
+    let rules = jwt.Validation { allowed_algorithms: jwt.AlgorithmSet.only(.HS256), now: seconds(), require_sub: true, audience }
     let t = jwt.verify(token, s.settings.key, rules) catch { _ => return .None }
     let all = std.json.decode<Map<str, std.json.Value>>(t.payload_json) catch { _ => return .None }
     .Some(Caller { user: t.claims.sub ?? return .None, claims: scalars(all), expires: t.claims.exp ?? 0 })
 }
 
-fn Server.serve(mut s: Server, mut c: Client, req: http.WireRequest, mut sql: pg.Conn) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+fn Server.serve(mut s: Server, mut c: Client, req: http.WireRequest, mut sql: pg.Conn) needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let raw = c.rx.view_of()
     let target = std.text.from_utf8_lossy(raw[req.head.target.off.to_u64()..req.head.target.off.to_u64() + req.head.target.len.to_u64()])
     let path: str = target[..req.head.path_len.to_u64()].clone()
     let query: str = if path.len() < target.len() { target[path.len() + 1..].clone() } else { "" }
     if path == "/" && s.settings.page != "" { page(mut c, s.settings.page); return }
+    // Where people sign in, for apps that know only this address.
+    if path == "/login" { if s.settings.login is .Some(l) { answer(mut c, 200, "{\"issuer\":${std.json.encode(l.issuer)},\"client\":${std.json.encode(l.client)}}") } else { refuse(mut c, 404, "nobody signs in here") }; return }
     if path == "/probes/liveness" { answer(mut c, 200, "{\"ready\":true}"); return }
     let who = s.caller(raw, req.head) ?? { refuse(mut c, 401, "a valid token is needed"); return }
     let body: Vec<u8> = raw[req.body.off.to_u64()..req.body.off.to_u64() + req.body.len.to_u64()].to_vec()
@@ -303,9 +312,12 @@ fn Server.store(s: Server, b: Batch, who: Caller, mut sql: pg.Conn) -> Option<st
         let (names, sets): (Vec<str>, Vec<str>) = ([], [])
         for k in data.keys() { names.push(quoted(k)); if k != "id" { sets.push("${quoted(k)} = excluded.${quoted(k)}") } }
         let list = std.text.join(names, ", ")
+        let keys: Vec<str> = []
+        for k in s.mirror.key_columns(c.table) { keys.push(quoted(k)) }
+        let unique = std.text.join(keys, ", ")
         let json = std.json.encode(data)
         let n = if c.op == "PUT" {
-            sql.exec("INSERT INTO $t ($list) SELECT $list FROM jsonb_populate_record(NULL::$t, $$1::text::jsonb) ON CONFLICT (id) DO UPDATE SET ${std.text.join(sets, ", ")} WHERE $t.$owner::text = $$2", [pg.Param.text(json), pg.Param.text(who_value(data, column))], 0, .None) catch { e => fail Broken { why: "$e" } }
+            sql.exec("INSERT INTO $t ($list) SELECT $list FROM jsonb_populate_record(NULL::$t, $$1::text::jsonb) ON CONFLICT ($unique) DO UPDATE SET ${std.text.join(sets, ", ")} WHERE $t.$owner::text = $$2", [pg.Param.text(json), pg.Param.text(who_value(data, column))], 0, .None) catch { e => fail Broken { why: "$e" } }
         } else {
             let own: Vec<str> = []
             for k in data.keys() { if k != "id" { own.push("${quoted(k)} = r.${quoted(k)}") } }
@@ -385,7 +397,7 @@ fn Server.fill(s: Server, mut x: Session, mut out: std.bytes.Bytes) {
 }
 
 /// Keeps quiet connections open, ends those whose token ran out, drops requests that never finish.
-fn Server.sweep(mut s: Server, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+fn Server.sweep(mut s: Server, now: u64) needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let time = seconds()
     for i in 0..s.clients.len() {
         let c = std.mem.replace<Option<Client>>(mut s.clients[i], .None) ?? continue

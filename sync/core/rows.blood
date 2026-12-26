@@ -52,6 +52,39 @@ fn id_of(r: Relation, cells: Vec<Option<str>>) -> Option<str> {
     .None
 }
 
+/// What tells a row from every other of its table: its `id`, after the values of any other columns
+/// in the table's key. With `(team, id)` as its key, two teams can use the same id.
+fn key_of(r: Relation, cells: Vec<Option<str>>) -> Option<str> {
+    let key = "${r.name}/"
+    for i in 0..std.num.min(r.columns.len(), cells.len()) {
+        if r.columns[i].key && r.columns[i].name != "id" { let v = cells[i].clone() ?? return .None; key.push("${v.len()}:$v") }
+    }
+    key.push(id_of(r, cells) ?? return .None)
+    .Some(key)
+}
+/// The `id` in what `key_of` made.
+fn id_in(r: Relation, key: str) -> str {
+    let rest: str = key[r.name.len() + 1..].clone()
+    for c in r.columns {
+        if !c.key || c.name == "id" { continue }
+        let at = rest.find(":") ?? return rest
+        rest = rest[at + 1 + (std.num.parse_u64(rest[..at]) catch { _ => 0 })..].clone()
+    }
+    rest
+}
+
+/// The columns that make a row of `table` unique, for writing to it.
+pub fn Mirror.key_columns(m: Mirror, table: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in m.relations.keys() {
+        let r = try { m.relations.get(id)? } catch { std.NotFound { .. } => continue }
+        if r.name != table { continue }
+        for c in r.columns { if c.key { out.push(c.name.clone()) } }
+    }
+    if out.is_empty() { out.push("id") }
+    out
+}
+
 fn plain(cells: Vec<Cell>) -> Vec<Option<str>> {
     let out: Vec<Option<str>> = []
     for c in cells { out.push(match c { .Text { value } => .Some(value.clone()), _ => .None }) }
@@ -62,7 +95,7 @@ fn plain(cells: Vec<Cell>) -> Vec<Option<str>> {
 pub fn Mirror.set(mut m: Mirror, relation: u32, move cells: Vec<Option<str>>) fails { Trouble } {
     let r = try { m.relations.get(relation)?.clone() } catch { std.NotFound { .. } => fail Trouble.UnknownTable { id: relation } }
     let id = id_of(r, cells) ?? return
-    let key = "${r.name}/$id"
+    let key = key_of(r, cells) ?? return
     let names: Vec<str> = []
     for c in r.columns { names.push(c.name.clone()) }
     let now: Vec<str> = []
@@ -95,7 +128,7 @@ fn Mirror.leave(mut m: Mirror, table: str, id: str, key: str, still: Vec<str>) {
 pub fn Mirror.drop(mut m: Mirror, relation: u32, cells: Vec<Option<str>>) fails { Trouble } {
     let r = try { m.relations.get(relation)?.clone() } catch { std.NotFound { .. } => fail Trouble.UnknownTable { id: relation } }
     let id = id_of(r, cells) ?? return
-    let key = "${r.name}/$id"
+    let key = key_of(r, cells) ?? return
     m.leave(r.name, id, key, [])
     let _ = m.rows.remove(key)
 }
@@ -111,26 +144,26 @@ pub fn Mirror.apply(mut m: Mirror, move change: Change) fails { Trouble } {
             let r = try { m.relations.get(relation)?.clone() } catch { std.NotFound { .. } => fail Trouble.UnknownTable { id: relation } }
             let cells = plain(row)
             let before = plain(old)
-            let id = id_of(r, cells) ?? return
-            let was = id_of(r, before) ?? id.clone()
+            let now = key_of(r, cells) ?? return
+            let was = key_of(r, before) ?? now.clone()
             for i in 0..row.len() {
                 if !(row[i] is .Unchanged) { continue }
-                let kept: Vec<Option<str>> = try { m.rows.get("${r.name}/$was")?.cells.clone() } catch { std.NotFound { .. } => [] }
+                let kept: Vec<Option<str>> = try { m.rows.get(was)?.cells.clone() } catch { std.NotFound { .. } => [] }
                 if i < kept.len() { cells[i] = kept[i].clone() } else if i < old.len() && old[i] is .Text { .. } { cells[i] = before[i].clone() } else { 
                     let used = false
                     for t in m.rules.tables() { if t == r.name { used = true } }
                     if used { fail Trouble.MissingValue { table: r.name.clone(), column: r.columns[i].name.clone() } }
                 }
             }
-            if was != id { m.drop(relation, before)? }
+            if was != now { m.drop(relation, before)? }
             m.set(relation, cells)?
         }
         .Truncate { relations } => {
             for t in relations {
-                let name = try { m.relations.get(t)?.name.clone() } catch { std.NotFound { .. } => continue }
+                let r = try { m.relations.get(t)?.clone() } catch { std.NotFound { .. } => continue }
                 let gone: Vec<str> = []
-                for key in m.rows.keys() { if key.starts_with("$name/") { gone.push(key.clone()) } }
-                for key in gone { let id: str = key[name.len() + 1..].clone(); m.leave(name, id, key, []); let _ = m.rows.remove(key) }
+                for key in m.rows.keys() { if key.starts_with("${r.name}/") { gone.push(key.clone()) } }
+                for key in gone { m.leave(r.name, id_in(r, key), key, []); let _ = m.rows.remove(key) }
             }
         }
         _ => ()

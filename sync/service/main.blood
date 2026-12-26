@@ -9,7 +9,7 @@ fn setting(name: str) -> str needs { std.sys.Env } fails { Broken } {
 fn ask(mut sql: pg.Conn, text: str) -> Vec<pg.QueryResult> needs { std.sys.Net, std.sys.Poll } fails { Broken } { sql.simple_query(text) catch { e => fail Broken { why: "postgres: $e" } } }
 
 /// Copies every table as of one moment, then follows changes from exactly that moment.
-fn start() needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Broken } {
+fn start() needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Broken } {
     let path = setting("SYNC_RULES")?
     let text = std.sys.Fs.read_text(path) catch { _ => fail Broken { why: "can't read $path" } }
     let rules = sync.core.Rules.parse(text) catch { e => fail Broken { why: "$path: ${e.at}: ${e.why}" } }
@@ -17,7 +17,9 @@ fn start() needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sy
     let secret = std.enc.base64_decode_vec(setting("SYNC_KEY")?.replace("=", ""), .UrlNoPad) catch { _ => fail Broken { why: "SYNC_KEY must be base64url" } }
     if secret.len() < 32 { fail Broken { why: "SYNC_KEY must hold at least 32 bytes" } }
     let audience = std.os.env("SYNC_AUDIENCE") ?? ""
+    let issuer = std.os.env("SYNC_LOGIN") ?? ""
     let settings = Settings {
+        login: if issuer == "" { .None } else { .Some(Login { keys_at: std.os.env("SYNC_LOGIN_KEYS") ?? "$issuer/protocol/openid-connect/certs", client: std.os.env("SYNC_LOGIN_CLIENT") ?? "", issuer }) }
         key: jwt.VerifyingKey.hs256(secret.view_of()) catch { e => fail Broken { why: "SYNC_KEY: $e" } }
         audience: if audience == "" { .None } else { .Some(audience) }
         page: match std.os.env("SYNC_PAGE") ?? "" { "" => "", file => std.sys.Fs.read_text(file) catch { _ => fail Broken { why: "can't read $file" } } }
@@ -46,9 +48,9 @@ fn start() needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sy
     let _ = ask(mut sql, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET TRANSACTION SNAPSHOT '${made[2]}'")?
     let rows: u64 = 0
     for t in tables {
-        let shape = ask(mut sql, "SELECT a.attrelid::oid::text, a.attname, a.atttypid::oid::text FROM pg_attribute a WHERE a.attrelid = '${quoted(t).replace("'", "''")}'::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum")?
+        let shape = ask(mut sql, "SELECT a.attrelid::oid::text, a.attname, a.atttypid::oid::text, EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = a.attrelid AND i.indisprimary AND a.attnum = ANY (i.indkey))::text FROM pg_attribute a WHERE a.attrelid = '${quoted(t).replace("'", "''")}'::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum")?
         let columns: Vec<sync.core.Column> = []
-        for i in 0..shape[0].rows.len() { columns.push(sync.core.Column { name: text_of(shape, i, 1), kind: std.num.parse_u32(text_of(shape, i, 2)) ?? 25, key: false }) }
+        for i in 0..shape[0].rows.len() { columns.push(sync.core.Column { name: text_of(shape, i, 1), kind: std.num.parse_u32(text_of(shape, i, 2)) ?? 25, key: text_of(shape, i, 3).starts_with("t") }) }
         let id = std.num.parse_u32(text_of(shape, 0, 0)) catch { _ => fail Broken { why: "no table called `$t`" } }
         mirror.describe(sync.core.Relation { id, name: t.clone(), columns }) catch { e => fail Broken { why: explain(e) } }
         let trouble: Option<sync.core.Trouble> = .None
@@ -97,7 +99,7 @@ pub fn main() -> u8 {
             std.sys.Stdio.write_out("$made\n") ?? ()
             return 0
         }
-        start() catch { e => { std.sys.Stdio.eprintln("sync: ${e.why}"); return 1 } }
+        provide { http.DnsLookup, http.tls.Live } { start() catch { e => { std.sys.Stdio.eprintln("sync: ${e.why}"); return 1 } } }
         0
     }
 }

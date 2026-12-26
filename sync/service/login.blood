@@ -1,0 +1,60 @@
+/// People who signed in with an OpenID Connect provider, such as Keycloak. It signs its tokens with
+/// Ed25519; the public keys come from its own address, and are asked for again when it signs with
+/// one that isn't known.
+namespace sync.service
+
+/// Once in this long at most: anyone can send a token that names a key nobody has.
+const ASK_AGAIN: u64 = 10_000_000_000
+
+struct Known { id: str, key: [u8; 32] }
+pub struct Login { pub issuer: str, pub client: str, pub keys_at: str, priv known: Vec<Known> = [], priv asked: u64 = 0 }
+
+@derive(std.Json)
+struct KeySet { keys: Vec<Jwk> }
+@derive(std.Json)
+struct Jwk { kid: Option<str> = .None, kty: str, crv: Option<str> = .None, x: Option<str> = .None }
+
+/// The key a token says it was signed with, if it is of the kind a login has.
+fn signed_in(token: str) -> Option<str> {
+    let h = jwt.peek_header(token) catch { _ => return .None }
+    if h.alg == .EdDSA { h.kid.clone() } else { .None }
+}
+
+fn Login.learn(mut l: Login, kid: str) needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    for k in l.known { if k.id == kid { return } }
+    let now = std.sys.Clock.now()
+    if l.asked != 0 && now - l.asked < ASK_AGAIN { return }
+    l.asked = now
+    let known: Vec<Known> = []
+    // Everybody waits for this, so it may not take long.
+    let req = http.ClientRequest.get(l.keys_at).with_timeout(http.ClientTimeout { connect_ms: 1000, headers_ms: 2000, total_ms: 2000, idle_ms: 2000 })
+    let r = http.HttpStream.open(req, http.StreamConfig { allow_http: l.keys_at.starts_with("http://"), allow_private_ips: true, read_chunk_bytes: 65536 }) catch { _ => return }
+    let text = r.read_all_text() catch { _ => "" }
+    let good = r.is_ok()
+    r.close()
+    if !good { return }
+    let set = std.json.decode<KeySet>(text) catch { _ => return }
+    for k in set.keys {
+        if k.kty != "OKP" || k.crv != .Some("Ed25519") { continue }
+        let raw = std.enc.base64_decode_vec((k.x.clone() ?? "").replace("=", ""), .UrlNoPad) catch { _ => continue }
+        if raw.len() != 32 { continue }
+        let key: [u8; 32] = [0; 32]
+        for i in 0..32u64 { key[i] = raw[i] }
+        known.push(Known { id: k.kid.clone() ?? "", key })
+    }
+    if !known.is_empty() { l.known = known }
+}
+
+fn Login.caller(l: Login, token: str, kid: str, audience: Option<str>) -> Option<Caller> needs { std.sys.Clock } {
+    let rules = jwt.Validation { allowed_algorithms: jwt.AlgorithmSet.only(.EdDSA), now: seconds(), leeway: 5, require_sub: true, issuer: .Some(l.issuer.clone()), audience: audience.clone() }
+    for k in l.known {
+        if k.id != kid { continue }
+        let t = jwt.verify(token, jwt.VerifyingKey.ed25519_from_array(k.key), rules) catch { _ => return .None }
+        let all = std.json.decode<Map<str, std.json.Value>>(t.payload_json) catch { _ => return .None }
+        let claims = scalars(all)
+        // The provider signs other things with the same key, such as who somebody is.
+        if claims.get_cloned("typ") != .Some("Bearer") { return .None }
+        return .Some(Caller { user: t.claims.sub ?? return .None, claims, expires: t.claims.exp ?? 0 })
+    }
+    .None
+}

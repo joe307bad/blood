@@ -658,6 +658,16 @@ name = "A renamed application's code still builds"
 run = "sh tools/rename.sh --check"
 
 [[app.scenario.case]]
+id = "login"
+name = "People sign in, and each sees only their own team"
+run = "sh garden/e2e/login.sh"
+expect_output = "login: ok"
+
+[[app.scenario.case]]
+id = "google"
+name = "People sign in with Google"
+
+[[app.scenario.case]]
 id = "offline"
 name = "Nothing is lost while the hub is away or restarts"
 run = "sh garden/e2e/hub.sh offline"
@@ -762,6 +772,13 @@ name = "Every device shows the same Garden"
 about = "Runs, tickets and catalogues are shared through Sync, from a hub in containers on the home server."
 criteria = ["A device joins by opening a link and agreeing", "A test asked for on a phone runs on a machine that has the project", "Nothing is lost while the hub is away", "Another team's key shows nothing"]
 cases = ["garden/remember/team", "garden/remember/offline", "garden/remember/early", "garden/apps/ask-far", "garden/apps/phone", "garden/apps/mac"]
+
+[[ticket]]
+id = "sign-in"
+name = "Teams sign in with Keycloak"
+about = "Keycloak runs in a Vessel container on the hub. Google comes when the hub has a public address with HTTPS."
+criteria = ["The same login works in both apps and on the command line", "Two teams can use the same names and never see each other", "A device that changes teams takes nothing along", "Somebody who is taken out loses access within minutes", "A person who is new gets a team of their own, or an invitation to one", "Google works in production, and dev/dev is gone there"]
+cases = ["garden/remember/login", "garden/remember/google"]
 
 [[ticket]]
 id = "vessel-network"

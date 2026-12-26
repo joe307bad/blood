@@ -229,6 +229,9 @@ fn agreed(c: plasma.Confirmation) -> bool needs { Kit } {
 /// What the screen's field holds now.
 pub fn typed() -> str needs { Kit } { (Kit.utf8(Kit.value_of(Kit.attached(Kit.app(class(c"NSApplication")), Kit.sel(c"plasmaField")) ?? return "")).to_str() ?? "").clone() }
 
+/// Opens a web page in the browser.
+pub fn browse(page: str) needs { Kit } { if Kit.url_of(class(c"NSURL"), str_of(page)) is .Some(u) { let _ = Kit.open_url(Kit.workspace(class(c"NSWorkspace")), u) } }
+
 /// The link that was opened last, once. An app that asks `run` to tell it reads it here.
 pub fn opened_link() -> Option<str> needs { Kit } {
     let app = Kit.app(class(c"NSApplication"))
