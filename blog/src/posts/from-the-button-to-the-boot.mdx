@@ -70,12 +70,12 @@ The part we like best is the kernel we made up. Vessel can run on a simulated on
 
 [BurmillaOS](https://burmillaos.org) had a lovely idea: an operating system where every service is a container. It boots one Docker to run the system and a second one for you. Marrow keeps the idea and drops both. The kernel starts a single Blood program, which contains Vessel's runtime and starts each service itself.
 
-<Shot src="marrow.png" alt="Marrow's console, listing its few processes, its network address and 39 MB of memory in use">Marrow's screen: three services, an address, the right time, and 39 MB in use.</Shot>
+<Shot src="marrow.png" alt="Marrow's console, listing its few processes, its network address and its memory">Marrow's own screen: a shell, two services, an address and the right time.</Shot>
 
 <Bars record={marrow} benchmark="boot to containers" title="Power-on until containers can run" />
 <Bars record={marrow} benchmark="idle memory" title="Memory in use when idle" />
 
-Both boot the same kernel in the same virtual machine, and BurmillaOS is timed on its second boot, after it has set itself up. It also does more: SSH, device management, logs and a real installer. Marrow has a console, a network and a clock.
+Both boot the same kernel in the same virtual machine, and BurmillaOS is timed on its second boot, after it has set itself up. Memory here is everything a program can't have, which is stricter than the "used" column in the picture. BurmillaOS also does more: SSH, device management, logs and a real installer. Marrow has a console, a network and a clock.
 
 ## Check it yourself
 

@@ -11,6 +11,25 @@ Building native Apple apps and rethinking containers from the ground up in [Bloo
 | 5 | **Marrow** | BurmillaOS, rewritten in Blood with a focus on performance | [`marrow/`](marrow/README.md) |
 | 6 | **Bank** | A container registry (optional) | [`bank/`](bank/README.md) |
 
+## Where it stands
+
+A first version of steps 1 to 5 exists, all in Blood. Medians, less is better; each README has the command, the full table and what the rival does that ours doesn't.
+
+| | Ours | Rival | Record |
+|---|---|---|---|
+| **Plasma**: app launch to window | 590 ms | TextEdit 724 ms | [plasma](docs/records/plasma.json) |
+| **Plasma**: app memory | 24.8 MB | TextEdit 33.8 MB | |
+| **Sync**: first copy of 100,000 rows | 9.8 ms | PowerSync 645.5 ms | [sync](docs/records/sync.json) |
+| **Sync**: a commit reaches 100 clients | 3.2 ms | PowerSync 74.3 ms | |
+| **Vessel**: `run --rm` | 13.6 ms | Docker 288.9 ms, Podman 180.0 ms | [vessel](docs/records/vessel.json) |
+| **Vessel**: the OCI runtime | 7.8 ms | crun 14.4 ms, runc 45.3 ms | |
+| **Marrow**: power-on until containers run | 1.75 s | BurmillaOS 10.70 s | [marrow](docs/records/marrow.json) |
+| **Marrow**: idle memory | 163 MB | BurmillaOS 695 MB | |
+
+Garden produced every number and refuses a release when a limit doesn't clearly hold. Its gates run in [`bench.yml`](.github/workflows/bench.yml) and [`mac.yml`](.github/workflows/mac.yml). The story with pictures is in [`blog/`](blog): `cd blog && npm install && npm run dev`.
+
+Not done: Bank, the TestFlight upload (it needs [credentials](plasma/README.md#testflight)), and the limits each README lists. The plan below is the original one, and differs where building taught us better. Most of all, **Plasma has no Swift**: Blood calls AppKit and UIKit itself.
+
 Why the names: **plasma** is the clear, translucent part of blood, like Liquid Glass. A **garden** is many different plants tended into one healthy whole, as good software is many parts tested and tuned together. A **vessel** carries blood, the way a container carries a process. **Marrow** is where blood is made: the base of the system that everything else grows from. A blood **bank** stores blood until it's needed, the way a registry stores images.
 
 > [!WARNING]
@@ -40,7 +59,7 @@ There's a bootstrap problem: Garden needs Plasma, and Plasma needs QA. It's solv
 
 See [`plasma/README.md`](plasma/README.md) and [`garden/README.md`](garden/README.md) for the full designs. In short:
 
-- **Plasma renders through SwiftUI**, so apps get real Liquid Glass and Apple's own controls. App authors write only Blood. Blood's [`blood-swift`](https://github.com/anomalyco/blood/tree/dev/tools/blood-swift) tool generates the Swift bindings between the two.
+- **Plasma draws with AppKit and UIKit**, called straight from Blood, so apps get real Liquid Glass and Apple's own controls.
 - **"Enforced by the compiler" means four kinds of check**, from strongest to weakest: types that can't express a violation, linear types, package capabilities, and compile-time evaluation of constant values. Rules that depend on layout or real content (tap target sizes, contrast, truncation at large text sizes) run as tests, and Garden runs those on every change. Plasma's README lists which rule lands where.
 - **Garden's Mac app is the control room; the iOS app is a companion** for status, failure notifications and approvals. Both share a Blood core.
 - **Garden works for any product.** A product describes its end-to-end scenarios, load profiles, guardrails and comparison baselines in one file. For Vessel that means container start latency against `runc` and `crun`; for an online store it would mean checkout latency under holiday traffic.

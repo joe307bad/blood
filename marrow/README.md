@@ -4,6 +4,39 @@ BurmillaOS, rethought in Blood with a focus on performance: a minimal Linux dist
 
 See the [workspace plan](../README.md) for the shared architecture and phases.
 
+![Marrow's console](../docs/shots/marrow.png)
+
+## What exists
+
+| Package | Job |
+|---|---|
+| `marrow.core`, `caps: []` | The services file, and the supervisor as a pure function: events in, actions out |
+| `marrow.init` | PID 1: mounts the system, starts every service as a container with Vessel's `runtime`, reaps, restarts, shuts down |
+| `marrow.net` | The network service: DHCP, keeping the lease, and setting the clock |
+| `marrow.watch` | Times a boot from outside, by typing on the serial console until a shell answers |
+
+[`services.toml`](image/services.toml) lists what runs. A service starts as soon as everything it waits for is ready. A property test puts the supervisor through random services, exits, failures and shutdowns, and checks that none starts early, twice or during a shutdown, and that none is forgotten.
+
+`sh marrow/bench.sh` boots Marrow and BurmillaOS 3.0.0-beta5 on the same virtual machine **with the same kernel** (BurmillaOS's). Medians on a GitHub runner with KVM ([record](../docs/records/marrow.json)):
+
+| | Marrow | BurmillaOS |
+|---|---|---|
+| Power-on to a shell | 1.64 s | 9.42 s |
+| Power-on until containers can run | 1.75 s | 10.70 s |
+| Memory in use when idle | 163 MB | 695 MB |
+| Size without the kernel | 6.4 MB | 121.6 MB |
+
+BurmillaOS is timed on an installed system, not its first boot. Memory is `MemTotal - MemAvailable`. BurmillaOS does more: SSH, udev, ACPI, syslog, cloud-init and an installer.
+
+### Limits
+
+- For virtual machines: disks are expected at `/dev/vda` (system) and `/dev/vdb` (data), and there is no installer or bootloader setup.
+- No SSH, udev, `cloud-config`, `marrow` command or upgrades yet.
+- The console is Alpine's shell and tools, which aren't written in Blood. Neither is the kernel.
+- A service that ignores `SIGTERM` holds up a shutdown for 5 seconds.
+
+The rest of this page is the original design.
+
 ## What it replaces
 
 BurmillaOS (a community fork of RancherOS) boots a Linux kernel, then hands off to **System Docker**, a full Docker daemon that runs the OS's own services as containers. A second Docker instance runs user workloads. Its tools (`ros`, cloud-init) are written in Go.
