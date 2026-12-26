@@ -43,6 +43,10 @@ fn view(v: View, depth: u64, mut out: Vec<Finding>) {
             if !(value >= 0.0 && value <= most) { out.push(Finding { rule: "a bar stays inside its scale", about: label.clone() }) }
         }
         .Press { button: b } => button(b, mut out)
+        .Link { title, spoken, .. } => {
+            if title == "" { out.push(Finding { rule: "every link has a name", about: "Link" }) }
+            if spoken is .Says { text } { if text == "" { out.push(Finding { rule: "pictures say what they mean", about: title.clone() }) } }
+        }
         .Divider | .Gap => {}
     }
 }
@@ -51,7 +55,13 @@ pub fn audit(s: Screen) -> Vec<Finding> {
     let out: Vec<Finding> = []
     if s.tools.len() > MAX_TOOLS { out.push(Finding { rule: "at most $MAX_TOOLS toolbar buttons", about: s.title.clone() }) }
     if s.places.len() > 0 && s.selected >= s.places.len() { out.push(Finding { rule: "the sidebar shows where you are", about: s.title.clone() }) }
-    for p in s.places { if p.title == "" { out.push(Finding { rule: "every place has a name", about: s.title.clone() }) } }
+    let above: u64 = 0
+    for i in 0..s.places.len() {
+        let p = s.places[i]
+        if p.title == "" { out.push(Finding { rule: "every place has a name", about: s.title.clone() }) }
+        if p.level > 2 || (i == 0 && p.level > 0) || p.level > above + 1 { out.push(Finding { rule: "places nest one level at a time, three at most", about: p.title.clone() }) }
+        above = p.level
+    }
     for t in s.tools { button(t, mut out) }
     for p in s.primary { button(p, mut out) }
     for v in s.body { view(v, 0, mut out) }

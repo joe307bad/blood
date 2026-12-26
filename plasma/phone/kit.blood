@@ -53,6 +53,7 @@ pub extern service Kit {
     @objc("makeKeyAndVisible") fn show(w: Obj)
     @objc("initWithRootViewController:") fn init_navigation(n: Obj, root: Obj) -> Obj
     @objc("pushViewController:animated:") fn go(n: Obj, c: Obj, animated: bool)
+    @objc("popToRootViewControllerAnimated:") fn pop_all(n: Obj, animated: bool) -> Option<Obj>
     @objc("topViewController") fn top_controller(n: Obj) -> Obj
     @objc("navigationBar") fn bar(n: Obj) -> Obj
     @objc("setPrefersLargeTitles:") fn set_large(b: Obj, yes: bool)
@@ -127,6 +128,12 @@ pub extern service Kit {
     @objc("heightAnchor") fn height(v: Obj) -> Obj
 
     @objc("glassButtonConfiguration") fn glass(c: Obj) -> Obj
+    @objc("plainButtonConfiguration") fn plain(c: Obj) -> Obj
+    @objc("setImagePadding:") fn set_image_gap(c: Obj, points: f64)
+    @objc("setBaseForegroundColor:") fn set_text_color_base(c: Obj, color: Obj)
+    @objc("setContentInsets:") fn set_insets(c: Obj, move i: Insets)
+    @objc("setContentHorizontalAlignment:") fn set_across(b: Obj, how: i64)
+    @objc("constraintGreaterThanOrEqualToConstant:") fn at_least(a: Obj, points: f64) -> Obj
     @objc("buttonWithConfiguration:primaryAction:") fn button(c: Obj, look: Obj, action: Option<Obj>) -> Obj
     @objc("addTarget:action:forControlEvents:") fn on_press(b: Obj, target: Obj, action: Sel, events: u64)
 

@@ -50,7 +50,7 @@ fn press(b: plasma.Button, mut p: Pressables) -> Obj needs { Kit } {
 }
 
 /// How a view sits in a column: as wide as the column, or as wide as it needs.
-fn fills(v: plasma.View) -> bool { match v { .Group { .. } | .Meter { .. } | .Divider | .Row { .. } | .Column { .. } | .Text { .. } => true, _ => false } }
+fn fills(v: plasma.View) -> bool { match v { .Group { .. } | .Meter { .. } | .Divider | .Row { .. } | .Column { .. } | .Text { .. } | .Link { .. } => true, _ => false } }
 
 fn stack(items: Vec<plasma.View>, vertical: bool, space: f64, inset: f64, mut p: Pressables) -> Obj needs { Kit } {
     let s = make(c"NSStackView")
@@ -108,6 +108,27 @@ pub fn draw(v: plasma.View, mut p: Pressables) -> Obj needs { Kit } {
             row
         }
         .Press { button } => press(button, mut p)
+        .Link { title, note, symbol: s, color: tone, spoken, message } => {
+            let row = make(c"NSStackView")
+            Kit.set_way(row, 0)
+            Kit.set_spacing(row, 8.0)
+            Kit.add_arranged(row, draw(plasma.View.Image { symbol: s, color: tone, spoken: spoken.clone() }, mut p))
+            let b = plasma.Button.new(if title == "" { "More" } else { title }, message)
+            let name = Kit.button(class(c"NSButton"), str_of(b.title()), .None, .None)
+            Kit.set_bordered(name, false)
+            Kit.set_font(name, font(.Body))
+            Kit.set_resist(name, 400.0, 0)
+            Kit.set_break(name, 4)
+            Kit.set_tip(name, str_of(title))
+            wire(name, b, mut p)
+            Kit.add_arranged(row, name)
+            let gap = make(c"NSView")
+            Kit.set_hug(gap, 1.0, 0)
+            Kit.add_arranged(row, gap)
+            if note != "" { Kit.add_arranged(row, words(note, .Callout, .Secondary, false)) }
+            Kit.add_arranged(row, draw(plasma.View.Image { symbol: .Forward, color: .Secondary, spoken: .Decorative }, mut p))
+            row
+        }
         .Divider => { let box = make(c"NSBox"); Kit.set_box_type(box, 2); box }
         .Gap => { let g = make(c"NSView"); Kit.set_hug(g, 1.0, 0); g }
     }

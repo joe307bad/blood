@@ -55,6 +55,8 @@ pub enum View {
     /// A quantity as a bar. `reads` is its value in words.
     Meter { label: str, value: f64, most: f64, reads: str, color: Color }
     Press { button: Button }
+    /// A row that leads to more about what it names. `spoken` says what its picture means.
+    Link { title: str, note: str, symbol: Symbol, color: Color, spoken: Spoken, message: Msg }
     Divider
     /// Takes the room left over in a row.
     Gap
@@ -64,8 +66,9 @@ pub fn text(words: str, style: TextStyle) -> View { View.Text { text: words.clon
 pub fn note(words: str) -> View { View.Text { text: words.clone(), style: .Callout, color: .Secondary } }
 
 /// One destination in the sidebar (Mac) or the list (iPhone). It leads somewhere: `message`
-/// should select, never act.
-pub struct Place { pub title: str, pub symbol: Symbol, pub message: Msg }
+/// should select, never act. `level` 1 and 2 sit under the place before them; an iPhone lists only
+/// level 0, and the deeper ones are reached through a screen's links.
+pub struct Place { pub title: str, pub symbol: Symbol, pub message: Msg, pub level: u64 = 0, pub color: Color = .Accent, pub spoken: Spoken = .Decorative }
 
 pub struct Screen {
     pub title: str

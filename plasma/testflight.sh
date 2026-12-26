@@ -1,10 +1,11 @@
 #!/bin/sh
-# Signs a device build with the team's cloud-managed certificate and uploads it to TestFlight.
+# Signs an iPhone or Mac build with the team's cloud-managed certificate and uploads it to TestFlight.
 # usage: testflight.sh APP IDENTIFIER. Needs ASC_KEY_FILE, ASC_KEY_ID, ASC_ISSUER_ID, APPLE_TEAM_ID.
 set -eu
 app=$1 id=$2 name=$(basename "$1" .app); work=$(mktemp -d); archive="$work/$name.xcarchive"
 mkdir -p "$archive/Products/Applications"; cp -R "$app" "$archive/Products/Applications/"
-v=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist"); b=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")
+info="$app/Info.plist"; [ -f "$info" ] || info="$app/Contents/Info.plist"
+v=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$info"); b=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$info")
 cat > "$archive/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>ArchiveVersion</key><integer>2</integer><key>Name</key><string>$name</string><key>SchemeName</key><string>$name</string>

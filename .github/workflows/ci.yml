@@ -1,9 +1,9 @@
+# The checks that need nothing but Linux. Pull requests run them, and `main` calls them.
 name: ci
 on:
-  push: { branches: [main] }
-  pull_request: { branches: [main] }
-  workflow_dispatch:
-concurrency: { group: "ci-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }
+  pull_request: { branches: [main], paths-ignore: ["**/*.md", "blog/**", "docs/shots/**"] }
+  workflow_call:
+concurrency: { group: "ci-${{ github.head_ref || github.run_id }}", cancel-in-progress: true }
 permissions: { contents: read }
 
 jobs:
@@ -21,4 +21,10 @@ jobs:
             blood check
             blood test
             mkdir -p target
-            blood build vessel.runc.main --target x86_64-unknown-linux-musl -o target/vessel-runc'
+            for p in vessel.runc:vessel-runc garden.cli:garden; do blood build "${p%:*}.main" --target x86_64-unknown-linux-musl -o "target/${p#*:}"; done'
+      - name: Garden's own use cases, and that everything can be renamed
+        run: |
+          sudo chown -R "$USER" target
+          mkdir -p "$RUNNER_TEMP/bin"; printf '#!/bin/sh\nexec docker run --rm -v "%s:/src" -w "/src${PWD#%s}" -e HOME=/tmp/home -v blood-home:/tmp/home blood-toolchain blood "$@"\n' "$PWD" "$PWD" > "$RUNNER_TEMP/bin/blood"; chmod +x "$RUNNER_TEMP/bin/blood"
+          export PATH="$PWD/target:$RUNNER_TEMP/bin:$PATH"
+          blood pkg fetch; GARDEN_INSTANCE=github-ubuntu-24.04 garden run garden

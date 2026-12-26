@@ -31,7 +31,8 @@ Package {
             "systemGreenColor", "systemGroupedBackgroundColor", "systemImageNamed:", "systemOrangeColor",
             "systemRedColor", "tag", "tintColor", "topAnchor",
             "topViewController", "trailingAnchor", "unsignedLongLongValue", "view",
-            "widthAnchor", "accessibilityLabel", "object_getClassName", "contentView", "bounds", "isHidden", "isKindOfClass:",
+            "popToRootViewControllerAnimated:", "plainButtonConfiguration", "setImagePadding:", "setBaseForegroundColor:", "setContentInsets:", "setContentHorizontalAlignment:",
+            "constraintGreaterThanOrEqualToConstant:", "widthAnchor", "accessibilityLabel", "object_getClassName", "contentView", "bounds", "isHidden", "isKindOfClass:",
             "layoutIfNeeded", "sizeThatFits:", "subviews", "text",
         ]
     }

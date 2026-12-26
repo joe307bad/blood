@@ -35,6 +35,7 @@ Package {
             "setTranslatesAutoresizingMaskIntoConstraints:", "setView:", "sharedApplication",
             "sidebarWithViewController:", "splitViewItemWithViewController:", "stringWithUTF8String:",
             "centerYAnchor", "systemGreenColor", "systemOrangeColor", "systemRedColor", "tag", "topAnchor", "trailingAnchor",
+            "setContentCompressionResistancePriority:forOrientation:", "setLineBreakMode:", "mainBundle", "resourcePath", "UTF8String",
             "updateWindows", "widthAnchor", "wrappingLabelWithString:",
         ]
         macos: Link { frameworks: ["AppKit"] }

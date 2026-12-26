@@ -1,0 +1,68 @@
+# What a merge to main starts: the checks once and, if the apps changed, an upload of both to
+# TestFlight. Nothing else runs here; benchmarks and photographs belong to pull requests.
+name: main
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md", "blog/**", "docs/shots/**"]
+  workflow_dispatch:
+# Uploads are never cut short. While one runs, only the newest merge waits its turn.
+concurrency: { group: main, cancel-in-progress: false }
+permissions: { contents: read }
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  # Decided on Linux: a Mac minute costs ten times as much.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs: { upload: "${{ steps.look.outputs.upload }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - id: look
+        env:
+          BEFORE: ${{ github.event.before }}
+          HAVE: ${{ secrets.ASC_KEY_P8 != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.APPLE_TEAM_ID != '' }}
+        run: |
+          upload=yes
+          if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE" 2>/dev/null; then
+            git diff --name-only "$BEFORE" "$GITHUB_SHA" | grep -E '^(garden|plasma|sync/local|docs/records)/|^catalog\.toml$|^package\.lock$|^workspace\.blood$|^\.github/(blood\.sh|workflows/main\.yml)$' || upload=no
+          fi
+          if [ $upload = yes ] && [ "$HAVE" != true ]; then upload=no; echo "::warning::Not uploading: a signing secret is missing. See plasma/README.md."; fi
+          echo "upload=$upload" >> "$GITHUB_OUTPUT"
+
+  testflight:
+    needs: [check, plan]
+    if: needs.plan.outputs.upload == 'yes'
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      APP_ID: ${{ vars.GARDEN_BUNDLE_ID || 'dev.blood.garden' }}
+      # Higher every time, also when a run is repeated.
+      BUILD: ${{ github.run_number }}.${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Blood release
+        run: sh .github/blood.sh
+      - name: Build for iPhone and Mac
+        run: |
+          . garden/names.sh; blood pkg fetch && mkdir -p target/phone target/mac
+          blood build garden.icon.main -o target/icon && target/icon target/icon.png
+          blood build garden.mac.main -o target/garden-mac
+          sh plasma/phone/bundle.sh garden.phone garden_main "$APP_NAME" "$APP_ID" "$APP_VERSION" "$BUILD" device target/phone target/icon.png $APP_FILES
+          sh plasma/mac/bundle.sh target/garden-mac "$APP_NAME" "$APP_ID" "$APP_VERSION" "$BUILD" .garden target/mac target/icon.png $APP_FILES
+      - name: Sign and upload
+        env: { ASC_KEY_P8: "${{ secrets.ASC_KEY_P8 }}" }
+        run: |
+          . garden/names.sh
+          umask 077; export ASC_KEY_FILE="$RUNNER_TEMP/key.p8"; printf '%s\n' "$ASC_KEY_P8" > "$ASC_KEY_FILE"; unset ASC_KEY_P8
+          trap 'rm -f "$ASC_KEY_FILE"' EXIT
+          failed=
+          for kind in phone mac; do sh plasma/testflight.sh "target/$kind/$APP_NAME.app" "$APP_ID" || failed="$failed $kind"; done
+          [ -z "$failed" ] || { echo "::error::Not uploaded:$failed"; exit 1; }

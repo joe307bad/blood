@@ -1,16 +1,6 @@
 # How Garden verifies Plasma, on a Mac with macOS 26 or newer. `garden` and `plasma-window` must be
 # on PATH, and target/Garden.app built (see .github/workflows/ci.yml).
-[product]
-name = "plasma"
-
-[[scenario]]
-name = "every guideline refuses a program that breaks it"
-run = "sh plasma/refusals/check.sh"
-
-[[scenario]]
-name = "the app has no Swift, Objective-C or C source"
-run = "find plasma garden -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.c' -o -name '*.h' | wc -l"
-expect_output = "0"
+# What must work is in catalog.toml; this is how fast and small it must be.
 
 # From `open` to a window on screen, against apps Apple ships.
 [[benchmark]]

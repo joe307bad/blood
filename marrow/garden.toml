@@ -1,27 +1,6 @@
 # How Garden verifies Marrow against BurmillaOS: same kernel, same virtual machine, same console.
 # Run it with `sh marrow/bench.sh`.
-[product]
-name = "marrow"
-
-[[scenario]]
-name = "the network service gets an address"
-run = "sh marrow/image/machine.sh marrow after 'grep -q nameserver /etc/resolv.conf' 1 'ip -4 -o addr show eth0 | grep -c 10.0.2.15'"
-expect_output = "1"
-
-[[scenario]]
-name = "PID 1 is Marrow's, and no Docker daemon runs"
-run = "sh marrow/image/machine.sh marrow after true 2000 'ps | grep -c [d]ockerd'"
-expect_output = "0"
-
-[[scenario]]
-name = "a service that dies is started again"
-run = "sh marrow/image/machine.sh marrow after 'pidof marrow-net' 3000 'kill -9 $(pidof marrow-net); sleep 3; pidof marrow-net | wc -w'"
-expect_output = "2"
-
-[[scenario]]
-name = "a container pulled from a registry runs"
-run = "sh marrow/image/machine.sh marrow after 'vessel run --rm alpine:3.22 true' 1 'vessel run --rm alpine:3.22 echo inside'"
-expect_output = "inside"
+# What must work is in catalog.toml; this is how fast and small it must be.
 
 # From power-on until a shell on the console answers.
 [[benchmark]]

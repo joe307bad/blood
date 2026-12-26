@@ -1,0 +1,629 @@
+# Written by `garden mcp`. Edits by hand are fine; comments aren't kept.
+
+[[app]]
+id = "plasma"
+name = "Plasma"
+about = "Native Mac and iPhone apps from one description of a screen, with Apple's guidelines enforced."
+symbol = "drop"
+on = "mac"
+bench = "plasma/garden.toml"
+
+[[app.scenario]]
+id = "guidelines"
+name = "Breaking a guideline is hard"
+about = "What can be a type is refused by the compiler. The rest is checked on real screens."
+
+[[app.scenario.case]]
+id = "refused"
+name = "Every rule refuses a program that breaks it"
+run = "sh plasma/refusals/check.sh"
+
+[[app.scenario.case]]
+id = "wording"
+name = "Titles, labels and groups are checked in tests"
+run = "blood test plasma"
+expect_output = "failed=0"
+
+[[app.scenario.case]]
+id = "layout"
+name = "Nothing is cut off or too small to tap, at any text size"
+run = "sh plasma/phone/photograph.sh target/phone/Garden.app dev.blood.garden target/shots"
+expect_output = "0 problems"
+
+[[app.scenario.case]]
+id = "contrast"
+name = "Text has enough contrast in light, dark and increased contrast"
+
+[[app.scenario.case]]
+id = "voiceover"
+name = "VoiceOver reads a whole screen in order"
+
+[[app.scenario.case]]
+id = "keyboard"
+name = "Everything on a Mac can be reached from the keyboard"
+
+[[app.scenario]]
+id = "two-systems"
+name = "One description, two systems"
+about = "The same screen is native on a Mac and on an iPhone."
+
+[[app.scenario.case]]
+id = "mac"
+name = "It opens as a Mac window"
+run = "plasma-window Garden open -n target/Garden.app; code=$?; pkill -x Garden; exit $code"
+
+[[app.scenario.case]]
+id = "phone"
+name = "It runs on an iPhone"
+run = "test -s target/shots/garden-phone-light.png || sh plasma/phone/photograph.sh target/phone/Garden.app dev.blood.garden target/shots"
+
+[[app.scenario.case]]
+id = "only-blood"
+name = "No Swift, Objective-C or C is involved"
+run = "find plasma garden -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.c' -o -name '*.h' | wc -l"
+expect_output = "0"
+
+[[app.scenario.case]]
+id = "ipad"
+name = "It fills an iPad with a sidebar"
+
+[[app.scenario]]
+id = "controls"
+name = "Enough controls for a real app"
+about = "What most apps need beyond text, bars, links and buttons."
+
+[[app.scenario.case]]
+id = "levels"
+name = "A sidebar shows three levels"
+run = "blood test garden.app"
+expect_output = "failed=0"
+
+[[app.scenario.case]]
+id = "fields"
+name = "Text can be typed and edited"
+
+[[app.scenario.case]]
+id = "ask"
+name = "An iPhone asks before something is destroyed"
+
+[[app.scenario.case]]
+id = "sheets"
+name = "A sheet collects a few answers"
+
+[[app.scenario.case]]
+id = "search"
+name = "A long list can be searched"
+
+[[app.scenario.case]]
+id = "tabs"
+name = "An iPhone app has tabs"
+
+[[app.scenario]]
+id = "ship"
+name = "Apps reach people"
+about = "From a push to an app on a device."
+
+[[app.scenario.case]]
+id = "phone-build"
+name = "It builds for a real iPhone"
+run = "sh plasma/phone/bundle.sh garden.phone garden_main Garden dev.blood.garden 0.2.0 1 device target/device target/icon.png catalog.toml"
+
+[[app.scenario.case]]
+id = "testflight-phone"
+name = "A merge puts the iPhone app on TestFlight"
+
+[[app.scenario.case]]
+id = "testflight-mac"
+name = "A merge puts the Mac app on TestFlight"
+
+[[app]]
+id = "sync"
+name = "Sync"
+about = "Keeps a local database on every device in step with a shared Postgres, offline first."
+symbol = "cycle"
+runner = "sh sync/bench.sh"
+bench = "sync/garden.toml"
+
+[[app.scenario]]
+id = "copy"
+name = "A device gets its data"
+about = "A new device ends up with exactly the rows it may see."
+
+[[app.scenario.case]]
+id = "complete"
+name = "A copy of 100,000 rows adds up"
+run = "sync-load verify sync-bench-blood:8080 red"
+expect_output = "100000"
+
+[[app.scenario.case]]
+id = "same"
+name = "The official service sends the same rows"
+run = "sync-load verify sync-bench-official:8080 red"
+expect_output = "100000"
+
+[[app.scenario.case]]
+id = "many"
+name = "100 devices connect at once"
+run = "sync-load copy sync-bench-blood:8080 blue 100"
+
+[[app.scenario.case]]
+id = "large"
+name = "Data larger than memory can be served"
+
+[[app.scenario]]
+id = "isolation"
+name = "Nobody sees what isn't theirs"
+
+[[app.scenario.case]]
+id = "own"
+name = "A team sees only its own rows"
+run = "sync-load verify sync-bench-blood:8080 blue"
+expect_output = "1000"
+
+[[app.scenario.case]]
+id = "none"
+name = "A team without rows gets none"
+run = "sync-load verify sync-bench-blood:8080 nobody"
+expect_output = "0"
+
+[[app.scenario.case]]
+id = "no-token"
+name = "Without a token there is no data"
+run = "wget -S -O- --header 'Content-Type: application/json' --post-data '{}' http://sync-bench-blood:8080/sync/stream 2>&1 | grep -c 'server returned error.* 401 '"
+expect_output = "1"
+
+[[app.scenario.case]]
+id = "forged"
+name = "A forged token is refused"
+run = "wget -S -O- --header 'Authorization: Token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJyZWQifQ.AAAA' --header 'Content-Type: application/json' --post-data '{}' http://sync-bench-blood:8080/sync/stream 2>&1 | grep -c 'server returned error.* 401 '"
+expect_output = "1"
+
+[[app.scenario]]
+id = "live"
+name = "Changes arrive by themselves"
+
+[[app.scenario.case]]
+id = "insert"
+name = "A commit reaches 100 connected devices"
+run = "sync-load change sync-bench-blood:8080 blue 100"
+
+[[app.scenario.case]]
+id = "delete"
+name = "A deleted row disappears everywhere"
+
+[[app.scenario.case]]
+id = "resume"
+name = "A device that was away gets only what it missed"
+
+[[app.scenario]]
+id = "offline"
+name = "Work goes on without a network"
+about = "Edits are queued on the device and sent later, once."
+
+[[app.scenario.case]]
+id = "queue"
+name = "Edits made offline arrive after reconnecting"
+
+[[app.scenario.case]]
+id = "two"
+name = "Two devices that were both offline end up the same"
+
+[[app.scenario.case]]
+id = "refused"
+name = "An edit the server refuses is undone on the device"
+
+[[app.scenario]]
+id = "operate"
+name = "It can be left running"
+
+[[app.scenario.case]]
+id = "restart"
+name = "A restart loses nothing and copies nothing again"
+
+[[app.scenario.case]]
+id = "tls"
+name = "The connection to Postgres is encrypted"
+
+[[app.scenario.case]]
+id = "sdk"
+name = "The official PowerSync SDKs work against it"
+
+[[app.scenario.case]]
+id = "compaction"
+name = "Old changes are compacted"
+
+[[app]]
+id = "vessel"
+name = "Vessel"
+about = "Runs containers without a daemon."
+symbol = "container"
+runner = "sh vessel/bench.sh"
+bench = "vessel/garden.toml"
+
+[[app.scenario]]
+id = "run"
+name = "Run a program"
+
+[[app.scenario.case]]
+id = "output"
+name = "What the program prints comes out"
+run = "vessel run --rm localhost:5000/alpine:3.22 echo hi"
+expect_output = "hi"
+
+[[app.scenario.case]]
+id = "exit-code"
+name = "Its exit code comes back"
+run = "vessel run --rm localhost:5000/alpine:3.22 sh -c 'exit 7'"
+expect_code = 7
+
+[[app.scenario.case]]
+id = "env"
+name = "It gets its environment"
+run = "vessel run --rm -e WHO=me localhost:5000/alpine:3.22 sh -c 'echo $WHO'"
+expect_output = "me"
+
+[[app.scenario.case]]
+id = "folder"
+name = "It starts in the folder asked for"
+run = "vessel run --rm -w /etc localhost:5000/alpine:3.22 pwd"
+expect_output = "/etc"
+
+[[app.scenario.case]]
+id = "user"
+name = "It runs as another user"
+run = "vessel run --rm -u 1000:1000 localhost:5000/alpine:3.22 id -u"
+expect_output = "1000"
+
+[[app.scenario.case]]
+id = "entrypoint"
+name = "Its entrypoint can be replaced"
+run = "vessel run --rm --entrypoint /bin/echo localhost:5000/alpine:3.22 instead"
+expect_output = "instead"
+
+[[app.scenario.case]]
+id = "terminal"
+name = "It can have a terminal"
+
+[[app.scenario]]
+id = "isolate"
+name = "Contain a program"
+about = "A container can't reach what it wasn't given."
+
+[[app.scenario.case]]
+id = "mount"
+name = "It can't mount"
+run = "vessel run --rm localhost:5000/alpine:3.22 mount -t tmpfs t /mnt"
+expect_code = 1
+
+[[app.scenario.case]]
+id = "processes"
+name = "It sees only its own processes"
+run = "vessel run --rm localhost:5000/alpine:3.22 sh -c 'test $$ = 1 && test $(ls -d /proc/[0-9]* | wc -l) -lt 5 && echo alone'"
+expect_output = "alone"
+
+[[app.scenario.case]]
+id = "hostname"
+name = "It has a hostname of its own"
+run = "test \"$(vessel run --rm localhost:5000/alpine:3.22 hostname)\" != \"$(hostname)\" && echo own"
+expect_output = "own"
+
+[[app.scenario.case]]
+id = "read-only"
+name = "A read-only root stays read-only"
+run = "vessel run --rm --read-only localhost:5000/alpine:3.22 touch /x"
+expect_code = 1
+
+[[app.scenario.case]]
+id = "no-network"
+name = "Without a network it has only itself"
+run = "vessel run --rm --net none localhost:5000/alpine:3.22 sh -c 'ls /sys/class/net | wc -l'"
+expect_output = "1"
+
+[[app.scenario.case]]
+id = "allow-list"
+name = "Only system calls on a list are allowed"
+
+[[app.scenario.case]]
+id = "rootless"
+name = "It runs without root on the host"
+
+[[app.scenario]]
+id = "limit"
+name = "Limit a program"
+
+[[app.scenario.case]]
+id = "memory"
+name = "A memory limit is enforced"
+run = "vessel run --rm --memory 16m localhost:5000/alpine:3.22 sh -c 'head -c 64m /dev/zero | tail'"
+expect_code = 137
+
+[[app.scenario.case]]
+id = "pids"
+name = "A limit on processes is enforced"
+run = "vessel run --rm --pids 8 localhost:5000/alpine:3.22 sh -c 'for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1 & done; wait' 2>&1 | grep -c fork"
+
+[[app.scenario.case]]
+id = "cpu"
+name = "A limit on processor time is enforced"
+
+[[app.scenario]]
+id = "manage"
+name = "Manage containers"
+
+[[app.scenario.case]]
+id = "background"
+name = "One runs in the background, is listed, stopped and removed"
+run = "vessel run -d --name e2e-bg localhost:5000/alpine:3.22 sleep 60 && vessel ps | grep e2e-bg && vessel stop e2e-bg && vessel rm e2e-bg"
+expect_output = "e2e-bg"
+
+[[app.scenario.case]]
+id = "exec"
+name = "A program can join a running container"
+run = "vessel run -d --name e2e-exec localhost:5000/alpine:3.22 sleep 60 && vessel exec e2e-exec echo joined; vessel kill e2e-exec; vessel rm e2e-exec"
+expect_output = "joined"
+
+[[app.scenario.case]]
+id = "files"
+name = "A folder can be shared, read-only too"
+run = "vessel run --rm -v /etc:/given:ro localhost:5000/alpine:3.22 sh -c 'ls /given/passwd; touch /given/x || echo refused'"
+expect_output = "refused"
+
+[[app.scenario.case]]
+id = "clean"
+name = "Nothing is left behind"
+run = "ls /data/vessel/containers /data/vessel/tmp /run/vessel | grep -vc -e : -e '^$'"
+expect_output = "0"
+expect_code = 1
+
+[[app.scenario.case]]
+id = "logs"
+name = "What it printed can be read later"
+
+[[app.scenario.case]]
+id = "pause"
+name = "It can be paused and resumed"
+
+[[app.scenario.case]]
+id = "volumes"
+name = "Named volumes outlive containers"
+
+[[app.scenario]]
+id = "images"
+name = "Get images"
+
+[[app.scenario.case]]
+id = "pull"
+name = "An image is fetched and checked"
+run = "vessel rmi localhost:5000/alpine:3.22; vessel pull localhost:5000/alpine:3.22 && vessel images"
+expect_output = "alpine"
+
+[[app.scenario.case]]
+id = "missing"
+name = "An image that isn't there is an error"
+run = "vessel pull localhost:5000/nothing:1"
+expect_code = 125
+
+[[app.scenario.case]]
+id = "zstd"
+name = "Images compressed with zstd work"
+
+[[app.scenario.case]]
+id = "build"
+name = "An image can be built"
+
+[[app.scenario.case]]
+id = "push"
+name = "An image can be pushed"
+
+[[app.scenario]]
+id = "fit"
+name = "Fit in with other tools"
+
+[[app.scenario.case]]
+id = "conformance"
+name = "Every OCI runtime test that applies passes"
+
+[[app.scenario.case]]
+id = "bridge"
+name = "Containers have a network of their own"
+
+[[app.scenario.case]]
+id = "dockerd"
+name = "Docker can use it as its runtime"
+
+[[app]]
+id = "marrow"
+name = "Marrow"
+about = "A small Linux system in which every service is a container."
+symbol = "server"
+needs = ["vessel"]
+runner = "sh marrow/bench.sh"
+bench = "marrow/garden.toml"
+
+[[app.scenario]]
+id = "boot"
+name = "It starts"
+
+[[app.scenario.case]]
+id = "init"
+name = "PID 1 is Marrow's, and no Docker daemon runs"
+run = "sh marrow/image/machine.sh marrow after true 2000 'ps | grep -c [d]ockerd'"
+expect_output = "0"
+
+[[app.scenario.case]]
+id = "address"
+name = "It gets a network address"
+run = "sh marrow/image/machine.sh marrow after 'grep -q nameserver /etc/resolv.conf' 1 'ip -4 -o addr show eth0 | grep -c 10.0.2.15'"
+expect_output = "1"
+
+[[app.scenario.case]]
+id = "clock"
+name = "Its clock is right"
+run = "sh marrow/image/machine.sh marrow after 'grep -q nameserver /etc/resolv.conf' 8000 'date +%Y'"
+expect_output = "20"
+
+[[app.scenario.case]]
+id = "hardware"
+name = "It starts on a real machine"
+
+[[app.scenario]]
+id = "services"
+name = "Services are containers"
+
+[[app.scenario.case]]
+id = "restarted"
+name = "A service that dies is started again"
+run = "sh marrow/image/machine.sh marrow after 'pidof marrow-net' 3000 'kill -9 $(pidof marrow-net); sleep 3; pidof marrow-net | wc -w'"
+expect_output = "2"
+
+[[app.scenario.case]]
+id = "contained"
+name = "A service can't see the others' files"
+
+[[app.scenario.case]]
+id = "stop"
+name = "Everything stops in order when it shuts down"
+
+[[app.scenario.case]]
+id = "configure"
+name = "Services can be added without a new image"
+
+[[app.scenario]]
+id = "containers"
+name = "It runs containers"
+
+[[app.scenario.case]]
+id = "pull"
+name = "One pulled from a registry runs"
+run = "sh marrow/image/machine.sh marrow after 'vessel run --rm alpine:3.22 true' 1 'vessel run --rm alpine:3.22 echo inside'"
+expect_output = "inside"
+
+[[app.scenario.case]]
+id = "kept"
+name = "Containers and images survive a restart"
+
+[[app.scenario]]
+id = "own"
+name = "It can be owned"
+about = "What a machine in use needs."
+
+[[app.scenario.case]]
+id = "install"
+name = "It installs itself on a disk"
+
+[[app.scenario.case]]
+id = "upgrade"
+name = "An upgrade that fails goes back"
+
+[[app.scenario.case]]
+id = "ssh"
+name = "It can be reached over SSH"
+
+[[app.scenario.case]]
+id = "cloud-config"
+name = "It reads a cloud-config"
+
+[[app]]
+id = "garden"
+name = "Garden"
+about = "Holds every application to its use cases and its limits, and is driven by agents."
+symbol = "leaf"
+needs = ["plasma", "sync"]
+
+[[app.scenario]]
+id = "agents"
+name = "Agents drive it"
+about = "Everything can be done over MCP."
+
+[[app.scenario.case]]
+id = "build"
+name = "An agent builds a catalogue, tests it and finds it complete"
+run = "sh garden/e2e/check.sh build"
+
+[[app.scenario.case]]
+id = "refuse"
+name = "A bad call is explained, and changes nothing"
+run = "sh garden/e2e/check.sh refuse"
+
+[[app.scenario.case]]
+id = "long"
+name = "A long run reports its progress and can be stopped"
+
+[[app.scenario.case]]
+id = "together"
+name = "Several agents work at once without losing anything"
+run = "sh garden/e2e/check.sh together"
+
+[[app.scenario]]
+id = "judge"
+name = "It tells finished from unfinished"
+
+[[app.scenario.case]]
+id = "failing"
+name = "A failing test shows, and says why"
+run = "sh garden/e2e/check.sh failing"
+
+[[app.scenario.case]]
+id = "planned"
+name = "A missing test holds back everything built on it"
+run = "sh garden/e2e/check.sh planned"
+
+[[app.scenario.case]]
+id = "guardrail"
+name = "Slower than the rival isn't ready"
+run = "sh garden/e2e/check.sh guardrail"
+
+[[app.scenario.case]]
+id = "statistics"
+name = "Luck is told from a real difference"
+run = "blood test garden.core"
+expect_output = "failed=0"
+
+[[app.scenario.case]]
+id = "regression"
+name = "Slower than our own last release is caught"
+
+[[app.scenario]]
+id = "remember"
+name = "It remembers"
+
+[[app.scenario.case]]
+id = "history"
+name = "Runs are kept, and can be carried elsewhere"
+run = "sh garden/e2e/check.sh history"
+
+[[app.scenario.case]]
+id = "rename"
+name = "Anything can be renamed, and keeps its history"
+run = "sh garden/e2e/check.sh rename"
+
+[[app.scenario.case]]
+id = "team"
+name = "A team's Gardens share their runs"
+
+[[app.scenario.case]]
+id = "source"
+name = "A renamed application's code still builds"
+run = "sh tools/rename.sh --check"
+
+[[app.scenario]]
+id = "apps"
+name = "People can see it"
+
+[[app.scenario.case]]
+id = "screens"
+name = "Every screen follows the guidelines"
+run = "blood test garden.app"
+expect_output = "failed=0"
+
+[[app.scenario.case]]
+id = "mac"
+name = "The Mac app shows three levels"
+
+[[app.scenario.case]]
+id = "phone"
+name = "The iPhone app shows the team's newest runs"
+
+[[app.scenario.case]]
+id = "alert"
+name = "A phone hears when something breaks"

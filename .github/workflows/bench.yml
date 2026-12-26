@@ -1,20 +1,40 @@
+# The Linux products against their rivals. A pull request measures only what it touches.
 name: bench
-# Garden's gates for the Linux products, each against its rivals on this machine.
 on:
-  push:
-    branches: [main, mvp]
-    paths: ["marrow/**", "sync/**", "vessel/**", "runtime/**", "sys/**", "oci/**", "garden/core/**", ".github/workflows/bench.yml"]
+  pull_request:
+    paths: ["marrow/**", "sync/**", "vessel/**", "runtime/**", "sys/**", "oci/**", "layer/**", "distribution/**", "store/**", "garden/core/**", ".github/workflows/bench.yml"]
   workflow_dispatch:
-concurrency: { group: "bench-${{ github.ref_name }}", cancel-in-progress: true }
+    inputs: { products: { description: "Products to measure, as a JSON list", default: '["vessel","sync","marrow"]' } }
+concurrency: { group: "bench-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }
 permissions: { contents: read }
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs: { products: "${{ steps.look.outputs.products }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - id: look
+        env: { ASKED: "${{ inputs.products }}", BASE: "${{ github.event.pull_request.base.sha }}" }
+        run: |
+          if [ -n "$ASKED" ]; then echo "products=$ASKED" >> "$GITHUB_OUTPUT"; exit; fi
+          changed=$(git diff --name-only "$BASE...HEAD"); list=
+          touches() { echo "$changed" | grep -qE "^($1)/|^\.github/workflows/bench\.yml$"; }
+          if touches 'vessel|runtime|sys|oci|layer|distribution|store|garden/core'; then list='"vessel",'; fi
+          if touches 'sync|garden/core'; then list="$list\"sync\","; fi
+          if touches 'marrow|vessel|runtime|sys|oci|garden/core'; then list="$list\"marrow\","; fi
+          echo "products=[${list%,}]" >> "$GITHUB_OUTPUT"
+
   gate:
+    needs: plan
+    if: needs.plan.outputs.products != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix: { product: [vessel, sync, marrow] }
+      matrix: { product: "${{ fromJSON(needs.plan.outputs.products) }}" }
     steps:
       - uses: actions/checkout@v4
       - name: Build

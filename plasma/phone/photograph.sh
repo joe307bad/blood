@@ -19,22 +19,21 @@ open_app() {
 }
 shot() { name=$1; shift; xcrun simctl terminate "$phone" "$id" 2>/dev/null || true; open_app "$name" "$@"; sleep 4; xcrun simctl io "$phone" screenshot "$out/$name.png"; }
 shot garden-phone-places
-shot garden-phone-light -PlasmaOpen 2
-xcrun simctl ui "$phone" appearance dark; shot garden-phone-dark -PlasmaOpen 2
-xcrun simctl ui "$phone" appearance light; xcrun simctl ui "$phone" content_size accessibility-extra-large; shot garden-phone-large-text -PlasmaOpen 2
-# The guidelines that depend on layout, at the smallest, usual and largest text, on every screen.
+shot garden-phone-app -PlasmaOpen vessel
+shot garden-phone-scenario -PlasmaOpen vessel/isolate
+shot garden-phone-case -PlasmaOpen vessel/isolate/mount
+shot garden-phone-light -PlasmaOpen sync
+xcrun simctl ui "$phone" appearance dark; shot garden-phone-dark -PlasmaOpen sync
+xcrun simctl ui "$phone" appearance light; xcrun simctl ui "$phone" content_size accessibility-extra-large; shot garden-phone-large-text -PlasmaOpen sync
+# The guidelines that depend on layout: every screen, at the smallest, usual and largest text.
 bad=0
 for size in extra-small large accessibility-extra-extra-extra-large; do
   xcrun simctl ui "$phone" content_size $size
-  for place in places 0 1 2 3; do
-    set -- -PlasmaAudit 1; [ $place = places ] || set -- "$@" -PlasmaOpen $place
-    xcrun simctl terminate "$phone" "$id" 2>/dev/null || true
-    open_app "audit-$size-$place" "$@"
-    for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q '^audit:' "$out/audit-$size-$place.log" && break; sleep 2; done
-    grep -q '^audit:' "$out/audit-$size-$place.log" || echo "$size, $place: the audit said nothing"
-    grep '^audit:' "$out/audit-$size-$place.log" | sed "s/^/$size, $place: /" || true
-    grep -q '^audit: .* 0 problems' "$out/audit-$size-$place.log" || bad=1
-  done
+  xcrun simctl terminate "$phone" "$id" 2>/dev/null || true
+  open_app "audit-$size" -PlasmaAudit 1
+  for _ in $(seq 60); do grep -q '^audit: finished' "$out/audit-$size.log" && break; sleep 1; done
+  grep '^audit:' "$out/audit-$size.log" | sed "s/^audit:/$size:/" | tail -25 || true
+  grep -q '^audit: finished, .* 0 problems' "$out/audit-$size.log" || bad=1
 done
 find "$out" -name 'garden-phone-*.log' -empty -delete
 for f in "$HOME"/Library/Logs/DiagnosticReports/Garden*; do [ -f "$f" ] && cp "$f" "$out/" && head -c 6000 "$f"; done
