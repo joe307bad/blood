@@ -46,6 +46,15 @@ fn inspect(v: Obj, inside_of: str, width: f64, mut a: Audit) needs { Kit } {
 /// Whether the app was launched to check itself, with `-PlasmaAudit 1`.
 pub fn auditing() -> bool needs { Kit } { Kit.get(Kit.defaults(class(c"NSUserDefaults")), str_of("PlasmaAudit")) is .Some(_) }
 
+/// The kinds of view inside one, for when it isn't what it should be.
+fn parts(v: Obj, depth: u64) -> str needs { Kit } {
+    let out = "${Kit.class_name(v).to_str() ?? ""} ${Kit.bounds(v).width.to_i64()}x${Kit.bounds(v).height.to_i64()}"
+    if depth == 0 { return out }
+    let inside = Kit.subviews(v)
+    for i in 0..std.num.min(Kit.count(inside), 6) { out.push(" (${parts(Kit.at(inside, i), depth - 1)})") }
+    out
+}
+
 /// What is wrong with the screen on top. The bar and its buttons are laid out by UIKit itself and
 /// aren't measured.
 pub fn audit(this: Obj) -> Vec<str> needs { Kit } {
@@ -63,6 +72,7 @@ pub fn audit(this: Obj) -> Vec<str> needs { Kit } {
         let inside = Kit.subviews(scroll)
         for i in 0..Kit.count(inside) { let v = Kit.at(inside, i); if Kit.is_kind(v, class(c"UIStackView")) || Kit.is_kind(v, class(c"UITableViewCell")) { inspect(v, "", width, mut a) } }
     } else { inspect(page, "", width, mut a) }
-    if a.texts == 0 { a.problems.push("there was nothing to check, ${Kit.count(Kit.roots(nav))} screens deep") }
+    // The rows of a table may keep their text to themselves, but they are something.
+    if a.texts + a.controls == 0 { a.problems.push("there was nothing to check in ${parts(page, 5)}") }
     a.problems
 }
