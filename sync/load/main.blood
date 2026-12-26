@@ -1,0 +1,166 @@
+namespace sync.load
+
+const USAGE: str = """
+usage: sync-load copy ADDRESS TEAM CLIENTS     ms until every client has every row
+       sync-load change ADDRESS TEAM CLIENTS   ms from a commit until every client has the row
+       sync-load verify ADDRESS TEAM           rows received; fails unless every checksum adds up
+       sync-load token TEAM
+Reads SYNC_KEY and, for `change`, SYNC_DATABASE_HOST and SYNC_DATABASE_PASSWORD.
+"""
+
+@derive(Eq, Show)
+struct Stop { why: str }
+
+@derive(std.Json)
+struct Claims { sub: str, team: str, aud: str, iat: i64, exp: i64 }
+
+fn token(team: str) -> str needs { std.sys.Env, std.sys.Clock } fails { Stop } {
+    let secret = std.enc.base64_decode_vec((std.os.env("SYNC_KEY") ?? "").replace("=", ""), .UrlNoPad) catch { _ => fail Stop { why: "bad SYNC_KEY" } }
+    let key = jwt.SigningKey.hs256(secret.view_of()) catch { e => fail Stop { why: "SYNC_KEY: $e" } }
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    let header = jwt.Header.new(.HS256)
+    header.kid = .Some("bench")
+    jwt.sign_typed(header, Claims { sub: "bench", team: team.clone(), aud: "sync", iat: now, exp: now + 3600 }, key) catch { e => fail Stop { why: "$e" } }
+}
+
+linear struct Reader { fd: std.os.Fd, rx: std.bytes.Bytes, seen: u64, done: bool }
+
+fn close(move all: Vec<Reader>) needs { std.sys.Net } { for r in move all { let Reader { fd, .. } = move r; std.sys.Net.close_quiet(move fd) } }
+
+/// Connects and sends the request. HTTP/1.0, so the answer isn't cut into chunks.
+fn dial(address: str, key: str, i: u64) -> Reader needs { std.sys.Net, std.sys.Dns } fails { Stop } {
+    let colon = std.text.find_byte_in(address, 0, address.len(), 58)
+    if colon >= address.len() { fail Stop { why: "ADDRESS is host:port" } }
+    let port = std.num.parse_u16(address[colon + 1..]) catch { _ => fail Stop { why: "bad port" } }
+    let name: str = address[..colon].clone()
+    let hosts = std.sys.Dns.resolve(name) catch { e => fail Stop { why: "$e" } }
+    let ip: Option<std.sys.Ipv4Addr> = .None
+    for h in hosts { if ip is .None { ip = try { .Some(std.sys.Ipv4Addr.parse(h)?) } catch { _ => .None } } }
+    let to = ip ?? fail Stop { why: "no IPv4 address" }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.v4(to, port), .None) catch { e => fail Stop { why: "$address: $e" } }
+    let body = "{\"raw_data\":true,\"include_checksum\":true,\"client_id\":\"bench-$i\",\"buckets\":[]}"
+    let ok = try { std.sys.Net.send(fd, "POST /sync/stream HTTP/1.0\r\nHost: $address\r\nAuthorization: Bearer $key\r\nContent-Type: application/json\r\nAccept: application/x-ndjson\r\nContent-Length: ${body.len()}\r\n\r\n$body")?; true } catch { _ => false }
+    if !ok { std.sys.Net.close_quiet(move fd); fail Stop { why: "can't send" } }
+    Reader { fd, rx: std.bytes.Bytes.new(), seen: 0, done: false }
+}
+
+fn pull(mut r: Reader) -> u64 needs { std.sys.Net } fails { Stop } { std.sys.Net.recv_upto(r.fd, mut r.rx, 1048576) catch { e => fail Stop { why: "$e" } } }
+
+/// Reads all clients until each has seen `mark` in its stream.
+fn until(mut all: Vec<Reader>, mark: str, mut poll: std.sys.Poller) needs { std.sys.Net, std.sys.Poll } fails { Stop } {
+    let left = all.len()
+    for i in 0..all.len() { all[i].done = false; if found(mut all[i], mark) { all[i].done = true; left -= 1 } }
+    let events: Vec<std.sys.PollEvent> = []
+    while left > 0 {
+        events.clear()
+        let n = std.sys.Poll.wait(mut poll, mut events, .Some(60_000_000_000)) catch { e => fail Stop { why: "$e" } }
+        if n == 0 { fail Stop { why: "nothing arrived for a minute" } }
+        for e in events {
+            let i = e.token.raw
+            let got = pull(mut all[i])?
+            if got == 0 { fail Stop { why: "the service hung up: ${std.text.from_utf8_lossy(all[i].rx.view_of()[..std.num.min(300, all[i].rx.len())])}" } }
+            if !all[i].done && found(mut all[i], mark) { all[i].done = true; left -= 1 }
+        }
+    }
+}
+
+/// Looks for `mark` in what hasn't been searched yet, and drops what has.
+fn found(mut r: Reader, mark: str) -> bool {
+    let at = std.bytes.find(r.rx.view_of(), 0, r.rx.len(), mark)
+    if at < r.rx.len() { r.rx.consume(at + mark.len()); return true }
+    if r.rx.len() > mark.len() { let n = r.rx.len() - mark.len(); r.rx.consume(n) }
+    false
+}
+
+fn millis(from: u64) -> str needs { std.sys.Clock } { std.text.fmt_f64_fixed((std.sys.Clock.now() - from).to_f64() / 1000000.0, 3) }
+
+fn connect_all(address: str, key: str, n: u64, mut all: Vec<Reader>, mut poll: std.sys.Poller) needs { std.sys.Net, std.sys.Dns, std.sys.Poll } fails { Stop } {
+    for i in 0..n {
+        let r = dial(address, key, i)?
+        let ok = try { std.sys.Poll.register_fd(mut poll, r.fd.borrow(), std.sys.Token { raw: i }, std.sys.Interest.of(.Readable))?; true } catch { _ => false }
+        all.push(r)
+        if !ok { fail Stop { why: "can't poll" } }
+    }
+}
+
+const COMPLETE: str = "{\"checkpoint_complete\""
+
+fn measure(argv: Vec<str>) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.TlsRoots } fails { Stop } {
+    let n = std.num.parse_u64(argv[3]) catch { _ => fail Stop { why: "CLIENTS must be a number" } }
+    let key = token(argv[2])?
+    let poll = std.sys.Poll.open() catch { e => fail Stop { why: "$e" } }
+    let all: Vec<Reader> = []
+    defer { std.sys.Poll.close(mut poll) catch { _ => () }; close(move all) }
+    if argv[0] == "copy" {
+        let from = std.sys.Clock.now()
+        connect_all(argv[1], key, n, mut all, mut poll)?
+        until(mut all, COMPLETE, mut poll)?
+        return millis(from)
+    }
+    connect_all(argv[1], key, n, mut all, mut poll)?
+    until(mut all, COMPLETE, mut poll)?
+    let host = std.os.env("SYNC_DATABASE_HOST") ?? "localhost"
+    let sql = pg.connect(pg.Config { host, user: "postgres", password: std.os.env("SYNC_DATABASE_PASSWORD") ?? "", database: "app", sslmode: .Disable }) catch { e => fail Stop { why: "$e" } }
+    defer sql.close()
+    let id = "change-${std.sys.Clock.wall().ns}"
+    let from = std.sys.Clock.now()
+    let _ = sql.simple_query("INSERT INTO runs VALUES ('$id', '${argv[2]}', 'p', 'c', 'i', 's', 1, 'r')") catch { e => fail Stop { why: "$e" } }
+    until(mut all, id, mut poll)?
+    let took = millis(from)
+    let _ = sql.simple_query("DELETE FROM runs WHERE id = '$id'") catch { e => fail Stop { why: "$e" } }
+    took
+}
+
+/// Reads one whole copy and checks it the way a careful client would.
+fn verify(argv: Vec<str>) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Env, std.sys.Clock } fails { Stop } {
+    let r = dial(argv[1], token(argv[2])?, 0)?
+    let result: Result<str, Stop> = try { .Ok(check(mut r)?) } catch { e => .Err(e) }
+    let Reader { fd, .. } = move r
+    std.sys.Net.close_quiet(move fd)
+    match result { .Ok(t) => t, .Err(e) => fail e }
+}
+
+fn check(mut r: Reader) -> str needs { std.sys.Net } fails { Stop } {
+    let want: Map<str, u32> = Map.new()
+    let have: Map<str, u32> = Map.new()
+    let rows: u64 = 0
+    let head = true
+    loop {
+        let end = std.bytes.find_byte(r.rx.view_of(), 0, r.rx.len(), 10)
+        if end >= r.rx.len() {
+            let n = std.sys.Net.recv_upto(r.fd, mut r.rx, 1048576) catch { e => fail Stop { why: "$e" } }
+            if n == 0 { fail Stop { why: "the service hung up" } }
+            continue
+        }
+        if head { if end <= 1 { head = false }; r.rx.consume(end + 1); continue }
+        let l = std.json.decode_bytes<sync.core.Line>(r.rx.view_of()[..end]) catch { e => fail Stop { why: "bad line: ${e.format()}" } }
+        r.rx.consume(end + 1)
+        if l.checkpoint is .Some(c) { for b in c.buckets { want.insert(b.bucket.clone(), (b.checksum & 0xffffffff).to_u32()) } }
+        if l.data is .Some(d) {
+            let sum = have.get_cloned(d.bucket) ?? 0
+            for o in d.data {
+                rows += 1
+                let made = match o.data { .Some(x) => sync.core.put_checksum(o.object_type.clone() ?? "", o.object_id.clone() ?? "", x), .None => (o.checksum & 0xffffffff).to_u32() }
+                if made.to_i64() != o.checksum & 0xffffffff { fail Stop { why: "row ${o.object_id.clone() ?? ""} doesn't match its checksum" } }
+                sum = sync.core.add(sum, made)
+            }
+            have.insert(d.bucket.clone(), sum)
+        }
+        if l.checkpoint_complete is .Some(_) {
+            for b in want.keys() { if (have.get_cloned(b) ?? 0) != (want.get_cloned(b) ?? 0) { fail Stop { why: "bucket $b doesn't add up" } } }
+            return "$rows"
+        }
+        continue
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let argv = std.os.args()
+        let out: str = try {
+            if argv.len() == 4 && (argv[0] == "copy" || argv[0] == "change") { measure(argv)? } else if argv.len() == 3 && argv[0] == "verify" { verify(argv)? } else if argv.len() == 2 && argv[0] == "token" { token(argv[1])? } else { std.sys.Stdio.eprintln(USAGE); return 2 }
+        } catch { e => { std.sys.Stdio.eprintln("sync-load: ${e.why}"); return 1 } }
+        std.sys.Stdio.write_out("$out\n") ?? ()
+        0
+    }
+}
