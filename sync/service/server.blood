@@ -39,11 +39,13 @@ pub linear struct Server {
     waiting: Vec<Waiting>
     written: Map<str, u64>
     next_write: u64
+    /// The end of Postgres's log, asked for at most once per round of events.
+    head: Option<u64>
 }
 
 fn Server.new(move settings: Settings, move mirror: sync.core.Mirror, applied: u64, now: u64) -> Server needs { std.sys.Poll } fails { Broken } {
     let poll = std.sys.Poll.open() catch { e => fail Broken { why: "$e" } }
-    Server { settings, mirror, poll, clients: [], free: [], pending: [], applied, waiting: [], written: Map.new(), next_write: now }
+    Server { settings, mirror, poll, clients: [], free: [], pending: [], applied, waiting: [], written: Map.new(), next_write: now, head: .None }
 }
 
 fn shut(move c: Client) needs { std.sys.Net } { let Client { fd, .. } = move c; std.sys.Net.close_quiet(move fd) }
@@ -64,6 +66,7 @@ pub fn Server.run(mut s: Server, mut stream: Replication, mut sql: pg.Conn, list
     let beat = std.sys.Clock.now()
     while true {
         events.clear()
+        s.head = .None
         // While an upload waits for its own change to come back, ask Postgres more often.
         let pause: u64 = if s.waiting.is_empty() { 1_000_000_000 } else { 5_000_000 }
         let _ = std.sys.Poll.wait(mut s.poll, mut events, .Some(pause)) catch { e => if e.is_interrupted() { 0u64 } else { fail Broken { why: "$e" } } }
@@ -234,16 +237,18 @@ fn Server.serve(mut s: Server, mut c: Client, req: http.WireRequest, mut sql: pg
                 session.goal.push(have)
             }
             c.tx.push_bytes("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+            // A client may be waiting for a confirmation from an earlier run of this service, which
+            // forgot it. Ids only grow, so a new one covering everything written so far will do.
+            let _ = s.confirm(session.who, mut sql) catch { _ => 0 }
             c.session = .Some(session)
         }
         "/write-checkpoint2.json" => {
             let client: str = ""
             for (k, v) in http.Form.parse(query) { if k == "client_id" { client = v.clone() } }
-            let rows = sql.simple_query("SELECT pg_current_wal_lsn()") catch { e => { refuse(mut c, 500, "$e"); return } }
-            let lsn = position(text_of(rows, 0, 0)) catch { e => { refuse(mut c, 500, e.why); return } }
-            s.next_write += 1
-            s.waiting.push(Waiting { who: "${who.user}/$client", id: s.next_write, lsn })
-            answer(mut c, 200, "{\"data\":{\"write_checkpoint\":\"${s.next_write}\"}}")
+            // The upload may have happened since this round began.
+            s.head = .None
+            let id = s.confirm("${who.user}/$client", mut sql) catch { e => { refuse(mut c, 500, e.why); return } }
+            answer(mut c, 200, "{\"data\":{\"write_checkpoint\":\"$id\"}}")
         }
         "/upload" => {
             let batch = std.json.decode_bytes<Batch>(body.view_of()) catch { e => { refuse(mut c, 400, "$e"); return } }
@@ -252,6 +257,14 @@ fn Server.serve(mut s: Server, mut c: Client, req: http.WireRequest, mut sql: pg
         }
         _ => refuse(mut c, 404, "no such address")
     }
+}
+
+/// Arranges for `who` to be told, once everything now in Postgres has come back round, by an id.
+fn Server.confirm(mut s: Server, who: str, mut sql: pg.Conn) -> u64 needs { std.sys.Net, std.sys.Poll } fails { Broken } {
+    if s.head is .None { s.head = .Some(position(text_of(sql.simple_query("SELECT pg_current_wal_lsn()") catch { e => fail Broken { why: "$e" } }, 0, 0))?) }
+    s.next_write += 1
+    s.waiting.push(Waiting { who: who.clone(), id: s.next_write, lsn: s.head ?? 0 })
+    s.next_write
 }
 
 fn text_of(rows: Vec<pg.QueryResult>, row: u64, column: u64) -> str {

@@ -1,0 +1,8 @@
+/// `sync.local`: the synced tables of a local SQLite database, and the queue of changes waiting to
+/// go out. It can't reach the network, so an app that only reads and writes doesn't either.
+Package {
+    name: "sync.local"
+    src: "."
+    caps: [.Clock, .Fs, .Stdio]
+    deps: [Dep { name: "sync.core" }, Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+}

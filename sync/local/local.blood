@@ -1,9 +1,9 @@
 /// The local side: what the service has sent, what's waiting to go out, and when it may show.
-namespace sync.client
+namespace sync.local
 
 @derive(Eq, Show)
 pub struct Error { pub why: str }
-fn from_db(e: bsqlite.Error) -> Error { Error { why: "$e" } }
+pub fn from_db(e: bsqlite.Error) -> Error { Error { why: "$e" } }
 
 /// A local table that is synced. Columns the service sends and this doesn't name are ignored.
 pub struct Table { pub name: str, pub columns: Vec<str> }
@@ -34,13 +34,13 @@ pub fn meta(mut db: bsqlite.Database, name: str) -> str needs { std.sys.Fs } fai
 pub fn set_meta(mut db: bsqlite.Database, name: str, value: str) needs { std.sys.Fs } fails { Error } { let _ = run(mut db, "INSERT OR REPLACE INTO ps_meta VALUES (?, ?)", [text(name), text(value)])? }
 
 /// The next changes to send, and the last one's number.
-struct Outgoing { crud: Vec<Crud>, upto: i64 }
+pub struct Outgoing { pub crud: Vec<Crud>, pub upto: i64 }
 @derive(std.Json)
-struct Crud { op: str, table: str, id: str, data: Option<Map<str, std.json.Value>> = .None }
+pub struct Crud { pub op: str, pub table: str, pub id: str, pub data: Option<Map<str, std.json.Value>> = .None }
 @derive(std.Json)
-struct Batch { crud: Vec<Crud> }
+pub struct Batch { pub crud: Vec<Crud> }
 
-fn outgoing(mut db: bsqlite.Database, tables: Vec<Table>) -> Outgoing needs { std.sys.Fs } fails { Error } {
+pub fn outgoing(mut db: bsqlite.Database, tables: Vec<Table>) -> Outgoing needs { std.sys.Fs } fails { Error } {
     let r = ask(mut db, "SELECT seq, op, kind, row FROM ps_crud ORDER BY seq LIMIT 100", [])?
     let out = Outgoing { crud: [], upto: 0 }
     for i in 0..r.len() {
@@ -73,22 +73,22 @@ fn outgoing(mut db: bsqlite.Database, tables: Vec<Table>) -> Outgoing needs { st
     out
 }
 
-fn sent(mut db: bsqlite.Database, upto: i64) needs { std.sys.Fs } fails { Error } { let _ = run(mut db, "DELETE FROM ps_crud WHERE seq <= ?", [.Int(upto)])? }
+pub fn sent(mut db: bsqlite.Database, upto: i64) needs { std.sys.Fs } fails { Error } { let _ = run(mut db, "DELETE FROM ps_crud WHERE seq <= ?", [.Int(upto)])? }
 
 pub fn waiting(mut db: bsqlite.Database) -> u64 needs { std.sys.Fs } fails { Error } { number(ask(mut db, "SELECT COUNT(*) FROM ps_crud", [])?, 0, 0).to_u64() }
 
-fn buckets(mut db: bsqlite.Database) -> Vec<sync.core.BucketRequest> needs { std.sys.Fs } fails { Error } {
+pub fn buckets(mut db: bsqlite.Database) -> Vec<sync.core.BucketRequest> needs { std.sys.Fs } fails { Error } {
     let r = ask(mut db, "SELECT name, last_op FROM ps_buckets", [])?
     let out: Vec<sync.core.BucketRequest> = []
     for i in 0..r.len() { out.push(sync.core.BucketRequest { name: cell(r, i, 0), after: "${number(r, i, 1)}" }) }
     out
 }
 
-fn as_op(t: str) -> i64 { std.num.parse_i64(t) catch { _ => 0 } }
+pub fn as_op(t: str) -> i64 { std.num.parse_i64(t) catch { _ => 0 } }
 
 /// Stores a line of operations. A later operation on a row replaces the earlier one; its checksum
 /// stays in the bucket's sum, since the service counts both.
-fn receive(mut db: bsqlite.Database, d: sync.core.Data) needs { std.sys.Fs } fails { Error } {
+pub fn receive(mut db: bsqlite.Database, d: sync.core.Data) needs { std.sys.Fs } fails { Error } {
     let old = ask(mut db, "SELECT sum, last_op FROM ps_buckets WHERE name = ?", [text(d.bucket)])?
     let sum = if old.len() > 0 { number(old, 0, 0).to_u32() } else { 0 }
     let last = if old.len() > 0 { number(old, 0, 1) } else { 0 }
@@ -120,7 +120,7 @@ fn forget(mut db: bsqlite.Database, bucket: str) needs { std.sys.Fs } fails { Er
 
 /// Buckets whose contents don't add up to what the service says; they're forgotten, to be fetched
 /// again.
-fn verify(mut db: bsqlite.Database, listed: Map<str, u32>) -> u64 needs { std.sys.Fs } fails { Error } {
+pub fn verify(mut db: bsqlite.Database, listed: Map<str, u32>) -> u64 needs { std.sys.Fs } fails { Error } {
     let have = ask(mut db, "SELECT name, sum FROM ps_buckets", [])?
     let want = listed.clone()
     let bad: u64 = 0
@@ -136,7 +136,7 @@ fn verify(mut db: bsqlite.Database, listed: Map<str, u32>) -> u64 needs { std.sy
 }
 
 /// Makes the app's tables show what has arrived.
-fn publish(mut db: bsqlite.Database, tables: Vec<Table>) -> u64 needs { std.sys.Fs } fails { Error } {
+pub fn publish(mut db: bsqlite.Database, tables: Vec<Table>) -> u64 needs { std.sys.Fs } fails { Error } {
     let r = ask(mut db, "SELECT kind, row, (SELECT data FROM ps_oplog o WHERE o.kind = c.kind AND o.row = c.row ORDER BY op DESC LIMIT 1) FROM ps_changed c", [])?
     let n: u64 = 0
     for i in 0..r.len() {
