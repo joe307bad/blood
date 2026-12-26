@@ -1,24 +1,53 @@
 # blood
 
-Rethinking containers and container operating systems from the ground up in [Blood](https://github.com/anomalyco/blood), a new systems language with compile-time capabilities, ownership checking and testable services.
+Building native Apple apps and rethinking containers from the ground up in [Blood](https://github.com/anomalyco/blood), a new systems language with compile-time capabilities, ownership checking and testable services.
 
-| Code name | What it replaces | Folder | Status |
+| Order | Code name | What it is | Folder |
 |---|---|---|---|
-| **Vessel** | Docker (runtime, image store, CLI) | [`vessel/`](vessel/README.md) | Planning |
-| **Marrow** | BurmillaOS (container-only Linux distribution), with a focus on performance | [`marrow/`](marrow/README.md) | Planning |
-| **Bank** | A container registry (Docker Distribution, Harbor, zot) | [`bank/`](bank/README.md) | Optional, phase 4 |
-| **Plasma** | Native iOS and macOS apps with Liquid Glass that follow Apple's Human Interface Guidelines | [`plasma/`](plasma/README.md) | Planning, independent track |
+| 1 | **Plasma** | A Blood package for native iOS and macOS apps with Liquid Glass, where Apple's Human Interface Guidelines are enforced by the compiler | [`plasma/`](plasma/README.md) |
+| 2 | **Heart** | Our software factory: a native Mac and iOS app, built with Plasma, that tracks remaining work and runs quality assurance, including end-to-end tests | [`heart/`](heart/README.md) |
+| 3 | **Vessel** | Docker, rewritten in Blood | [`vessel/`](vessel/README.md) |
+| 4 | **Marrow** | BurmillaOS, rewritten in Blood with a focus on performance | [`marrow/`](marrow/README.md) |
+| 5 | **Bank** | A container registry (optional) | [`bank/`](bank/README.md) |
 
-Why the names: a **vessel** carries blood, the way a container carries a process. **Marrow** is where blood is made: the base of the system that everything else grows from. A blood **bank** stores blood until it's needed, the way a registry stores images. **Plasma** is the clear, translucent part of blood, like Liquid Glass.
-
-Vessel, Marrow and Bank share the container architecture below. Plasma is a separate track that shares only the workspace; see [`plasma/README.md`](plasma/README.md) for its plan.
+Why the names: **plasma** is the clear, translucent part of blood, like Liquid Glass. The **heart** pumps blood to everything else and keeps it moving. A **vessel** carries blood, the way a container carries a process. **Marrow** is where blood is made: the base of the system that everything else grows from. A blood **bank** stores blood until it's needed, the way a registry stores images.
 
 > [!WARNING]
 > Blood is pre-alpha (this plan was written against v0.0.23, December 2026). It has no backward compatibility before 1.0, its ownership checker has known gaps, and its TLS and cryptography are unaudited. Everything here is an experiment until Blood stabilizes.
 
 ---
 
-## The thesis
+## Order of work
+
+**Plasma and Heart come first.** Heart is the tool we build the rest with, and Plasma is what Heart is built with:
+
+```
+Plasma ──builds──▶ Heart ──tracks work and runs QA for──▶ Vessel, Marrow, Bank
+   ▲                 │
+   └──first customer─┘   (Heart's needs decide Plasma's priorities)
+```
+
+- **Plasma** turns Apple's Human Interface Guidelines into types, capabilities and compile-time checks, so a Blood app that compiles already follows most of them.
+- **Heart** is Plasma's first real app, and the factory floor for everything after: it holds the roadmap, runs every test suite on every platform, and decides when a milestone is actually done.
+- **Vessel, Marrow and Bank** start once Heart can run their end-to-end tests: Linux VMs for containers, QEMU boots for Marrow, conformance suites for both.
+
+There's a bootstrap problem: Heart needs Plasma, and Plasma needs QA. It's solved by starting Heart as a command-line tool with no interface (Phase 0), which runs Plasma's checks from day one and gets a Plasma interface once Plasma can draw one.
+
+---
+
+## Apple apps: Plasma and Heart
+
+See [`plasma/README.md`](plasma/README.md) and [`heart/README.md`](heart/README.md) for the full designs. In short:
+
+- **Plasma renders through SwiftUI**, so apps get real Liquid Glass and Apple's own controls. App authors write only Blood. Blood's [`blood-swift`](https://github.com/anomalyco/blood/tree/dev/tools/blood-swift) tool generates the Swift bindings between the two.
+- **"Enforced by the compiler" means four kinds of check**, from strongest to weakest: types that can't express a violation, linear types, package capabilities, and compile-time evaluation of constant values. Rules that depend on layout or real content (tap target sizes, contrast, truncation at large text sizes) run as tests, and Heart runs those on every change. Plasma's README lists which rule lands where.
+- **Heart's Mac app is the control room; the iOS app is a companion** for status, failure notifications and approvals. Both share a Blood core.
+
+---
+
+## Containers: Vessel, Marrow and Bank
+
+### The thesis
 
 Docker and BurmillaOS were designed around what Go and C made easy in 2013–2018. Blood makes different things easy, and some of them change the architecture, not just the language:
 
@@ -34,7 +63,7 @@ Docker and BurmillaOS were designed around what Go and C made easy in 2013–201
 | **Static musl builds, no garbage collector, no runtime** | Small, fast-starting binaries suitable for PID 1 and an initramfs-only userland. |
 | **Batteries** (`tar`, gzip/zstd, SHA-256 with CPU acceleration, `kv` LSM store, `http`, `grpc`, `yaml`, `otel`) | Most of what a container stack needs already exists in pure Blood. |
 
-### What Blood doesn't have (yet)
+#### What Blood doesn't have (yet)
 
 - **No Linux container primitives in `std`.** There are no bindings for `clone3`, `unshare`, `setns`, `mount`, `pivot_root`, cgroup v2, seccomp, Landlock or capabilities. We write these ourselves, in one small package (see `sys` below), using the same raw-syscall pattern `std/sys/uring.blood` already uses.
 - **No WebAssembly runtime.** Blood compiles *to* WebAssembly but can't run it, so Wasm workloads are out of scope for now.
@@ -42,7 +71,7 @@ Docker and BurmillaOS were designed around what Go and C made easy in 2013–201
 
 ---
 
-## Shared architecture
+### Shared architecture
 
 Vessel, Marrow and Bank live in one Blood workspace and share packages. Each package's `caps` is the whole point: it shows, and the compiler enforces, exactly what that code may do.
 
@@ -81,7 +110,7 @@ Vessel, Marrow and Bank live in one Blood workspace and share packages. Each pac
 | `store` | `.Fs` | Content-addressed blob store plus metadata in `kv`. Shared by Vessel, Marrow and Bank. |
 | `distribution` | `.Net` | OCI Distribution API, defined once with `@derive(http.Api)` to get both the client (Vessel, Marrow) and the router (Bank). |
 
-### Three ideas that come out of this
+#### Three ideas that come out of this
 
 1. **"Functional core, privileged shell", enforced by the compiler.** Parsing untrusted input (tarballs, manifests, configs, registry responses) happens in `caps: []` packages. The code that has real power is small and separately reviewable. In Docker that boundary exists only by convention.
 2. **The kernel is a service, so the whole stack runs in simulation.** With `provide { Kernel.Sim, std.sys.MemFs, std.tasks.Tasks.Deterministic }`, a test can pull an image, create a container, kill it mid-start and check that every mount and cgroup was released, on a Mac, in milliseconds, with a replayable seed. Only a thin layer of integration tests needs real Linux.
@@ -89,55 +118,94 @@ Vessel, Marrow and Bank live in one Blood workspace and share packages. Each pac
 
 ---
 
+## Every component builds and runs as a container
+
+Every part of this workspace that can run on Linux is built and run as an OCI container image, from the first day. The same images run on a laptop, in CI and under Heart.
+
+| Component | Image | Runs as |
+|---|---|---|
+| Blood toolchain | `blood-toolchain`: the pinned Blood release plus Clang, verified by checksum | The build environment for every other image |
+| `plasma.core` and `plasma.hig.audit` | Test image | Headless HIG checks (the view description and layout have no Apple code) |
+| Heart's runner and server | `heart` | The QA runner and the API the Mac and iOS apps talk to |
+| Vessel | `vessel` | The CLI and runtime (privileged, to create containers) |
+| Marrow | `marrow-build` | Builds the boot image; boot tests run in QEMU inside a container |
+| Bank | `bank` | The registry |
+
+**Small, reproducible images.** Blood builds static Linux binaries against musl, so release images are `FROM scratch` with one binary in them: no shell, no package manager, nothing to patch. Builds run inside `blood-toolchain`, so a laptop and CI produce the same image.
+
+**The projects build each other.** Docker or Apple's `container` tool builds and runs the images at first. Once Vessel can, it takes over: Vessel builds and runs the workspace's images, including its own, and Bank stores them. Marrow boots them as its system services. This self-hosting is a milestone for each project, not an afterthought.
+
+**What can't be a container.** Plasma's SwiftUI renderer and the Heart Mac and iOS apps are Apple apps: they're built with Xcode and only run on macOS and iOS, so they build on a Mac and run there or in the iOS simulator. Containers can't host them, and Apple's license limits macOS to Apple hardware. Everything they depend on that isn't Apple-specific (Plasma's core, Heart's core, runner and server) still builds and runs as a container.
+
+---
+
 ## Plan
 
 Each phase ends with something that works on its own and can be measured.
 
-### Phase 0: Ground work (in progress)
+### Phase 0: Ground work
 
 - [x] Pick code names and write this plan
-- [ ] Install Blood v0.0.23 and pin it in `workspace.blood`
-- [ ] Set up a Lima VM (Linux arm64, cgroup v2, recent kernel) for integration tests
-- [ ] Workspace skeleton: `workspace.blood`, empty `sys`, `oci`, `layer`, `runtime`, `store`, `distribution` packages with their `caps` set
-- [ ] CI: `blood check`, `blood lint` and `blood test` on macOS (simulated) and Linux (real kernel)
+- [ ] Install Blood v0.0.23 and pin it in `workspace.blood`; install Xcode 26 for the Liquid Glass SDKs
+- [ ] Workspace skeleton: `workspace.blood` with empty `plasma.*` and `heart.*` packages, their `caps` set
+- [ ] `heart` command-line tool, first version: runs `blood check`, `blood lint` and `blood test` across the workspace and records results
+- [ ] `blood-toolchain` container image (pinned Blood release, checksum-verified) and a `heart` image built inside it
+- [ ] CI: the same checks on GitHub Actions, on a macOS runner and in `blood-toolchain` on Linux
 
-### Phase 1: Vessel runtime, the `runc` replacement
+### Phase 1: Plasma on macOS
 
+- [ ] `plasma.core`: the typed view description, design tokens and SF Symbols as an enum
+- [ ] SwiftUI renderer for macOS, connected through `blood-swift`
+- [ ] Compile-time HIG rules: types, linear types, capabilities, constant checks (see [`plasma/README.md`](plasma/README.md#what-the-compiler-enforces))
+- [ ] `plasma.hig.audit`: layout-dependent HIG rules as tests, run headless
+- [ ] **Milestone:** a macOS window with a sidebar, toolbar and Liquid Glass, written only in Blood
+- [ ] **Measure:** every compile-time rule has a test proving a violating program is refused
+
+### Phase 2: Heart, the software factory
+
+- [ ] Heart for macOS on Plasma: roadmap and remaining work, synced with GitHub Issues and milestones
+- [ ] QA runner: test matrix across macOS, iOS simulators, Linux VMs and QEMU; history, flaky-test detection, one-click replay of failures
+- [ ] Quality gates: a milestone is done only when its gates pass
+- [ ] Plasma's iOS renderer, then the Heart iOS companion (status, notifications, approvals)
+- [ ] Every QA job runs in a container, except the Apple app builds and simulator tests
+- [ ] **Milestone:** Heart tracks and tests its own development and Plasma's
+- [ ] **Measure:** Heart passes `plasma.hig.audit` on Mac, iPhone and iPad
+
+### Phase 3: Vessel runtime, the `runc` replacement
+
+- [ ] Add Lima VMs (Linux arm64, cgroup v2) to Heart's QA runner
 - [ ] `sys`: namespaces, mounts, `pivot_root`, cgroup v2, `pidfd`, with linear handle types and a `Kernel.Sim` layer
 - [ ] `runtime`: OCI runtime commands against an unpacked bundle
 - [ ] Model-check the container lifecycle state machine with `pkg/verify`
 - [ ] **Milestone:** `vessel-runc run` boots an unpacked Alpine bundle inside Lima
 - [ ] **Measure:** pass rate on [opencontainers/runtime-tools](https://github.com/opencontainers/runtime-tools) validation; start latency against `runc`, `crun` and `youki`
 
-### Phase 2: Vessel images and CLI
+### Phase 4: Vessel images and CLI
 
 - [ ] `oci`, `layer`, `store`, `distribution` client: pull from Docker Hub and GHCR
 - [ ] Overlay filesystem snapshots; io_uring-backed parallel layer unpacking
 - [ ] `vessel pull`, `vessel run`, `vessel ps`, `vessel stop`, `vessel rm`, `vessel images`
 - [ ] **Milestone:** `vessel run alpine echo hi` from a cold start
+- [ ] **Milestone:** Vessel builds and runs the workspace's own images, including `vessel`, `heart` and `blood-toolchain`, replacing Docker in CI
 - [ ] **Measure:** pull and unpack time, and cold `run` time, against Docker and Podman
 
-### Phase 3: Marrow, the performance-focused OS
+### Phase 5: Marrow, the performance-focused OS
 
+- [ ] Add QEMU boot tests (serial console checks) to Heart's QA runner
 - [ ] PID 1 written in Blood, embedding Vessel's runtime as a library (no System Docker)
 - [ ] Boot in QEMU with a stock kernel and an initramfs of static Blood binaries
 - [ ] System services as containers, started in parallel from a dependency graph
 - [ ] BurmillaOS-compatible `cloud-config` and a `ros`-style config tool
 - [ ] **Milestone:** boot to a console container in QEMU
+- [ ] **Milestone:** Marrow runs Heart's runner, Vessel and Bank as its system containers
 - [ ] **Measure:** kernel-to-console time and idle memory, against BurmillaOS on the same VM
 
-### Phase 4: Bank, the registry (optional)
+### Phase 6: Bank, the registry (optional)
 
 - [ ] OCI Distribution server using the shared `distribution` and `store` packages
 - [ ] **Milestone:** `vessel push` and `vessel pull` against a local Bank
+- [ ] **Milestone:** Bank stores the workspace's own images, and CI pulls from it
 - [ ] **Measure:** [OCI distribution-spec conformance](https://github.com/opencontainers/distribution-spec/tree/main/conformance) and blob throughput against `distribution` and `zot`
-
-### Plasma track (runs in parallel)
-
-- [ ] macOS window with a native toolbar, sidebar and Liquid Glass, driven by Blood state
-- [ ] Same app on the iOS simulator through UIKit and an Xcode host project
-- [ ] HIG rules as `blood test` checks
-- [ ] A sample app that passes a manual HIG review on iPhone, iPad and Mac
 
 ### Later
 
@@ -154,6 +222,8 @@ Each phase ends with something that works on its own and can be measured.
 - **The kernel boundary stays small.** New FFI goes in `sys` only, and every syscall gets a simulated equivalent in `Kernel.Sim`.
 - **Untrusted input goes through `caps: []` code first.**
 - **Pin the Blood version** and upgrade on purpose, with `blood rewrite` where possible.
+- **Everything that runs on Linux ships as a container image**, built inside `blood-toolchain`. Only the Apple apps build outside a container.
+- **Plasma rules have no silent exceptions.** An app that needs to break a HIG rule says so in its manifest, where review can see it.
 
 ## Development
 
@@ -162,6 +232,8 @@ Each phase ends with something that works on its own and can be measured.
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
 export PATH="$HOME/.blood/bin:$PATH"
 
-# Linux VM for real-kernel tests (macOS)
+# Linux VM for real-kernel tests and Linux containers (macOS)
 brew install lima && limactl start --name=blood template://default
+
+# Apple apps: Xcode 26 or newer, from the Mac App Store
 ```

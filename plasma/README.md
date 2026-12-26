@@ -1,52 +1,108 @@
 # Plasma
 
-Native iOS, iPadOS and macOS apps in Blood that use Liquid Glass and follow Apple's [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/) (HIG).
+A Blood package for native iOS, iPadOS and macOS apps that use Liquid Glass and follow Apple's [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/) (HIG). The guidelines are enforced by the compiler wherever that's possible, and by tests everywhere else.
 
-Plasma is independent of the container projects: it shares the workspace, not the code. It can move to its own repository whenever that's more convenient.
+Plasma is **step 1** of the [workspace plan](../README.md). [Heart](../heart/README.md), our software factory, is its first app.
 
 Why the name: plasma is the clear, translucent part of blood, as Liquid Glass is the translucent layer of Apple's interface.
 
 ## Where Blood is today
 
-Blood's [`ui`](https://github.com/anomalyco/blood/tree/dev/pkg/ui) package (v0.0.23) draws windows on the GPU with Metal on Apple platforms:
+Blood's own [`ui`](https://github.com/anomalyco/blood/tree/dev/pkg/ui) package (v0.0.23) draws windows itself with Metal. On macOS 26 and later it puts a real `NSGlassEffectView` behind the window, but its buttons, fields, lists and toolbars are drawn by Blood. They don't get Liquid Glass and don't behave like Apple's controls: no automatic Dynamic Type, standard menus and shortcuts, system accessibility or iPhone-to-Mac adaptation. Custom-drawn controls can imitate Apple's look, but much of the HIG is behavior, and Liquid Glass changes with every OS release.
 
-- **Glass behind the window is real.** On macOS 26 and later it places an `NSGlassEffectView` behind the whole window, falling back to `NSVisualEffectView` on older systems, plus a real vibrancy view behind sidebars.
-- **Controls are not native.** Buttons, switches, fields, lists and toolbars are drawn by Blood itself. They don't get Liquid Glass, and they don't automatically get system behavior: Dynamic Type, standard menus and shortcuts, system accessibility, platform animations and the way controls adapt between iPhone, iPad and Mac.
-- **iOS builds are static libraries.** Blood's Apple app targets only emit `staticlib`, so every iOS app needs a small Xcode host project around it.
+So Plasma doesn't draw anything itself.
 
-Custom-drawn controls can imitate Apple's look but can't follow it: Liquid Glass refracts and adapts to content in ways that change between OS releases, and much of the HIG is behavior, not appearance.
+## Architecture: Blood describes, SwiftUI renders
 
-## Approach: native controls, Blood logic
+```
+  your app (Blood, no FFI)
+      │  state, draw(), on(msg)
+      ▼
+  plasma.core          caps: []    typed view description + HIG rules as types
+      │  view tree (generated C ABI)
+      ▼
+  plasma.swiftui       Swift       one generic renderer, written once
+      │
+      ▼
+  SwiftUI ──▶ real controls, Liquid Glass, Dynamic Type, VoiceOver, menus
+```
 
-Plasma keeps Blood's app model (state, a `draw` function, messages and an `on` function) but renders through **real AppKit and UIKit controls**, bridged with Blood's [`objc`](https://github.com/anomalyco/blood/tree/dev/pkg/objc) package.
+| Package | Language | Job |
+|---|---|---|
+| `plasma.core` | Blood, `caps: []` | The view description (navigation, sidebars, toolbars, lists, forms, sheets, alerts, buttons) and the types that make HIG violations impossible to write. Pure: no I/O, no platform code. |
+| `plasma.hig` | Blood, `caps: []` | Design tokens, SF Symbols as a generated enum, constant checks, and `plasma.hig.audit` for the rules that need layout. |
+| `plasma.bridge` | Blood + `blood-swift` | Sends the view tree and messages across the C ABI. [`blood-swift`](https://github.com/anomalyco/blood/tree/dev/tools/blood-swift) generates the Swift package from the compiler's own header, so the two sides can't drift apart. |
+| `plasma.swiftui` | Swift | A single generic renderer that turns the view tree into SwiftUI, with `.glassEffect()` and `GlassEffectContainer` where the HIG calls for them. App authors never touch it. |
+| `plasma.host` | Xcode templates | Host app projects for macOS and iOS, since Blood's Apple app targets build static libraries. |
 
-| Layer | Job |
+**Targets:** macOS 26 and iOS/iPadOS 26 or newer, the first releases with Liquid Glass. No fallback for older systems.
+
+**Why SwiftUI and not AppKit and UIKit:** one renderer serves Mac, iPhone and iPad; SwiftUI gets new Liquid Glass features first; and some of them, like the `.glassEffect()` modifier, exist only in SwiftUI. Blood can't call Swift directly, so the renderer is the one piece of Swift in Plasma.
+
+## What the compiler enforces
+
+"Enforced by the compiler" covers four mechanisms, from strongest to weakest. Rules that depend on layout or real content can't be checked at compile time, so they run as tests, and [Heart](../heart/README.md) runs those on every change.
+
+### 1. Types that can't express a violation
+
+| HIG rule | How Plasma makes it a compile error |
 |---|---|
-| `plasma.core` (`caps: []`) | Platform-neutral description of the interface: navigation, toolbars, lists, forms, sheets, buttons, with HIG roles (primary, destructive, cancel) instead of colors and sizes |
-| `plasma.appkit` | Maps it to AppKit: `NSToolbar`, `NSSplitView` sidebars, `NSGlassEffectView` and `NSGlassEffectContainerView`, menus, standard controls |
-| `plasma.uikit` | Maps it to UIKit: navigation and tab bars, sheets, `UIGlassEffect`, standard controls |
-| `plasma.hig` | Design tokens and checks: system fonts and text styles, spacing, SF Symbols by name, semantic colors, and HIG rules as tests |
-| `plasma.host` | Xcode project templates for the iOS and macOS host apps, so `blood build` output becomes an installable app |
+| Use system colors so the app adapts to light, dark and high-contrast modes | There is no RGB color in the API, only a semantic `Color` enum: `.label`, `.secondaryLabel`, `.accent`, `.destructive`, and the rest of Apple's set |
+| Support Dynamic Type | There are no point sizes, only text styles: `.largeTitle`, `.headline`, `.body`, `.caption` |
+| Use consistent spacing | Spacing and padding take tokens, not numbers |
+| Every meaningful image needs an accessibility label | Image and icon-button constructors require a label. A purely decorative image must say `.decorative` |
+| Use SF Symbols correctly | Symbols are a generated enum (`Symbol.trash`), so a misspelled name doesn't compile |
+| Alerts have clear roles | Alert buttons are typed by role (`.cancel`, `.destructive`, `.default`), and the constructors allow at most one cancel button |
+| Destructive actions need confirmation | A destructive button can't be built without a `Confirmation` value |
+| Tab bars are for navigation, not actions | A tab holds a destination view, never a message |
 
-Liquid Glass then comes from the system wherever Apple applies it (toolbars, tab bars, sidebars, sheets, menus), and updates with each OS release without Plasma changing.
+### 2. Linear types
 
-SwiftUI's glass modifiers can't be called from Blood, because SwiftUI is a Swift-only API. Plasma uses the Objective-C-visible AppKit and UIKit equivalents instead, and a small Swift shim in the host project if a SwiftUI-only feature turns out to be necessary.
+| HIG rule | How |
+|---|---|
+| One clear primary action per screen | Each screen gets one linear `PrimaryAction` token that must be used exactly once, or explicitly given up with `.none()`. Two primary buttons, or a forgotten one, is a compile error |
 
-## What Blood unlocks here
+### 3. Capabilities
 
-- **HIG rules as tests.** Because the interface is a plain Blood value, tests can check rules without running the app: tap targets of at least 44 × 44 points on iOS, a single primary action per view, destructive actions that need confirmation, every image labelled for accessibility, text that uses Dynamic Type styles.
-- **Headless previews.** The same description renders in tests (`plasma.core` has no platform code), so layout bugs show up in `blood test` on any machine.
-- **Contained native code.** Only `plasma.appkit` and `plasma.uikit` use FFI. App code using Plasma needs no `allow_ffi` beyond them.
+| HIG rule | How |
+|---|---|
+| Use standard controls instead of custom look-alikes | App packages depend on Plasma without `allow_ffi`, so they can't reach AppKit, UIKit, Metal or Blood's custom-drawn `ui` package. `blood check` refuses an app that tries |
+| Exceptions are visible | The only escape hatch is a separately granted `plasma.custom` package, which shows up in the app's manifest for review |
+
+### 4. Compile-time evaluation of constants
+
+When a value is a constant, Plasma checks it while compiling:
+
+- Tab and toolbar labels stay short enough not to truncate on iPhone
+- Titles follow Apple's capitalization style for the element type (title case for buttons and menus on macOS, for example)
+- At most five tabs on iPhone; more must go in a "More" tab
+
+Text that only exists at run time, such as data from a server, gets the same checks in `plasma.hig.audit` instead.
+
+### 5. Tests (`plasma.hig.audit`)
+
+Layout-dependent rules run headless in `blood test`, across Mac, iPhone and iPad sizes, light and dark mode, and every Dynamic Type size:
+
+- Tap targets of at least 44 × 44 points on iPhone and iPad
+- Text contrast of at least 4.5:1
+- No truncated or overlapping text at the largest accessibility text sizes
+- Every interactive element reachable by keyboard on Mac and by VoiceOver
+
+### What stays with people
+
+Tone of writing, icon design and whether a flow makes sense can't be automated. Heart tracks a short manual HIG review as a gate on each release.
 
 ## Milestones
 
-1. A macOS window with a native toolbar, sidebar and Liquid Glass, driven by Blood state.
-2. The same app description running on iOS in the simulator through `plasma.uikit` and a host project.
-3. The `plasma.hig` checks running in `blood test`.
-4. A real sample app (for example a checklist or notes app) that passes a manual HIG review on iPhone, iPad and Mac.
+1. `plasma.core` with the type-level rules, and a test for every rule proving that a violating program is refused.
+2. The SwiftUI renderer on macOS: a window with a sidebar, toolbar and Liquid Glass, written only in Blood.
+3. `plasma.hig.audit` running headless, in a container, in CI.
+4. iOS and iPadOS through the same renderer and an Xcode host project.
+5. Heart, built entirely with Plasma, passes the audit on Mac, iPhone and iPad.
 
 ## Limits
 
-- The HIG can't be fully automated. Tests catch rule violations; design review and App Store review still decide.
-- Blood is pre-alpha, and Apple's APIs change every year. Expect breakage at each new OS release.
-- Android, Linux and Windows are out of scope. Blood's own `ui` package remains the cross-platform option.
+- Blood is pre-alpha and Apple's APIs change every year. Expect breakage at each new OS release.
+- The renderer is Swift, so building a Plasma app needs a Mac with Xcode 26 or newer. `plasma.core`, `plasma.hig` and the audit are plain Blood and run anywhere, including in containers.
+- Android, Linux and Windows are out of scope. Blood's `ui` package remains the cross-platform option.
+- Passing Plasma's checks isn't the same as passing App Store review.

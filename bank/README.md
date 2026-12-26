@@ -1,6 +1,6 @@
 # Bank
 
-A container registry written in Blood. **Optional:** phase 4 of the [workspace plan](../README.md), started once Vessel can pull and push images.
+A container registry written in Blood. **Optional:** phase 6 of the [workspace plan](../README.md), started once Vessel can pull and push images.
 
 ## Why it's cheap to build here
 
@@ -21,8 +21,9 @@ Bank is mostly made of packages Vessel and Marrow need anyway:
 
 1. `vessel push` and `vessel pull` against a local Bank.
 2. Pass the [OCI distribution-spec conformance suite](https://github.com/opencontainers/distribution-spec/tree/main/conformance); publish the result with the command that produced it.
-3. Pull-through caching of Docker Hub.
-4. Benchmarks against [`distribution`](https://github.com/distribution/distribution) and [`zot`](https://github.com/project-zot/zot): blob throughput, manifest latency, memory.
+3. Bank stores the workspace's own images, and CI pulls from it.
+4. Pull-through caching of Docker Hub.
+5. Benchmarks against [`distribution`](https://github.com/distribution/distribution) and [`zot`](https://github.com/project-zot/zot): blob throughput, manifest latency, memory.
 
 ## Caveat
 
