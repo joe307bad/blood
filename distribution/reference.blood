@@ -66,7 +66,10 @@ pub fn Reference.parse(name: str) -> Reference fails { Error } {
         let first: str = rest[..slash].clone()
         if first.contains(".") || first.contains(":") || first == "localhost" {
             rest = rest[slash + 1..].clone()
-            if !plain(first, ".:-") || first.starts_with(".") { fail .BadName { name: name.clone(), why: "bad registry" } }
+            let host: str = if index(first, ":") is .Some(c) { first[..c].clone() } else { first.clone() }
+            let port: str = if host.len() < first.len() { first[host.len() + 1..].clone() } else { "443" }
+            let port_ok = try { let n = std.num.parse_u64(port)?; n > 0 && n < 65536 } catch { _ => false }
+            if !plain(host, ".-") || host.starts_with(".") || !port_ok { fail .BadName { name: name.clone(), why: "bad registry" } }
             if first != "docker.io" { registry = first }
         }
     }
@@ -100,7 +103,7 @@ test "names resolve the way docker resolves them" {
 }
 
 test "names that could escape a directory or a URL are refused" {
-    for bad in ["", "../x", "a/../b", "A", "a b", "a@sha256:12", "a:b/c", "a//b", "a?x=1"] { assert (try Reference.parse(bad)).is_err() }
+    for bad in ["", "../x", "a/../b", "A", "a b", "a@sha256:12", "a:b/c", "a//b", "a?x=1", "h:/a", "h:99999/a", "h:1:2/a"] { assert (try Reference.parse(bad)).is_err() }
 }
 
 test "a bearer challenge gives up its parts" {

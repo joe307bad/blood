@@ -37,15 +37,24 @@ jobs:
           mkdir -p "$RUNNER_TEMP/blood" && tar -xzf "$f" -C "$RUNNER_TEMP/blood" && rm "$f"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - name: Build
-        run: blood pkg fetch && mkdir -p target && blood build plasma.probe.main -o target/plasma-probe
-      - name: Run and photograph
         run: |
-          sw_vers; mkdir -p shots
-          target/plasma-probe 2> shots/probe.log & pid=$!
-          sleep 6
-          screencapture -x shots/probe.png || true
-          kill $pid && echo "still running after 6s: good" || echo "it had already exited"
-          cat shots/probe.log
+          blood pkg fetch && mkdir -p target/bin shots
+          blood build garden.mac.main -o target/garden-mac
+          blood build garden.cli.main -o target/bin/garden
+          blood build plasma.window.main -o target/bin/plasma-window
+          sh plasma/bundle.sh target/garden-mac Garden dev.blood.garden target
+          echo "$PWD/target/bin" >> "$GITHUB_PATH"
+      - name: Photograph Garden, light and dark
+        run: |
+          garden import docs/records/*.json && garden list
+          for look in light dark; do
+            [ $look = dark ] && defaults write -g AppleInterfaceStyle Dark
+            plasma-window Garden open -n -a target/Garden.app; sleep 3
+            screencapture -x "shots/garden-mac-$look.png"; pkill -x Garden; sleep 1
+          done
+          defaults delete -g AppleInterfaceStyle
+      - name: Verify Plasma against Apple's own apps
+        run: GARDEN_INSTANCE=github-macos-26 garden run -f plasma/garden.toml --candidate "${GITHUB_SHA:0:7}" --json shots/plasma.json || echo "gate said no"
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: mac-shots, path: shots }
