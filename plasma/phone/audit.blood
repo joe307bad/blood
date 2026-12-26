@@ -62,6 +62,6 @@ pub fn audit(this: Obj) -> Vec<str> needs { Kit } {
         let inside = Kit.subviews(scroll)
         for i in 0..Kit.count(inside) { let v = Kit.at(inside, i); if Kit.is_kind(v, class(c"UIStackView")) { inspect(v, "", width, mut a) } }
     } else { inspect(page, "", width, mut a) }
-    if a.texts == 0 { a.problems.push("there was nothing to check") }
+    if a.texts == 0 { a.problems.push("there was nothing to check, ${Kit.count(Kit.roots(nav))} screens deep") }
     a.problems
 }
