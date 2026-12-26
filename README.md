@@ -108,7 +108,7 @@ Vessel, Marrow and Bank live in one Blood workspace and share packages. Each pac
 | `oci` | `[]` | OCI image and runtime spec types, digests, manifest and config parsing. Pure: it can't do I/O at all. |
 | `layer` | `[]` | Reads untrusted layer tarballs and returns a *plan* of file operations. It can't write a file, so a path-traversal bug in the parser can't escape the rootfs. A separate small applier with `.Fs` carries out the plan after checking it. |
 | `runtime` | `.Process`, `.Clock`, `.Fs` + `needs { Kernel }` | Container lifecycle and supervision, as an OCI runtime (`create`, `start`, `kill`, `delete`, `state`). |
-| `store` | `.Fs` | Content-addressed blob store plus metadata in `kv`. Shared by Vessel, Marrow and Bank. |
+| `store` | `.Fs` | Content-addressed blob store plus metadata in `kv`. Built first for Garden's run records, then shared by Vessel, Marrow and Bank. |
 | `distribution` | `.Net` | OCI Distribution API, defined once with `@derive(http.Api)` to get both the client (Vessel, Marrow) and the router (Bank). |
 
 #### Three ideas that come out of this
@@ -169,10 +169,13 @@ Each phase ends with something that works on its own and can be measured.
 - [ ] Benchmark engine: interleaved runs against baselines, with statistics that separate real regressions from noise
 - [ ] Built-in load generator with open-loop schedules, so slow responses can't hide in the results
 - [ ] Guardrails: a release is ready only when every guardrail holds; history, flaky-test detection, one-click replay of failures
+- [ ] The shared `store` package, and immutable run records recording what ran, the result, and where and how it ran
+- [ ] `garden.sync`: many Garden instances on different machines share run records with each other, with no central server required
 - [ ] Garden for macOS on Plasma
 - [ ] Plasma's iOS renderer, then the Garden iOS companion (status, notifications, approvals)
 - [ ] Every QA job runs in a container, except the Apple app builds and simulator tests
 - [ ] **Milestone:** Garden verifies its own releases and Plasma's
+- [ ] **Milestone:** two developer machines and a dedicated benchmark machine share results, and release gates count performance only from the benchmark machine
 - [ ] **Milestone:** a sample non-Blood product (a small online store with an API) verified end to end with guardrails, proving Garden isn't tied to this workspace
 - [ ] **Measure:** Garden passes `plasma.hig.audit` on Mac, iPhone and iPad
 
