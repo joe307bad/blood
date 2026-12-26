@@ -1,0 +1,2 @@
+/// `marrow-watch`: times a machine's boot from outside, by typing on its serial console.
+Package { name: "marrow.watch", src: ".", entry: "marrow.watch.main", caps: [.Clock, .Env, .Net, .Stdio] }

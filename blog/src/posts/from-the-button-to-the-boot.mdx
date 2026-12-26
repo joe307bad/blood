@@ -1,0 +1,93 @@
+import marrow from '../../../docs/records/marrow.json'
+import plasma from '../../../docs/records/plasma.json'
+import sync from '../../../docs/records/sync.json'
+import vessel from '../../../docs/records/vessel.json'
+
+export const title = 'From the button to the boot'
+export const date = '26 December 2026'
+
+This project asks one question at five levels of a computer: if you wrote it again today, in one language, and refused to ship anything slower than what it replaces, what would you get?
+
+So far: a toolkit for Mac and iPhone apps, an app that judges releases, a sync engine, a container runtime and a small operating system. All of it is written in [Blood](https://github.com/anomalyco/blood), a new systems language, and each part has a benchmark against the software it would replace.
+
+These are first versions. They win their benchmarks partly because they do less, and each section says what's missing.
+
+## Why Blood
+
+Two of its features shaped everything here.
+
+A package declares what it may touch. The code that parses a container image from a stranger has the list `[]`, so the compiler refuses to build it if it opens a file. Only one package may call the Linux kernel.
+
+Some values must be used exactly once. A running container is one of them, so code that forgets to clean one up doesn't compile.
+
+## Plasma: a button that can't break the guidelines
+
+Apple's Human Interface Guidelines are usually a document you read and then forget. Plasma turns some of them into types. There is no way to write a colour as red, green and blue, only as "label" or "accent". An icon button without a name for VoiceOver is a compile error, and so is a screen with two primary actions.
+
+<Shot src="garden-mac-dark.png" alt="Garden for Mac in dark mode, with a glass sidebar listing products and bar charts of launch time and memory">Garden for Mac. The sidebar, toolbar and glass are Apple's own controls.</Shot>
+
+Blood calls AppKit and UIKit directly, so there is no Swift in the app. The same screens run on iPhone:
+
+<Shot narrow src="garden-phone-light.png" alt="Garden on iPhone, showing that Sync is ready to release, with bars for each benchmark">Garden on a simulated iPhone.</Shot>
+
+<Bars record={plasma} benchmark="launch to window" title="Launch to window" />
+<Bars record={plasma} benchmark="memory" title="Memory" />
+
+Apple's apps do far more than this one. What the chart shows is that the toolkit costs little.
+
+## Garden: the one who says no
+
+Garden is the app in those pictures. It takes a file that describes a product: what must work, what to measure, whom to measure against and which limits hold. It runs everything, takes turns between the contenders so that a busy moment hurts them equally, and answers with one line: ready to release, or not.
+
+It has said no to us. Our first Plasma launch benchmark was 12% faster than TextEdit's, but with 15 samples that could have been luck. Garden called it "unsure" and refused the release until 30 samples settled it.
+
+## Sync: everyone's results, offline first
+
+Each developer runs their own Garden, which works without a network. Sync, a port of [PowerSync](https://www.powersync.com), brings the results together through Postgres when there is one.
+
+<Shot src="garden-mac-sync.png" alt="Garden for Mac showing Sync's benchmarks against PowerSync">Sync measured against the official PowerSync service.</Shot>
+
+<Bars record={sync} benchmark="first copy" title="A new device copies 100,000 rows" />
+<Bars record={sync} benchmark="a change reaches 100 clients" title="A commit reaches 100 clients" />
+
+A gap that wide deserves suspicion, so we checked with `curl` that both services really send all 100,000 rows. They do. The difference is a trade: Sync keeps the data in memory, ready to send, while PowerSync keeps it on disk. PowerSync survives a restart without starting over and can hold more than fits in memory. Sync can't yet.
+
+## Vessel: containers without a daemon
+
+`docker run` talks to a daemon, which talks to another, which starts a helper, which starts `runc`. Vessel is one program that does the work and exits.
+
+<Shot src="vessel.png" alt="A terminal in which Vessel pulls Alpine, runs it, and a container is refused writing and mounting">Pulling an image, running it, and two things a container isn't allowed to do.</Shot>
+
+<Bars record={vessel} benchmark="run --rm" title="Run a container and remove it" />
+<Bars record={vessel} benchmark="oci run" title="The low-level runtime alone" />
+<Bars record={vessel} benchmark="memory for 10 containers" title="Memory for 10 containers" />
+
+Docker does more in that time, including logs, an API and a stricter filter on what programs may ask of the kernel.
+
+The part we like best is the kernel we made up. Vessel can run on a simulated one, where a test makes every kernel call of a container's launch fail, one after the other. Whichever fails, nothing may be left behind, and if any part of the sandbox failed, the program must not start. On its first run this found a leak we had missed.
+
+## Marrow: an operating system that is only containers
+
+[BurmillaOS](https://burmillaos.org) had a lovely idea: an operating system where every service is a container. It boots one Docker to run the system and a second one for you. Marrow keeps the idea and drops both. The kernel starts a single Blood program, which contains Vessel's runtime and starts each service itself.
+
+<Shot src="marrow.png" alt="Marrow's console, listing its few processes, its network address and its memory">Marrow's own screen: a shell, two services, an address and the right time.</Shot>
+
+<Bars record={marrow} benchmark="boot to containers" title="Power-on until containers can run" />
+<Bars record={marrow} benchmark="idle memory" title="Memory in use when idle" />
+
+Both boot the same kernel in the same virtual machine, and BurmillaOS is timed on its second boot, after it has set itself up. Memory here is everything a program can't have, which is stricter than the "used" column in the picture. BurmillaOS also does more: SSH, device management, logs and a real installer. Marrow has a console, a network and a clock.
+
+## Check it yourself
+
+Every chart on this page is drawn from the record that Garden wrote, and the records are in the repository next to the commands that made them:
+
+```sh
+sh vessel/bench.sh
+sh sync/bench.sh
+sh marrow/bench.sh
+garden run -f plasma/garden.toml   # on a Mac
+```
+
+Please don't put any of this in production. Blood is pre-alpha, its cryptography is unaudited, and Vessel passes 17 of the 58 container runtime tests, with 20 skipped. That is on par with its rivals in the same setup and nowhere near done.
+
+Next: an iPhone app that syncs, a stricter sandbox, and storage that survives a restart.

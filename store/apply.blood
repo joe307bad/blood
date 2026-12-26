@@ -1,0 +1,140 @@
+/// Turns `layer.Op`s into files beneath one directory. Parents are opened with
+/// `RESOLVE_IN_ROOT`, so a link planted by an earlier entry can't lead outside, and the last
+/// part of a path is never followed.
+namespace store
+
+@derive(Eq, Show)
+pub struct Error { pub step: str, pub subject: str = "", pub reason: str }
+pub fn Error.text(e: Error) -> str { if e.subject == "" { "${e.step}: ${e.reason}" } else { "${e.step} ${e.subject}: ${e.reason}" } }
+fn at(step: str, subject: str, e: std.os.Errno) -> Error { Error { step: step.clone(), subject: subject.clone(), reason: e.message() } }
+
+/// Unpacks one layer. `finish` or `abandon` closes its descriptors.
+pub linear struct Applier { root: i32, parent: i32, parent_path: str, file: i32, owner: layer.Owner, name: str, dirs: Vec<(str, i64)> }
+
+pub fn Applier.new(dir: str) -> Applier needs { sys.Kernel } fails { Error } {
+    let root = sys.Kernel.open(sys.AT_FDCWD, dir, sys.O_PATH | sys.O_DIRECTORY | sys.O_CLOEXEC, 0) catch { e => fail at("open", dir, e) }
+    Applier { root, parent: -1, parent_path: "", file: -1, owner: layer.Owner {}, name: "", dirs: [] }
+}
+
+pub fn Applier.abandon(move a: Applier) needs { sys.Kernel } {
+    match a { Applier { root, parent, file, .. } => {
+        if file >= 0 { sys.Kernel.close(file) }
+        if parent >= 0 { sys.Kernel.close(parent) }
+        sys.Kernel.close(root)
+    } }
+}
+
+fn base_of(path: str) -> str { let dir = std.path.parent(path) ?? ""; if dir == "" { path.clone() } else { path[dir.len() + 1..].clone() } }
+
+fn open_dir(root: i32, path: str) -> i32 needs { sys.Kernel } fails { std.os.Errno } {
+    sys.Kernel.open_in(root, if path == "" { "." } else { path }, sys.O_PATH | sys.O_DIRECTORY | sys.O_CLOEXEC, 0, sys.RESOLVE_IN_ROOT)?
+}
+
+/// Opens `path`'s directory, making missing ones: tar entries may come before their parents.
+fn Applier.enter(mut a: Applier, dir: str) -> i32 needs { sys.Kernel } fails { Error } {
+    if a.parent >= 0 && a.parent_path == dir { return a.parent }
+    let fd = try { open_dir(a.root, dir)? } catch {
+        std.os.Errno { code } if code == sys.ENOENT && dir != "" => {
+            let above = a.enter(std.path.parent(dir) ?? "")?
+            sys.Kernel.mkdir(above, base_of(dir), 0o755) catch { e => fail at("mkdir", dir, e) }
+            open_dir(a.root, dir) catch { e => fail at("open", dir, e) }
+        }
+        e => fail at("open", dir, e)
+    }
+    if a.parent >= 0 { sys.Kernel.close(a.parent) }
+    a.parent = fd
+    a.parent_path = dir.clone()
+    fd
+}
+
+/// Removes whatever a later entry of the same layer replaces.
+fn clear(dir: i32, name: str) needs { sys.Kernel } {
+    sys.Kernel.unlink(dir, name, 0) ?? ()
+}
+
+fn own(dir: i32, name: str, o: layer.Owner) needs { sys.Kernel } fails { std.os.Errno } {
+    // New files already belong to root. Ownership goes first: changing it drops setuid bits.
+    if o.uid != 0 || o.gid != 0 { sys.Kernel.chown(dir, name, o.uid, o.gid, sys.AT_SYMLINK_NOFOLLOW)? }
+}
+
+pub fn Applier.apply(mut a: Applier, op: layer.Op, data: [u8]) needs { sys.Kernel } fails { Error } {
+    match op {
+        .Data { .. } => sys.write_all(a.file, data) catch { e => fail at("write", a.name, e) }
+        .EndFile => {
+            let (fd, o) = (a.file, a.owner)
+            a.file = -1
+            sys.Kernel.close(fd)
+            sys.Kernel.set_mtime(a.parent, a.name, o.mtime) catch { e => fail at("set the time of", a.name, e) }
+        }
+        .File { path, owner, .. } => {
+            let dir = a.enter(std.path.parent(path) ?? "")?
+            let name = base_of(path)
+            let flags = sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL | sys.O_NOFOLLOW | sys.O_CLOEXEC
+            let fd = try { sys.Kernel.open(dir, name, flags, 0o600)? } catch {
+                std.os.Errno { code } if code == sys.EEXIST => { clear(dir, name); sys.Kernel.open(dir, name, flags, 0o600) catch { e => fail at("create", path, e) } }
+                e => fail at("create", path, e)
+            }
+            a.file = fd
+            a.name = name.clone()
+            a.owner = owner
+            own(dir, name, owner) catch { e => fail at("chown", path, e) }
+            sys.Kernel.fchmod(fd, owner.mode) catch { e => fail at("chmod", path, e) }
+        }
+        .Dir { path, owner } => {
+            if path == "" { return }
+            let dir = a.enter(std.path.parent(path) ?? "")?
+            let name = base_of(path)
+            try { sys.Kernel.mkdir(dir, name, 0o755)? } catch {
+                std.os.Errno { code } if code == sys.EEXIST => {
+                    let s = sys.Kernel.stat(dir, name, sys.AT_SYMLINK_NOFOLLOW) catch { e => fail at("stat", path, e) }
+                    if !s.is_dir() { clear(dir, name); sys.Kernel.mkdir(dir, name, 0o755) catch { e => fail at("mkdir", path, e) } }
+                }
+                e => fail at("mkdir", path, e)
+            }
+            own(dir, name, owner) catch { e => fail at("chown", path, e) }
+            sys.Kernel.chmod(dir, name, owner.mode) catch { e => fail at("chmod", path, e) }
+            a.dirs.push((path.clone(), owner.mtime))
+        }
+        .Symlink { path, target, owner } => {
+            let dir = a.enter(std.path.parent(path) ?? "")?
+            let name = base_of(path)
+            try { sys.Kernel.symlink(target, dir, name)? } catch {
+                std.os.Errno { code } if code == sys.EEXIST => { clear(dir, name); sys.Kernel.symlink(target, dir, name) catch { e => fail at("symlink", path, e) } }
+                e => fail at("symlink", path, e)
+            }
+            own(dir, name, owner) catch { e => fail at("chown", path, e) }
+            sys.Kernel.set_mtime(dir, name, owner.mtime) catch { e => fail at("set the time of", path, e) }
+        }
+        .Hardlink { path, target } => {
+            let from = open_dir(a.root, std.path.parent(target) ?? "") catch { e => fail at("open", target, e) }
+            defer sys.Kernel.close(from)
+            let dir = a.enter(std.path.parent(path) ?? "")?
+            clear(dir, base_of(path))
+            sys.Kernel.hardlink(from, base_of(target), dir, base_of(path)) catch { e => fail at("link", path, e) }
+        }
+        .Whiteout { path } => {
+            // Overlayfs hides a lower file behind a 0:0 character device.
+            let dir = a.enter(std.path.parent(path) ?? "")?
+            clear(dir, base_of(path))
+            sys.Kernel.mknod(dir, base_of(path), sys.S_IFCHR, 0) catch { e => fail at("whiteout", path, e) }
+        }
+        .Opaque { path } => {
+            let _ = a.enter(path)?
+            let fd = sys.Kernel.open_in(a.root, if path == "" { "." } else { path }, sys.O_RDONLY | sys.O_DIRECTORY | sys.O_CLOEXEC, 0, sys.RESOLVE_IN_ROOT) catch { e => fail at("open", path, e) }
+            defer sys.Kernel.close(fd)
+            sys.Kernel.set_xattr(fd, "trusted.overlay.opaque", b"y") catch { e => fail at("mark opaque", path, e) }
+        }
+    }
+}
+
+/// Sets directory times last, since adding files changes them, and closes everything.
+pub fn Applier.finish(move a: Applier) needs { sys.Kernel } fails { Error } {
+    let i = a.dirs.len()
+    while i > 0 {
+        i -= 1
+        let (path, when) = a.dirs[i].clone()
+        let dir = a.enter(std.path.parent(path) ?? "") catch { e => { a.abandon(); fail e } }
+        sys.Kernel.set_mtime(dir, base_of(path), when) ?? ()
+    }
+    a.abandon()
+}

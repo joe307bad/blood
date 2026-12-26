@@ -1,0 +1,70 @@
+/// The PowerSync streaming protocol: newline-delimited JSON, operation ids as text.
+namespace sync.core
+
+@derive(std.Json)
+pub struct BucketRequest { pub name: str, pub after: str }
+
+@derive(std.Json)
+pub struct StreamRequest {
+    pub buckets: Vec<BucketRequest> = []
+    pub parameters: Map<str, std.json.Value> = Map.new()
+    pub client_id: str = ""
+    pub raw_data: bool = false
+    pub include_checksum: bool = true
+}
+
+/// A row's checksum: the first four bytes of a SHA-256, little endian, as PowerSync defines it.
+pub fn put_checksum(kind: str, id: str, data: str) -> u32 {
+    let h = std.crypto.Sha256.new()
+    h.update("put.$kind.$id.")
+    h.update(data)
+    first_word(h.finish())
+}
+pub fn remove_checksum(key: str) -> u32 {
+    let h = std.crypto.Sha256.new()
+    h.update("delete.")
+    h.update(key)
+    first_word(h.finish())
+}
+fn first_word(d: [u8; 32]) -> u32 { d[0].to_u32() | d[1].to_u32() << 8 | d[2].to_u32() << 16 | d[3].to_u32() << 24 }
+
+/// Checksums of a set of operations add up, whatever their order.
+@overflow(wrap)
+pub fn add(a: u32, b: u32) -> u32 { a + b }
+
+pub fn push_string(mut out: std.bytes.Bytes, text: str) { out.push_bytes(std.json.encode(text)) }
+
+/// One operation as a client reads it.
+pub fn push_op(mut out: std.bytes.Bytes, id: u64, kind: str, row: str, key: str, data: Option<str>, checksum: u32) {
+    out.push_bytes("{\"op_id\":\"$id\",\"op\":\"${if data is .None { "REMOVE" } else { "PUT" }}\",\"object_type\":")
+    push_string(mut out, kind)
+    out.push_bytes(",\"object_id\":")
+    push_string(mut out, row)
+    out.push_bytes(",\"checksum\":$checksum,\"subkey\":")
+    push_string(mut out, key)
+    out.push_bytes(",\"data\":")
+    match data { .Some(d) => push_string(mut out, d), .None => out.push_bytes("null") }
+    out.push_byte(125)
+}
+
+/// Lines the client reads.
+@derive(std.Json)
+pub struct Line {
+    pub checkpoint: Option<Checkpoint> = .None
+    pub checkpoint_diff: Option<CheckpointDiff> = .None
+    pub data: Option<Data> = .None
+    pub checkpoint_complete: Option<Complete> = .None
+    pub token_expires_in: Option<i64> = .None
+}
+@derive(std.Json)
+pub struct Checkpoint { pub last_op_id: str, pub write_checkpoint: Option<str> = .None, pub buckets: Vec<BucketState> = [] }
+@derive(std.Json)
+pub struct CheckpointDiff { pub last_op_id: str, pub write_checkpoint: Option<str> = .None, pub updated_buckets: Vec<BucketState> = [], pub removed_buckets: Vec<str> = [] }
+@derive(std.Json)
+pub struct BucketState { pub bucket: str, pub checksum: i64, pub count: i64 = 0, pub priority: i64 = 3 }
+@derive(std.Json)
+pub struct Data { pub bucket: str, pub data: Vec<Op> = [], pub has_more: bool = false, pub next_after: str = "0" }
+@derive(std.Json)
+pub struct Op { pub op_id: str, pub op: str, pub object_type: Option<str> = .None, pub object_id: Option<str> = .None, pub checksum: i64 = 0, pub subkey: Option<str> = .None, pub data: Option<str> = .None }
+@derive(std.Json)
+pub struct Complete { pub last_op_id: str }

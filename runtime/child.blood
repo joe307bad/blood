@@ -1,0 +1,215 @@
+/// The container's first process, from `clone3` to `exec`. It is born in its namespaces and its
+/// cgroup, builds the file tree, gives up its privileges and becomes the program.
+namespace runtime
+
+/// Descriptors the child inherits. `-1` means unused.
+@derive(Copy)
+pub struct Wires {
+    /// Failures go up this pipe. A successful `exec` closes it, which is how the parent knows.
+    report: i32 = -1
+    /// The parent closes its end of this one when id maps and runtime hooks are done.
+    go: i32 = -1
+    /// An `O_PATH` descriptor of the start fifo: `create` waits there for `start`.
+    gate: i32 = -1
+    /// Where the pty master goes.
+    console: i32 = -1
+    own_tty: bool = false
+}
+
+pub const READY: u8 = 1
+
+fn namespace_bit(kind: str) -> u64 fails { Error } {
+    match kind {
+        "pid" => sys.CLONE_NEWPID
+        "network" => sys.CLONE_NEWNET
+        "ipc" => sys.CLONE_NEWIPC
+        "uts" => sys.CLONE_NEWUTS
+        "mount" => sys.CLONE_NEWNS
+        "cgroup" => sys.CLONE_NEWCGROUP
+        "user" => sys.CLONE_NEWUSER
+        "time" => sys.CLONE_NEWTIME
+        _ => fail bad("namespace", kind, "unknown type")
+    }
+}
+
+/// The namespaces to create, as `clone3` flags. Joined ones (with a path) are left out.
+pub fn new_namespaces(l: oci.Linux) -> u64 fails { Error } {
+    let bits: u64 = 0
+    for n in l.namespaces {
+        let bit = namespace_bit(n.kind)?
+        if n.path == "" { bits |= bit }
+    }
+    bits
+}
+
+fn loopback_up() needs { sys.Kernel } fails { Error } {
+    let s = sys.Kernel.socket(2, 2, 0) catch { e => fail at("loopback", "", e) }
+    defer sys.Kernel.close(s)
+    // struct ifreq { char name[16]; short flags; ... }: IFF_UP | IFF_RUNNING
+    let request = std.bytes.Bytes.with_capacity(40)
+    request.push_str("lo")
+    request.resize(40, 0)
+    request.put_u16_le(16, 0x41)
+    sys.Kernel.ioctl_buf(s, 0x8914, mut request) catch { e => fail at("loopback", "", e) }
+}
+
+fn join_namespaces(l: oci.Linux) needs { sys.Kernel } fails { Error } {
+    for n in l.namespaces {
+        if n.path == "" || n.kind == "pid" { continue }
+        let bit = namespace_bit(n.kind)?
+        let fd = sys.Kernel.open(sys.AT_FDCWD, n.path, sys.O_RDONLY | sys.O_CLOEXEC, 0) catch { e => fail at("open namespace", n.path, e) }
+        defer sys.Kernel.close(fd)
+        sys.Kernel.setns(fd, bit) catch { e => fail at("join namespace", n.path, e) }
+    }
+}
+
+/// Mounts, devices and `pivot_root`. On return the old root is gone.
+fn enter_rootfs(c: oci.Config, l: oci.Linux, root: oci.Root, bundle: str, flags: u64, wires: Wires, state: str) needs { sys.Kernel } fails { Error } {
+    let rootfs = if root.path.starts_with("/") { root.path.clone() } else { "$bundle/${root.path}" }
+    let spread = oci.propagation_flag(l.rootfs_propagation)
+    // Nothing mounted in here may travel back to the host.
+    let first = if spread & (sys.MS_SHARED | sys.MS_SLAVE) != 0 { sys.MS_SLAVE | sys.MS_REC } else { sys.MS_PRIVATE | sys.MS_REC }
+    mounted("", "/", "", first, "", "/")?
+    mounted(rootfs, rootfs, "", sys.MS_BIND | sys.MS_REC, "", "rootfs")?
+    let top = sys.Kernel.open(sys.AT_FDCWD, rootfs, sys.O_PATH | sys.O_DIRECTORY | sys.O_CLOEXEC, 0) catch { e => fail at("open rootfs", rootfs, e) }
+    defer sys.Kernel.close(top)
+    let user_ns = flags & sys.CLONE_NEWUSER != 0
+    let cgroup_ns = flags & sys.CLONE_NEWCGROUP != 0
+    let has_dev = false
+    for m in c.mounts {
+        mount_one(top, m, cgroup_ns)?
+        if m.destination == "/dev" && !oci.MountPlan.from_options(m.options).is_bind() { has_dev = true }
+    }
+    if has_dev || l.devices.len() > 0 { make_devices(top, l.devices, user_ns)? }
+    if c.hooks is .Some(h) { run_hooks(h.create_container, state)? }
+    sys.Kernel.fchdir(top) catch { e => fail at("enter rootfs", rootfs, e) }
+    // The old root lands on top of the new one, and detaching it leaves only the new one.
+    sys.Kernel.pivot_root(".", ".") catch { e => fail at("pivot_root", rootfs, e) }
+    sys.Kernel.umount(".", sys.MNT_DETACH) catch { e => fail at("detach the old root", "", e) }
+    sys.Kernel.chdir("/") catch { e => fail at("chdir", "/", e) }
+    if spread != 0 { mounted("", "/", "", spread, "", "/")? }
+}
+
+/// Opens a pty in the container, makes it the standard streams and sends its master away.
+fn open_console(p: oci.Process, socket: i32) needs { sys.Kernel } fails { Error } {
+    let master = sys.Kernel.open(sys.AT_FDCWD, "/dev/pts/ptmx", sys.O_RDWR | sys.O_NOCTTY | sys.O_CLOEXEC, 0) catch { e => fail at("open pty", "/dev/pts/ptmx", e) }
+    defer sys.Kernel.close(master)
+    let word = std.bytes.Bytes.zeroed(4)
+    sys.Kernel.ioctl_buf(master, sys.TIOCSPTLCK, mut word) catch { e => fail at("unlock pty", "", e) }
+    let end = sys.Kernel.ioctl(master, sys.TIOCGPTPEER, sys.O_RDWR | sys.O_NOCTTY) catch { e => fail at("open pty", "", e) }
+    if p.console_size is .Some(size) {
+        let ws = std.bytes.Bytes.zeroed(8)
+        ws.put_u16_le(0, size.height.to_u16())
+        ws.put_u16_le(2, size.width.to_u16())
+        sys.Kernel.ioctl_buf(master, sys.TIOCSWINSZ, mut ws) catch { e => fail at("size pty", "", e) }
+    }
+    sys.Kernel.send_fd(socket, master, "/dev/ptmx") catch { e => fail at("send pty", "", e) }
+    let _ = sys.Kernel.ioctl(end, sys.TIOCSCTTY, 0) catch { e => fail at("controlling terminal", "", e) }
+    for fd in 0..3u64 { sys.Kernel.dup_to(end, fd.to_i32()) catch { e => fail at("attach pty", "", e) } }
+    if end > 2 { sys.Kernel.close(end) }
+}
+
+/// Limits, identity, capabilities and the syscall filter, in the order that keeps each possible.
+fn drop_privileges(p: oci.Process, own: Privileges) needs { sys.Kernel } fails { Error } {
+    for r in own.limits { sys.Kernel.set_rlimit(r.resource, r.soft, r.hard) catch { e => fail at("set limit", "${r.resource}", e) } }
+    // Without no_new_privs, loading a filter takes CAP_SYS_ADMIN: load it before dropping that.
+    if !p.no_new_privileges { if own.filter is .Some(code) { install(code, own.filter_flags)? } }
+    if own.capabilities is .Some(c) {
+        for bit in 0..oci.LAST_CAPABILITY + 1 {
+            if c.bounding & (1 << bit) != 0 { continue }
+            try { let _ = sys.Kernel.prctl(sys.PR_CAPBSET_DROP, bit, 0)? } catch {
+                std.os.Errno { code } if code == sys.EINVAL => { break }
+                e => fail at("drop capability", "$bit", e)
+            }
+        }
+        let _ = sys.Kernel.prctl(sys.PR_SET_KEEPCAPS, 1, 0) catch { e => fail at("keep capabilities", "", e) }
+    }
+    if p.user.umask is .Some(m) { let _ = sys.Kernel.umask(m) }
+    sys.Kernel.set_user(p.user.uid, p.user.gid, p.user.additional_gids) catch { e => fail at("set user", "${p.user.uid}:${p.user.gid}", e) }
+    if own.capabilities is .Some(c) {
+        sys.Kernel.capset(c.effective, c.permitted, c.inheritable) catch { e => fail at("set capabilities", "", e) }
+        for bit in 0..oci.LAST_CAPABILITY + 1 {
+            if c.ambient & (1 << bit) == 0 { continue }
+            let _ = sys.Kernel.prctl(sys.PR_CAP_AMBIENT, sys.PR_CAP_AMBIENT_RAISE, bit) catch { e => fail at("raise ambient capability", "$bit", e) }
+        }
+    }
+    if p.no_new_privileges {
+        let _ = sys.Kernel.prctl(sys.PR_SET_NO_NEW_PRIVS, 1, 0) catch { e => fail at("no_new_privs", "", e) }
+        if own.filter is .Some(code) { install(code, own.filter_flags)? }
+    }
+}
+
+fn install(program: std.bytes.Bytes, flags: u64) needs { sys.Kernel } fails { Error } {
+    sys.Kernel.seccomp(program, flags) catch { e => fail at("seccomp", "", e) }
+}
+
+/// Becomes `p.args`, looking a bare name up in the container's `PATH`. Returns only by failing.
+fn become(p: oci.Process) needs { sys.Kernel } fails { Error } {
+    if p.args.is_empty() { fail bad("exec", "", "the config has no process") }
+    let name = p.args[0].clone()
+    if name.contains("/") { sys.Kernel.exec(name, p.args, p.env) catch { e => fail at("exec", name, e) } }
+    let path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    for e in p.env { if e.starts_with("PATH=") { path = e[5..].clone() } }
+    let worst = std.os.Errno { code: sys.ENOENT }
+    for dir in path.split(":") {
+        try { sys.Kernel.exec("${if dir == "" { "." } else { dir.clone() }}/$name", p.args, p.env)? } catch {
+            std.os.Errno { code } if code == sys.ENOENT || code == sys.ENOTDIR => { continue }
+            e => { worst = e }
+        }
+    }
+    fail at("exec", name, worst)
+}
+
+fn wait_for_close(fd: i32) needs { sys.Kernel } fails { Error } {
+    let seen = std.bytes.Bytes.new()
+    let _ = sys.Kernel.read(fd, mut seen, 1) catch { e => fail at("wait for the runtime", "", e) }
+    if seen.len() == 0 { fail bad("wait for the runtime", "", "it went away") }
+}
+
+/// The whole child side. Returns only by failing.
+pub fn child(c: oci.Config, l: oci.Linux, p: oci.Process, own: Privileges, bundle: str, flags: u64, wires: Wires, state: str) needs { sys.Kernel } fails { Error } {
+    // `run` blocks signals to read them from a descriptor; the program must not inherit that.
+    sys.Kernel.unblock_signals() catch { e => fail at("signals", "", e) }
+    // Opened while the host's /proc is still in sight: the container may not have one.
+    let own_fds = if wires.gate >= 0 { sys.Kernel.open(sys.AT_FDCWD, "/proc/self/fd", sys.O_PATH | sys.O_DIRECTORY | sys.O_CLOEXEC, 0) catch { e => fail at("open", "/proc/self/fd", e) } } else { -1 }
+    if wires.go >= 0 { wait_for_close(wires.go)? }
+    if flags & sys.CLONE_NEWUSER != 0 { sys.Kernel.set_user(0, 0, []) catch { e => fail at("become root", "", e) } }
+    sys.Kernel.setsid() catch { e => fail at("setsid", "", e) }
+    if wires.own_tty { let _ = sys.Kernel.ioctl(0, sys.TIOCSCTTY, 1) catch { e => fail at("take the terminal", "", e) } }
+    join_namespaces(l)?
+    // Made here and not by clone3, so the namespace's root is the cgroup we were born into.
+    if flags & sys.CLONE_NEWCGROUP != 0 { sys.Kernel.unshare(sys.CLONE_NEWCGROUP) catch { e => fail at("cgroup namespace", "", e) } }
+    if flags & sys.CLONE_NEWNET != 0 { loopback_up()? }
+    if p.oom_score_adj is .Some(v) { sys.write_control("/proc/self/oom_score_adj", "$v") catch { e => fail at("oom_score_adj", "$v", e) } }
+    let read_only = false
+    if c.root is .Some(root) {
+        read_only = root.readonly
+        if flags & sys.CLONE_NEWNS != 0 { enter_rootfs(c, l, root, bundle, flags, wires, state)? }
+        else { sys.Kernel.chroot(if root.path.starts_with("/") { root.path.clone() } else { "$bundle/${root.path}" }) catch { e => fail at("chroot", root.path, e) } }
+    }
+    if c.hostname != "" { sys.Kernel.set_hostname(c.hostname) catch { e => fail at("hostname", c.hostname, e) } }
+    if c.domainname != "" { sys.Kernel.set_domainname(c.domainname) catch { e => fail at("domainname", c.domainname, e) } }
+    for key in l.sysctl.keys_view() {
+        let file = "/proc/sys/${key.replace(".", "/")}"
+        sys.write_control(file, l.sysctl.lookup(key) ?? "") catch { e => fail at("sysctl", key, e) }
+    }
+    if p.terminal { open_console(p, wires.console)? }
+    if flags & sys.CLONE_NEWNS != 0 {
+        for path in l.readonly_paths { make_read_only(path)? }
+        for path in l.masked_paths { mask(path)? }
+        if read_only { remount_read_only("/")? }
+    }
+    sys.Kernel.chdir(p.cwd) catch { e => fail at("chdir", p.cwd, e) }
+    if wires.gate >= 0 {
+        let _ = sys.Kernel.write(wires.report, [READY]) catch { e => fail at("report", "", e) }
+        // Opening the fifo to write blocks until `start` opens it to read.
+        let gate = sys.Kernel.open(own_fds, "${wires.gate}", sys.O_WRONLY | sys.O_CLOEXEC, 0) catch { e => fail at("wait for start", "", e) }
+        let _ = sys.Kernel.write(gate, [READY]) catch { e => fail at("wait for start", "", e) }
+        sys.Kernel.close(gate)
+    }
+    if c.hooks is .Some(h) { run_hooks(h.start_container, state)? }
+    // Anything else we inherited closes at exec.
+    sys.Kernel.close_from(3, true) catch { e => fail at("close descriptors", "", e) }
+    drop_privileges(p, own)?
+    become(p)?
+}

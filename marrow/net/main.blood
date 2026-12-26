@@ -1,0 +1,185 @@
+namespace marrow.net
+
+const USAGE: str = """
+usage: marrow-net up        bring the network up: an address by DHCP, a route, name servers
+       marrow-net keep      renew the address before it runs out
+       marrow-net time HOST set the clock from an NTP server, now and every hour
+"""
+
+/// Where the answer goes; other services mount this folder to read `resolv.conf`.
+const DIR: str = "/run/net"
+
+@derive(Eq, Show)
+struct Stop { why: str }
+
+fn at(step: str, e: std.os.Errno) -> Stop { Stop { why: "$step: error ${e.code}" } }
+
+/// `struct sockaddr_in`
+fn inet(address: u32, port: u16) -> std.bytes.Bytes {
+    let a = std.bytes.Bytes.with_capacity(16)
+    a.push_u16_le(2)
+    a.push_u16_be(port)
+    a.push_u32_be(address)
+    a.push_u64_le(0)
+    a
+}
+
+/// `struct ifreq` for `card`
+fn request(card: str) -> std.bytes.Bytes { let r = std.bytes.Bytes.with_capacity(40); r.push_str(card); r.resize(40, 0); r }
+
+fn udp(card: str) -> i32 needs { sys.Kernel } fails { std.os.Errno } {
+    let s = sys.Kernel.socket(2, 2, 0)?
+    errdefer sys.Kernel.close(s)
+    // SO_REUSEADDR, SO_BROADCAST, SO_BINDTODEVICE
+    sys.Kernel.set_option(s, 1, 2, [1u8, 0, 0, 0])?
+    sys.Kernel.set_option(s, 1, 6, [1u8, 0, 0, 0])?
+    if card != "" { sys.Kernel.set_option(s, 1, 25, card)? }
+    s
+}
+
+/// The first network card that isn't the loopback.
+fn find_card() -> str needs { sys.Kernel } fails { Stop } {
+    let all = sys.list_dir("/sys/class/net") catch { e => fail at("list network cards", e) }
+    all.sort()
+    for name in all { if name != "lo" && sys.exists("/sys/class/net/$name/device") { return name.clone() } }
+    fail Stop { why: "no network card" }
+}
+
+fn set_up(s: i32, card: str) needs { sys.Kernel } fails { std.os.Errno } {
+    let r = request(card)
+    r.put_u16_le(16, 0x41)
+    sys.Kernel.ioctl_buf(s, 0x8914, mut r)?
+}
+
+fn set_address(s: i32, card: str, op: u64, address: u32) needs { sys.Kernel } fails { std.os.Errno } {
+    let r = request(card)
+    let a = inet(address, 0)
+    for i in 0..16 { r.set(16 + i, a.view_of()[i]) }
+    sys.Kernel.ioctl_buf(s, op, mut r)?
+}
+
+/// Asks until a server hands out an address, or a minute has passed.
+fn lease(card: str, wanted: u32) -> Offer needs { sys.Kernel, std.sys.Clock, std.sys.Random } fails { Stop } {
+    let hear = udp(card) catch { e => fail at("open a socket", e) }
+    defer sys.Kernel.close(hear)
+    let say = udp(card) catch { e => fail at("open a socket", e) }
+    defer sys.Kernel.close(say)
+    sys.Kernel.bind(hear, inet(0, 68)) catch { e => fail at("listen for DHCP", e) }
+    sys.Kernel.bind(say, inet(0, 68)) catch { e => fail at("listen for DHCP", e) }
+    sys.Kernel.connect(say, inet(0xffffffff, 67)) catch { e => fail at("reach DHCP servers", e) }
+    let info = request(card)
+    sys.Kernel.ioctl_buf(say, 0x8927, mut info) catch { e => fail at("read the card's address", e) }
+    let dice = std.sys.Random.bytes(4) catch { _ => fail Stop { why: "no randomness" } }
+    let id = std.bytes.load_u32_le(dice, 0)
+    let from = std.sys.Clock.now()
+    let wait_ms: i32 = 250
+    let have = Offer { kind: 0, address: wanted }
+    while std.sys.Clock.now() - from < 60_000_000_000 {
+        let kind = if have.address == 0 { DISCOVER } else { REQUEST }
+        // The link may still be coming up: a failed send is tried again like a lost one.
+        sys.write_all(say, question(kind, id, info.view_of()[18..24], have.address, have.server)) ?? ()
+        let until = std.sys.Clock.now() + wait_ms.to_u64() * 1_000_000
+        while std.sys.Clock.now() < until {
+            let left = ((until - std.sys.Clock.now()) / 1_000_000).to_i32() + 1
+            let fds: Vec<sys.PollFd> = [sys.PollFd { fd: hear, events: sys.POLLIN }]
+            if (sys.Kernel.poll(mut fds, left) ?? 0) == 0 { break }
+            let got = std.bytes.Bytes.with_capacity(1500)
+            let _ = sys.Kernel.read(hear, mut got, 1500) ?? 0
+            let o = answer(got, id) ?? continue
+            if o.kind == ACK && kind == REQUEST { return o }
+            if o.kind == NAK { have = Offer { kind: 0, address: 0 }; break }
+            if o.kind == OFFER && kind == DISCOVER { have = o; break }
+        }
+        // An offer is taken up at once; silence is met with more patience each time.
+        if have.kind != OFFER || kind == REQUEST { wait_ms = std.num.min(wait_ms * 2, 8000) }
+    }
+    fail Stop { why: "no DHCP server answered" }
+}
+
+fn use_it(card: str, o: Offer) needs { sys.Kernel, std.sys.Stdio } fails { Stop } {
+    let s = sys.Kernel.socket(2, 2, 0) catch { e => fail at("open a socket", e) }
+    defer sys.Kernel.close(s)
+    set_address(s, card, 0x8916, o.address) catch { e => fail at("set the address", e) }
+    if o.mask != 0 { set_address(s, card, 0x891c, o.mask) catch { e => fail at("set the mask", e) } }
+    if o.router != 0 {
+        // struct rtentry: destination, gateway and mask from byte 8, flags (up, gateway) at 56.
+        let r = std.bytes.Bytes.zeroed(120)
+        for (i, a) in [(8u64, 0u32), (24, o.router), (40, 0)] { let x = inet(a, 0); for k in 0..16 { r.set(i + k, x.view_of()[k]) } }
+        r.put_u16_le(56, 3)
+        sys.Kernel.ioctl_buf(s, 0x890b, mut r) catch { std.os.Errno { code } if code == sys.EEXIST => (), e => fail at("set the route", e) }
+    }
+    let names = ""
+    for n in o.names { names.push("nameserver ${dotted(n)}\n") }
+    sys.write_file("$DIR/resolv.conf", names, 0o644) catch { e => fail at("write resolv.conf", e) }
+    sys.write_file("$DIR/lease", "${o.address} ${o.lease_s}\n", 0o644) catch { e => fail at("write the lease", e) }
+    std.sys.Stdio.eprintln("$card has ${dotted(o.address)} for ${o.lease_s} s, router ${dotted(o.router)}")
+}
+
+fn rest(ms: u64) needs { sys.Kernel, std.sys.Clock } {
+    let until = std.sys.Clock.now() + ms * 1_000_000
+    while std.sys.Clock.now() < until { let none: Vec<sys.PollFd> = []; let _ = sys.Kernel.poll(mut none, std.num.min(1 + (until - std.sys.Clock.now()) / 1_000_000, 60000).to_i32()) ?? 0 }
+}
+
+/// The time at `host`, in nanoseconds since 1970 (RFC 4330).
+fn ask_time(host: str) -> i64 needs { sys.Kernel, std.sys.Clock, std.sys.Dns } fails { Stop } {
+    let ip: u32 = 0
+    for h in std.sys.Dns.resolve(host) catch { _ => fail Stop { why: "can't look up $host" } } {
+        let v4 = std.sys.Ipv4Addr.parse(h) catch { _ => continue }
+        if ip == 0 { ip = std.bytes.load_u32_be(v4.octets(), 0) }
+    }
+    if ip == 0 { fail Stop { why: "$host has no IPv4 address" } }
+    let s = udp("") catch { e => fail at("open a socket", e) }
+    defer sys.Kernel.close(s)
+    sys.Kernel.connect(s, inet(ip, 123)) catch { e => fail at("reach $host", e) }
+    let ask = std.bytes.Bytes.zeroed(48)
+    ask.set(0, 0x23)
+    let sent = std.sys.Clock.now()
+    sys.write_all(s, ask) catch { e => fail at("ask $host", e) }
+    let fds: Vec<sys.PollFd> = [sys.PollFd { fd: s, events: sys.POLLIN }]
+    if (sys.Kernel.poll(mut fds, 3000) ?? 0) == 0 { fail Stop { why: "$host didn't answer" } }
+    let got = std.bytes.Bytes.with_capacity(48)
+    let n = sys.Kernel.read(s, mut got, 48) catch { e => fail at("hear $host", e) }
+    let trip = std.sys.Clock.now() - sent
+    // Mode 4 is a server; stratum 0 means it has nothing to say.
+    if n < 48 || got.view_of()[0] & 7 != 4 || got.view_of()[1] == 0 { fail Stop { why: "$host gave no time" } }
+    let seconds = std.bytes.load_u32_be(got, 40).to_i64() - 2208988800
+    let part = std.bytes.load_u32_be(got, 44).to_i64() * 1_000_000_000 >> 32
+    seconds * 1_000_000_000 + part + (trip / 2).to_i64()
+}
+
+fn command(argv: Vec<str>) needs { sys.Kernel, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Dns } fails { Stop } {
+    match argv[0] {
+        "up" => {
+            let card = find_card()?
+            let s = sys.Kernel.socket(2, 2, 0) catch { e => fail at("open a socket", e) }
+            defer sys.Kernel.close(s)
+            set_up(s, card) catch { e => fail at("bring $card up", e) }
+            use_it(card, lease(card, 0)?)?
+        }
+        "keep" => {
+            let card = find_card()?
+            while true {
+                let words = std.text.from_utf8_lossy(sys.read_file("$DIR/lease") catch { e => fail at("read the lease", e) }).trim().split(" ")
+                let address = std.num.parse_u32(words[0]) ?? 0
+                let seconds = if words.len() > 1 { std.num.parse_u64(words[1]) ?? 0 } else { 0 }
+                rest(std.num.max(30, seconds / 2) * 1000)
+                use_it(card, lease(card, address)?)?
+            }
+        }
+        _ => while true {
+            let now = ask_time(argv[1])?
+            sys.Kernel.set_clock(now / 1_000_000_000, now % 1_000_000_000) catch { e => fail at("set the clock", e) }
+            std.sys.Stdio.eprintln("clock set from ${argv[1]}")
+            rest(3600000)
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sys.Host } {
+        let argv = std.os.args()
+        let good = argv.len() == 1 && (argv[0] == "up" || argv[0] == "keep") || argv.len() == 2 && argv[0] == "time"
+        if !good { std.sys.Stdio.eprintln(USAGE); return 2 }
+        try { command(argv)?; 0 } catch { e => { std.sys.Stdio.eprintln("marrow-net: ${e.why}"); 1 } }
+    }
+}

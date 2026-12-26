@@ -1,0 +1,97 @@
+namespace marrow.core
+
+const FILE: str = """
+[[service]]
+name = "network"
+run = ["/net"]
+keep = "once"
+caps = ["CAP_NET_ADMIN"]
+[[service]]
+name = "time"
+run = ["/time"]
+after = ["network"]
+[[service]]
+name = "console"
+run = ["/bin/sh"]
+trusted = true
+"""
+
+test "a services file reads back" {
+    let all = parse(FILE)?
+    assert all.len() == 3 && all[0].keep == .Once && all[0].image == "network" && all[1].after == ["network"] && all[2].trusted
+}
+
+test "mistakes in a services file are refused" {
+    for bad in ["[[service]]\nname = \"a\"\nrun = [\"/a\"]\nafter = [\"nobody\"]", "[[service]]\nname = \"a\"\nrun = [\"/a\"]\nafter = [\"b\"]\n[[service]]\nname = \"b\"\nrun = [\"/b\"]\nafter = [\"a\"]", "[[service]]\nname = \"time\"\nrun = [\"/x\"]", "[[service]]\nname = \"../x\"\nrun = [\"/x\"]", "[[service]]\nname = \"x\"\nrun = [\"/x\"]\nkep = \"once\"", "[[service]]\nname = \"x\""] {
+        assert (try parse("$FILE$bad\n")).is_err()
+    }
+}
+
+test "services start as soon as what they wait for is ready" {
+    let s = Supervisor.new(parse(FILE)?)
+    assert s.step(0) == [.Start { service: 0 }, .Start { service: 2 }]
+    assert s.step(1) == []
+    s.ended(0, 0, 5)
+    assert s.step(5) == [.Start { service: 1 }]
+}
+
+test "a service that keeps failing rests longer each time" {
+    let s = Supervisor.new(parse("[[service]]\nname = \"x\"\nrun = [\"/x\"]\n")?)
+    let now: u64 = 0
+    for rest in [100u64, 200, 400, 800] {
+        assert s.step(now).len() == 1
+        s.ended(0, 1, now)
+        assert s.next_time() == .Some(now + rest)
+        now += rest
+    }
+}
+
+/// Any services, any order of exits, failures and time passing, then a shutdown at any moment.
+test "whatever happens, PID 1 keeps its promises" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(6)
+    let all: Vec<Service> = []
+    for i in 0..n {
+        let after: Vec<str> = []
+        for j in 0..i { if t.pick(3) == 0 { after.push("s$j") } }
+        all.push(Service { name: "s$i", image: "x", run: ["/x"], after, keep: if t.pick(2) == 0 { .Once } else { .Always } })
+    }
+    let s = Supervisor.new(all)
+    let running: Vec<bool> = []
+    for _ in 0..n { running.push(false) }
+    let now: u64 = 0
+    let leaving = false
+    let left = false
+    for _ in 0..80 {
+        for a in s.step(now) {
+            assert !left
+            match a {
+                .Start { service } => {
+                    // Never twice, never during a shutdown, never before what it waits for.
+                    assert !running[service] && !leaving
+                    for name in all[service].after { assert s.is_ready(place(all, name) ?? 99) }
+                    running[service] = true
+                }
+                .Stop { .. } => assert false
+                .Kill { service } => assert leaving && running[service]
+                .Leave => { left = true; for r in running { assert !r } }
+            }
+        }
+        // Nothing that could run is forgotten: it runs, is done, rests with a wake-up set, or waits.
+        if !leaving { for i in 0..n { match s.phase(i) {
+            .Running { .. } => assert running[i]
+            .Resting { at } => { assert !running[i] && at > now && (s.next_time() ?? 0) <= at }
+            .Done => assert !running[i] && all[i].keep == .Once
+            .Waiting => { let blocked = false; for name in all[i].after { if !s.is_ready(place(all, name) ?? 99) { blocked = true } }; assert blocked }
+        } } }
+        match t.pick(12) {
+            0 => if !leaving { leaving = true; for a in s.leave(now) { match a { .Stop { service } => assert running[service], _ => assert false } } }
+            1 | 2 | 3 => now += t.pick(40000)
+            4 | 5 => if s.next_time() is .Some(at) { now = std.num.max(now, at) }
+            _ => { let i = t.pick(n); if running[i] { running[i] = false; s.ended(i, t.pick(3).to_i32(), now) } }
+        }
+    }
+    // A shutdown always finishes once the programs are gone.
+    let _ = s.leave(now)
+    for i in 0..n { if running[i] { s.ended(i, 0, now) } }
+    if !left { assert s.step(now + GRACE_MS) == [.Leave] }
+}

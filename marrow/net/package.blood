@@ -1,0 +1,8 @@
+/// `marrow-net`: the network service. Gets an address by DHCP and keeps it, and sets the clock.
+Package {
+    name: "marrow.net"
+    src: "."
+    entry: "marrow.net.main"
+    caps: [.Clock, .Env, .Net, .Random, .Stdio]
+    deps: [Dep { name: "sys", allow_ffi: true }]
+}

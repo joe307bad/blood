@@ -1,0 +1,76 @@
+namespace sync.service
+
+fn setting(name: str) -> str needs { std.sys.Env } fails { Broken } {
+    let v = std.os.env(name) ?? ""
+    if v == "" { fail Broken { why: "$name isn't set" } }
+    v
+}
+
+fn ask(mut sql: pg.Conn, text: str) -> Vec<pg.QueryResult> needs { std.sys.Net, std.sys.Poll } fails { Broken } { sql.simple_query(text) catch { e => fail Broken { why: "postgres: $e" } } }
+
+/// Copies every table as of one moment, then follows changes from exactly that moment.
+fn start() needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Broken } {
+    let path = setting("SYNC_RULES")?
+    let text = std.sys.Fs.read_text(path) catch { _ => fail Broken { why: "can't read $path" } }
+    let rules = sync.core.Rules.parse(text) catch { e => fail Broken { why: "$path: ${e.at}: ${e.why}" } }
+    let address = Address.parse(setting("SYNC_DATABASE")?)?
+    let secret = std.enc.base64_decode_vec(setting("SYNC_KEY")?.replace("=", ""), .UrlNoPad) catch { _ => fail Broken { why: "SYNC_KEY must be base64url" } }
+    if secret.len() < 32 { fail Broken { why: "SYNC_KEY must hold at least 32 bytes" } }
+    let audience = std.os.env("SYNC_AUDIENCE") ?? ""
+    let settings = Settings {
+        key: jwt.VerifyingKey.hs256(secret.view_of()) catch { e => fail Broken { why: "SYNC_KEY: $e" } }
+        audience: if audience == "" { .None } else { .Some(audience) }
+        port: std.num.parse_u16(std.os.env("SYNC_PORT") ?? "8080") catch { _ => fail Broken { why: "SYNC_PORT must be a port number" } }
+    }
+    let sql = pg.connect(pg.Config { host: address.host.clone(), port: address.port, user: address.user.clone(), password: address.password.clone(), database: address.database.clone(), sslmode: .Disable, application_name: "blood-sync" }) catch { e => fail Broken { why: "postgres: $e" } }
+    defer sql.close()
+    let tables = rules.tables()
+    let names: Vec<str> = []
+    for t in tables { names.push(quoted(t)) }
+    let _ = ask(mut sql, "DO $$$$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'blood_sync') THEN CREATE PUBLICATION blood_sync; END IF; END $$$$; ALTER PUBLICATION blood_sync SET TABLE ${std.text.join(names, ", ")}")?
+
+    let hosts = std.sys.Dns.resolve(address.host) catch { e => fail Broken { why: "can't find ${address.host}: $e" } }
+    let ip: Option<std.sys.Ipv4Addr> = .None
+    for h in hosts { if ip is .None { ip = try { .Some(std.sys.Ipv4Addr.parse(h)?) } catch { _ => .None } } }
+    let stream = Replication.open(address, ip ?? fail Broken { why: "${address.host} has no IPv4 address" })?
+    defer stream.close()
+    stream.login(address)?
+    let began = std.sys.Clock.wall().ns.to_u64() / 1000
+    let slot = "blood_sync_$began"
+    let made = stream.command("CREATE_REPLICATION_SLOT $slot TEMPORARY LOGICAL pgoutput EXPORT_SNAPSHOT")?
+    if made.len() < 3 { fail Broken { why: "postgres didn't make a replication slot" } }
+
+    let mirror = sync.core.Mirror.new(rules, began)
+    let _ = ask(mut sql, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET TRANSACTION SNAPSHOT '${made[2]}'")?
+    let rows: u64 = 0
+    for t in tables {
+        let shape = ask(mut sql, "SELECT a.attrelid::oid::text, a.attname, a.atttypid::oid::text FROM pg_attribute a WHERE a.attrelid = '${quoted(t).replace("'", "''")}'::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum")?
+        let columns: Vec<sync.core.Column> = []
+        for i in 0..shape[0].rows.len() { columns.push(sync.core.Column { name: text_of(shape, i, 1), kind: std.num.parse_u32(text_of(shape, i, 2)) ?? 25, key: false }) }
+        let id = std.num.parse_u32(text_of(shape, 0, 0)) catch { _ => fail Broken { why: "no table called `$t`" } }
+        mirror.describe(sync.core.Relation { id, name: t.clone(), columns }) catch { e => fail Broken { why: explain(e) } }
+        let trouble: Option<sync.core.Trouble> = .None
+        rows += sql.copy_out("COPY ${quoted(t)} TO STDOUT", |line: [u8]| -> () {
+            mirror.set(id, sync.core.copy_row(line)) catch { e => { trouble = .Some(e) } }
+        }) catch { e => fail Broken { why: "postgres: $e" } }
+        if trouble is .Some(e) { fail Broken { why: explain(e) } }
+    }
+    let _ = ask(mut sql, "COMMIT")?
+    stream.start(slot, made[1], "blood_sync")?
+    let port = settings.port
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.unspecified(port), std.sys.ListenOptions { backlog: 1024 }) catch { e => fail Broken { why: "can't listen on port $port: $e" } }
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true) catch { e => fail Broken { why: "$e" } }
+    let applied = position(made[1])?
+    let server = Server.new(settings, mirror, applied, began)?
+    defer server.close()
+    std.sys.Stdio.eprintln("sync: $rows rows from ${tables.len()} tables in ${(std.sys.Clock.wall().ns.to_u64() / 1000 - began) / 1000} ms; listening on port $port")
+    server.run(mut stream, mut sql, listener)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        start() catch { e => { std.sys.Stdio.eprintln("sync: ${e.why}"); return 1 } }
+        0
+    }
+}

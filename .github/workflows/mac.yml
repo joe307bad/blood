@@ -1,0 +1,54 @@
+name: mac
+# Minutes here cost ten times Linux ones, so this runs only when something it checks has changed.
+on:
+  push:
+    branches: [main, mvp]
+    paths: ["plasma/**", "garden/**", "workspace.blood", ".github/blood.sh", ".github/workflows/mac.yml"]
+  workflow_dispatch:
+concurrency: { group: "mac-${{ github.ref_name }}", cancel-in-progress: true }
+permissions: { contents: read }
+
+jobs:
+  mac:
+    # Apple silicon with the macOS 26 SDK. Minutes here cost ten times Linux ones: keep it short.
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Blood release
+        run: sh .github/blood.sh
+      - name: Build
+        run: |
+          blood pkg fetch && mkdir -p target/bin shots
+          blood build garden.mac.main -o target/garden-mac
+          blood build garden.cli.main -o target/bin/garden
+          blood build plasma.window.main -o target/bin/plasma-window
+          sh plasma/bundle.sh target/garden-mac Garden dev.blood.garden target
+          echo "$PWD/target/bin" >> "$GITHUB_PATH"
+      - name: Photograph Garden, light and dark
+        run: |
+          garden import docs/records/*.json && garden list
+          for look in light dark; do
+            osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $([ $look = dark ] && echo true || echo false)" && sleep 2
+            plasma-window Garden open -n target/Garden.app || { sh plasma/why.sh; exit 1; }; sleep 3
+            screencapture -x "shots/garden-mac-$look.png"; pkill -x Garden; sleep 1
+          done
+          osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' && sleep 2
+          for product in sync vessel marrow; do
+            plasma-window Garden open -n target/Garden.app --args --show $product && sleep 3
+            screencapture -x "shots/garden-mac-$product.png"; pkill -x Garden; sleep 1
+          done
+      - name: Photograph Garden on a simulated iPhone
+        run: |
+          blood build garden.icon.main -o target/icon && target/icon shots/icon.png
+          sh plasma/phone/bundle.sh garden.phone garden_main Garden dev.blood.garden 0.1.0 1 sim target/phone shots/icon.png docs/records/*.json
+          sh plasma/phone/photograph.sh target/phone/Garden.app dev.blood.garden shots
+      - name: Build Garden for a real iPhone
+        if: always()
+        run: sh plasma/phone/bundle.sh garden.phone garden_main Garden dev.blood.garden 0.1.0 1 device target/device shots/icon.png docs/records/*.json
+      - if: always()
+        name: Verify Plasma against Apple's own apps
+        run: GARDEN_INSTANCE=github-macos-26 garden run -f plasma/garden.toml --candidate "${GITHUB_SHA:0:7}" --json shots/plasma.json || echo "gate said no"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: mac-shots, path: shots }

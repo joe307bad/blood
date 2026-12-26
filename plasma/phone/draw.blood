@@ -1,0 +1,133 @@
+/// `plasma.View`s as UIKit views. Text follows the reader's chosen size, so nothing has a fixed
+/// width and side-by-side texts stack.
+namespace plasma.phone
+
+/// Where presses go: `tag - 1` indexes the message list kept beside the screen.
+struct Pressables { target: Obj, messages: Obj }
+
+fn color(c: plasma.Color) -> Obj needs { Kit } {
+    let k = class(c"UIColor")
+    match c { .Label => Kit.color_label(k), .Secondary => Kit.color_secondary(k), .Accent => Kit.color_accent(k), .Good => Kit.color_green(k), .Caution => Kit.color_orange(k), .Bad => Kit.color_red(k) }
+}
+
+fn style_name(s: plasma.TextStyle) -> Obj needs { Kit } {
+    let name = match s {
+        .LargeTitle => c"UICTFontTextStyleTitle0", .Title => c"UICTFontTextStyleTitle1", .Title2 => c"UICTFontTextStyleTitle2"
+        .Title3 => c"UICTFontTextStyleTitle3", .Headline => c"UICTFontTextStyleHeadline", .Body => c"UICTFontTextStyleBody"
+        .Callout => c"UICTFontTextStyleCallout", .Footnote => c"UICTFontTextStyleFootnote", .Caption => c"UICTFontTextStyleCaption1"
+    }
+    Kit.string(class(c"NSString"), name)
+}
+
+fn symbol(s: plasma.Symbol) -> Option<Obj> needs { Kit } { Kit.symbol(class(c"UIImage"), str_of(s.name())) }
+
+fn words(text: str, style: plasma.TextStyle, tone: plasma.Color) -> Obj needs { Kit } {
+    let l = make(c"UILabel")
+    Kit.set_text(l, str_of(text))
+    Kit.set_font(l, Kit.font(class(c"UIFont"), style_name(style)))
+    Kit.set_scales(l, true)
+    Kit.set_lines(l, 0)
+    Kit.set_text_color(l, color(tone))
+    l
+}
+
+fn line(vertical: bool, space: f64) -> Obj needs { Kit } {
+    let s = make(c"UIStackView")
+    Kit.set_axis(s, if vertical { 1 } else { 0 })
+    // Fill a column's width; centre a row's items.
+    Kit.set_alignment(s, if vertical { 0 } else { 3 })
+    Kit.set_spacing(s, space)
+    s
+}
+
+fn note_press(control: Obj, m: plasma.Msg, p: Pressables) needs { Kit } {
+    Kit.push(p.messages, Kit.number(class(c"NSNumber"), m.kind.to_u64() << 32 | m.arg & 0xffffffff))
+    Kit.set_tag(control, Kit.count(p.messages).to_i64())
+}
+
+/// A button's look and message. A press that destroys something stays off until this renderer can
+/// ask first: an unasked question must not become a yes.
+fn press(b: plasma.Button, p: Pressables) -> Obj needs { Kit } {
+    let look = Kit.glass(class(c"UIButtonConfiguration"))
+    Kit.set_title(look, str_of(b.title()))
+    if b.symbol() is .Some(s) { Kit.set_image(look, symbol(s)) }
+    let v = Kit.button(class(c"UIButton"), look, .None)
+    note_press(v, b.message(), p)
+    Kit.set_enabled(v, b.is_enabled() && b.confirmation() is .None)
+    // Touch up inside.
+    Kit.on_press(v, p.target, Kit.sel(c"plasmaPress:"), 64)
+    v
+}
+
+fn is_text(v: plasma.View) -> bool { v is .Text { .. } }
+
+fn draw(v: plasma.View, p: Pressables) -> Obj needs { Kit } {
+    match v {
+        .Text { text, style, color: tone } => words(text, style, tone)
+        .Image { symbol: s, color: tone, spoken } => {
+            let i = Kit.init_image(Kit.alloc(class(c"UIImageView")), symbol(s))
+            Kit.set_symbol_size(i, Kit.symbol_size(class(c"UIImageSymbolConfiguration"), style_name(.Title3)))
+            Kit.set_tint(i, color(tone))
+            match spoken { .Says { text } => { Kit.set_is_spoken(i, true); Kit.set_spoken(i, .Some(str_of(text))) }, .Decorative => Kit.set_is_spoken(i, false) }
+            Kit.set_hug(i, 1000.0, 0)
+            Kit.set_resist(i, 1000.0, 0)
+            i
+        }
+        .Row { items, space } => {
+            let row = line(false, std.num.max(space.points(), 12.0))
+            // Two texts side by side don't fit a phone, least of all at large sizes.
+            let texts: Option<Obj> = .None
+            for i in items {
+                if is_text(i) {
+                    let column = texts ?? { let c = line(true, 2.0); Kit.add_arranged(row, c); c }
+                    texts = .Some(column)
+                    Kit.add_arranged(column, draw(i, p))
+                } else { Kit.add_arranged(row, draw(i, p)) }
+            }
+            row
+        }
+        .Column { items, space } => { let s = line(true, space.points()); for i in items { Kit.add_arranged(s, draw(i, p)) }; s }
+        .Group { title, items } => {
+            let outer = line(true, 8.0)
+            if title != "" {
+                let t = words(title, .Headline, .Label)
+                // VoiceOver's rotor jumps between headings.
+                Kit.set_traits(t, 65536)
+                Kit.add_arranged(outer, t)
+            }
+            let card = line(true, 14.0)
+            Kit.use_margins(card, true)
+            Kit.set_margins(card, Insets { top: 16.0, leading: 16.0, bottom: 16.0, trailing: 16.0 })
+            Kit.set_background(card, Kit.color_card(class(c"UIColor")))
+            Kit.set_radius(Kit.layer(card), 20.0)
+            for i in items { Kit.add_arranged(card, draw(i, p)) }
+            Kit.add_arranged(outer, card)
+            outer
+        }
+        .Meter { label, value, most, reads, color: tone } => {
+            let all = line(true, 6.0)
+            let head = line(false, 8.0)
+            let said = words(reads, .Callout, .Secondary)
+            Kit.set_hug(said, 751.0, 0)
+            Kit.set_resist(said, 751.0, 0)
+            Kit.add_arranged(head, words(label, .Body, .Label))
+            // Takes up the slack, so the value ends at the edge in either reading direction.
+            let slack = make(c"UIView")
+            Kit.set_hug(slack, 1.0, 0)
+            Kit.add_arranged(head, slack)
+            Kit.add_arranged(head, said)
+            let bar = make(c"UIProgressView")
+            Kit.set_progress(bar, if most > 0.0 { (value / most).to_f32() } else { 0.0 })
+            Kit.set_progress_color(bar, color(tone))
+            Kit.add_arranged(all, head)
+            Kit.add_arranged(all, bar)
+            // One thing to VoiceOver, not three.
+            Kit.set_is_spoken(all, true)
+            Kit.set_spoken(all, .Some(str_of("$label: $reads")))
+            all
+        }
+        .Press { button } => press(button, p)
+        .Divider => { let d = make(c"UIView"); Kit.set_background(d, Kit.color_line(class(c"UIColor"))); Kit.set_active(Kit.exactly(Kit.height(d), 0.5), true); d }
+        .Gap => { let g = make(c"UIView"); Kit.set_hug(g, 1.0, 0); g }
+    }
+}

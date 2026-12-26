@@ -1,0 +1,111 @@
+/// What PID 1 does about each thing that happens. Time is a number the caller passes in.
+namespace marrow.core
+
+@derive(Copy, Eq, Show)
+pub enum Action {
+    Start { service: u64 }
+    /// Ask it to end.
+    Stop { service: u64 }
+    /// It had its chance.
+    Kill { service: u64 }
+    /// Everything has ended: sync, then power off or restart.
+    Leave
+}
+
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    Waiting
+    Running { since: u64 }
+    /// Ended, and starts again at `at`.
+    Resting { at: u64 }
+    Done
+}
+
+const FIRST_REST_MS: u64 = 100
+const LONGEST_REST_MS: u64 = 30000
+/// Running this long counts as healthy, and forgets earlier failures.
+const HEALTHY_MS: u64 = 10000
+/// How long services get to end by themselves.
+pub const GRACE_MS: u64 = 5000
+
+pub struct Supervisor {
+    services: Vec<Service>
+    phases: Vec<Phase>
+    ready: Vec<bool>
+    failures: Vec<u64>
+    /// When the shutdown began.
+    leaving: Option<u64> = .None
+    killed: bool = false
+    left: bool = false
+}
+
+pub fn Supervisor.new(services: Vec<Service>) -> Supervisor {
+    let s = Supervisor { services: services.clone(), phases: [], ready: [], failures: [] }
+    for _ in services { s.phases.push(.Waiting); s.ready.push(false); s.failures.push(0) }
+    s
+}
+
+pub fn Supervisor.phase(s: Supervisor, i: u64) -> Phase { s.phases[i] }
+pub fn Supervisor.is_ready(s: Supervisor, i: u64) -> bool { s.ready[i] }
+
+fn may_start(s: Supervisor, i: u64) -> bool {
+    for a in s.services[i].after { if place(s.services, a) is .Some(j) { if !s.ready[j] { return false } } }
+    true
+}
+
+/// Everything there is to do now. Call it after every event, and when `next_time` comes.
+pub fn Supervisor.step(mut s: Supervisor, now: u64) -> Vec<Action> {
+    let out: Vec<Action> = []
+    if s.leaving is .Some(since) {
+        let running = false
+        for i in 0..s.phases.len() { if s.phases[i] is .Running { .. } {
+            running = true
+            if !s.killed && now >= since + GRACE_MS { out.push(.Kill { service: i }) }
+        } }
+        if now >= since + GRACE_MS { s.killed = true }
+        if !running && !s.left { s.left = true; out.push(.Leave) }
+        return out
+    }
+    // Starting one service can make the next one free, so go on until nothing changes.
+    let moved = true
+    while moved {
+        moved = false
+        for i in 0..s.services.len() {
+            let due = match s.phases[i] { .Waiting => may_start(s, i), .Resting { at } => now >= at, _ => false }
+            if !due { continue }
+            s.phases[i] = .Running { since: now }
+            if s.services[i].keep == .Always { s.ready[i] = true }
+            out.push(.Start { service: i })
+            moved = true
+        }
+    }
+    out
+}
+
+/// Service `i` ended, or couldn't be started.
+pub fn Supervisor.ended(mut s: Supervisor, i: u64, code: i32, now: u64) {
+    let Phase.Running { since } = s.phases[i] else { return }
+    if s.leaving is .Some(_) { s.phases[i] = .Done; return }
+    if s.services[i].keep == .Once && code == 0 { s.phases[i] = .Done; s.ready[i] = true; return }
+    let healthy = now >= since + HEALTHY_MS
+    s.failures[i] = if healthy { 0 } else { std.num.min(s.failures[i] + 1, 16) }
+    let rest = if healthy { FIRST_REST_MS } else { std.num.min(LONGEST_REST_MS, FIRST_REST_MS << (s.failures[i] - 1)) }
+    s.phases[i] = .Resting { at: now + rest }
+}
+
+/// Begins the shutdown. Asking again changes nothing.
+pub fn Supervisor.leave(mut s: Supervisor, now: u64) -> Vec<Action> {
+    if s.leaving is .Some(_) { return [] }
+    s.leaving = .Some(now)
+    let out: Vec<Action> = []
+    for i in 0..s.phases.len() { if s.phases[i] is .Running { .. } { out.push(.Stop { service: i }) } }
+    out
+}
+
+/// When `step` next has something to do by itself.
+pub fn Supervisor.next_time(s: Supervisor) -> Option<u64> {
+    if s.leaving is .Some(since) { return if s.killed { .None } else { .Some(since + GRACE_MS) } }
+    let soonest: Option<u64> = .None
+    for p in s.phases { if p is .Resting { at } { soonest = .Some(std.num.min(soonest ?? at, at)) } }
+    soonest
+}

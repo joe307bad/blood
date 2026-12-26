@@ -1,0 +1,84 @@
+namespace layer
+
+@derive(Copy, Eq, Show)
+pub struct Owner { pub uid: u32 = 0, pub gid: u32 = 0, pub mode: u32 = 0o755, pub mtime: i64 = 0 }
+
+/// One step towards a layer's file tree. Every path is relative, normalized and free of `..`.
+@derive(Eq, Show)
+pub enum Op {
+    Dir { path: str, owner: Owner }
+    /// Opens a file; its bytes follow as `Data` until `EndFile`.
+    File { path: str, owner: Owner, size: u64 }
+    Data { at: u64, len: u64 }
+    EndFile
+    Symlink { path: str, target: str, owner: Owner }
+    Hardlink { path: str, target: str }
+    /// The layer deletes `path` from the layers below it.
+    Whiteout { path: str }
+    /// The layer hides everything the layers below it put in directory `path`.
+    Opaque { path: str }
+}
+
+@derive(Eq, Show)
+pub enum Error { BadPath { path: str }, BadArchive { reason: str } }
+
+/// `path` as a relative path without `.`, empty or `..` parts. `""` is the root itself.
+pub fn clean_path(path: str) -> str fails { Error } {
+    let out = ""
+    for part in path.split("/") {
+        if part == "" || part == "." { continue }
+        if part == ".." || part.contains("\0") { fail .BadPath { path: path.clone() } }
+        if out != "" { out.push("/") }
+        out.push(part)
+    }
+    out
+}
+
+pub struct Planner { priv reader: tar.Reader, priv in_file: bool }
+
+pub fn Planner.new() -> Planner {
+    // Names are checked by `clean_path`, which also allows the absolute symlink targets images are
+    // full of. They're never followed on the host: the applier opens parents beneath the root.
+    Planner { reader: tar.Reader.with_options(tar.Options { validate_paths: false, fold_ascii_case: false, skip_root_entry: false, members: .Stream }), in_file: false }
+}
+
+pub fn Planner.push(mut p: Planner, chunk: [u8]) { p.reader.push(chunk) }
+
+/// The bytes an `Op.Data` names, until the next `push` or `next`.
+pub fn Planner.bytes(p: Planner, at: u64, len: u64) -> [u8] from { p } { p.reader.buffer()[at..at + len] }
+
+/// The next operation, or `.None` when it needs more input (or has seen the end).
+pub fn Planner.next(mut p: Planner) -> Option<Op> fails { Error } {
+    loop {
+        let step = p.reader.next() catch { e => fail .BadArchive { reason: "$e" } }
+        match step {
+            .Entry(h) => {
+                let path = clean_path(h.path)?
+                let owner = Owner { uid: h.uid.to_u32(), gid: h.gid.to_u32(), mode: h.mode & 0o7777, mtime: h.mtime }
+                let name = std.path.parent(path) ?? ""
+                let base: str = if name == "" { path.clone() } else { path[name.len() + 1..].clone() }
+                if base == ".wh..wh..opq" { return .Some(.Opaque { path: name }) }
+                if base.starts_with(".wh.") {
+                    let hidden: str = base[4..].clone()
+                    if hidden == "" || hidden == "." || hidden == ".." { fail .BadPath { path } }
+                    return .Some(.Whiteout { path: if name == "" { hidden } else { "$name/$hidden" } })
+                }
+                match h.kind {
+                    .Directory => return .Some(.Dir { path, owner })
+                    .Symlink => return .Some(.Symlink { path, target: h.link.clone(), owner })
+                    .Hardlink => return .Some(.Hardlink { path, target: clean_path(h.link)? })
+                    .Regular => { p.in_file = true; return .Some(.File { path, owner, size: h.size }) }
+                }
+            }
+            .Data { at, len } => return .Some(.Data { at, len })
+            .EntryEnd => { if p.in_file { p.in_file = false; return .Some(.EndFile) } }
+            .NeedMore | .End => return .None
+        }
+        continue
+    }
+}
+
+/// Call after the last chunk: a layer cut short is an error, not a smaller layer.
+pub fn Planner.finish(mut p: Planner) fails { Error } {
+    p.reader.expect_end() catch { e => fail .BadArchive { reason: "$e" } }
+}

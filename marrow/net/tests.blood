@@ -1,0 +1,24 @@
+namespace marrow.net
+
+fn reply(id: u32) -> std.bytes.Bytes {
+    let m = std.bytes.Bytes.zeroed(240)
+    m.set(0, 2)
+    m.put_u32_be(4, id)
+    m.put_u32_be(16, 0x0a00020f)
+    m.put_u32_be(236, 0x63825363)
+    m.push_bytes([53u8, 1, 5, 0, 1, 4, 255, 255, 255, 0, 3, 4, 10, 0, 2, 2, 6, 8, 10, 0, 2, 3, 1, 1, 1, 1, 51, 4, 0, 1, 81, 128, 54, 4, 10, 0, 2, 2, 255])
+    m
+}
+
+test "a server's answer is read whole" {
+    assert answer(reply(7), 7) == .Some(Offer { kind: ACK, address: 0x0a00020f, server: 0x0a000202, mask: 0xffffff00, router: 0x0a000202, names: [0x0a000203, 0x01010101], lease_s: 86400 })
+    assert dotted(0x0a00020f) == "10.0.2.15"
+}
+
+test "someone else's answer is ignored" { assert answer(reply(7), 8) is .None }
+
+test "a cut or damaged answer never gets past the end" (seed: u64, mut t: std.Tape) {
+    let m = reply(7)
+    for _ in 0..t.pick(8) { let i = t.pick(m.len()); m.set(i, t.pick(256).to_u8()) }
+    let _ = answer(m.view_of()[..t.pick(m.len() + 1)], 7)
+}

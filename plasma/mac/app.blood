@@ -1,0 +1,182 @@
+/// The window and the event loop.
+namespace plasma.mac
+
+struct Window { window: Obj, delegate: Obj, table: Obj, page: Obj, queue: Obj }
+
+fn command(menu: Obj, title: std.ffi.CStr, action: std.ffi.CStr, key: std.ffi.CStr) needs { Kit } {
+    let text = class(c"NSString")
+    let _ = Kit.add_command(menu, Kit.string(text, title), .Some(Kit.sel(action)), Kit.string(text, key))
+}
+
+/// The menus every Mac app has: about, hide and quit; close and minimize.
+fn menus(app: Obj, name: str) needs { Kit } {
+    let bar = make(c"NSMenu")
+    let (first, own) = (make(c"NSMenuItem"), Kit.init_titled(Kit.alloc(class(c"NSMenu")), str_of(name)))
+    let _ = Kit.add_command(own, str_of("About $name"), .Some(Kit.sel(c"orderFrontStandardAboutPanel:")), str_of(""))
+    Kit.add_item_to(own, Kit.separator(class(c"NSMenuItem")))
+    let _ = Kit.add_command(own, str_of("Hide $name"), .Some(Kit.sel(c"hide:")), str_of("h"))
+    let _ = Kit.add_command(own, str_of("Quit $name"), .Some(Kit.sel(c"terminate:")), str_of("q"))
+    Kit.set_submenu(first, own)
+    Kit.add_item_to(bar, first)
+    let (second, window) = (make(c"NSMenuItem"), Kit.init_titled(Kit.alloc(class(c"NSMenu")), str_of("Window")))
+    command(window, c"Close", c"performClose:", c"w")
+    command(window, c"Minimize", c"performMiniaturize:", c"m")
+    Kit.set_submenu(second, window)
+    Kit.add_item_to(bar, second)
+    Kit.set_menu(app, bar)
+}
+
+fn scroller(document: Obj) -> Obj needs { Kit } {
+    let s = make(c"NSScrollView")
+    Kit.set_scroller(s, true)
+    Kit.set_draws(s, false)
+    Kit.set_document(s, document)
+    s
+}
+fn controller(view: Obj) -> Obj needs { Kit } { let c = make(c"NSViewController"); Kit.set_view(c, view); c }
+
+/// Builds the window around an empty page. AppKit gives the sidebar and toolbar their glass.
+fn open_window(s: plasma.Screen, mut p: Pressables) -> Window needs { Kit } {
+    let delegate = make(c"PlasmaDelegate")
+    let table = make(c"NSTableView")
+    Kit.set_style(table, 3)
+    Kit.set_header(table, .None)
+    Kit.set_row_size(table, 2)
+    Kit.add_column(table, Kit.init_named(Kit.alloc(class(c"NSTableColumn")), str_of("place")))
+    let rows = make(c"NSMutableArray")
+    for place in s.places {
+        let cell = make(c"NSTableCellView")
+        let line = make(c"NSStackView")
+        Kit.set_auto(line, false)
+        Kit.set_spacing(line, 7.0)
+        if symbol(place.symbol, "") is .Some(i) { let v = Kit.image_view(class(c"NSImageView"), i); Kit.set_tint(v, color(.Accent)); Kit.add_arranged(line, v) }
+        Kit.add_arranged(line, words(place.title, .Body, .Label, false))
+        Kit.add_view(cell, line)
+        Kit.set_active(Kit.pin(Kit.leading(line), Kit.leading(cell), 2.0), true)
+        Kit.set_active(Kit.pin(Kit.middle(line), Kit.middle(cell), 0.0), true)
+        Kit.push(rows, cell)
+    }
+    Kit.attach(delegate, Kit.sel(c"plasmaRows"), .Some(rows), 1)
+    Kit.set_delegate(table, delegate)
+    Kit.set_source(table, delegate)
+
+    let page = make(c"PlasmaPage")
+    Kit.set_auto(page, false)
+    let view = scroller(page)
+    let split = make(c"NSSplitViewController")
+    let side = Kit.sidebar_item(class(c"NSSplitViewItem"), controller(scroller(table)))
+    Kit.set_min_thickness(side, 190.0)
+    Kit.set_max_thickness(side, 280.0)
+    Kit.add_split(split, side)
+    Kit.add_split(split, Kit.content_item(class(c"NSSplitViewItem"), controller(view)))
+
+    // titled, closable, miniaturizable, resizable, content runs under the glass
+    let w = Kit.init_window(Kit.alloc(class(c"NSWindow")), Rect { x: 0.0, y: 0.0, width: 900.0, height: 620.0 }, 32783, 2, false)
+    Kit.keep_when_closed(w, false)
+    Kit.set_controller(w, split)
+    Kit.set_size(w, Size { width: 900.0, height: 620.0 })
+    Kit.set_min_size(w, Size { width: 640.0, height: 400.0 })
+    let clip = Kit.content_view(view)
+    Kit.set_active(Kit.pin(Kit.top(page), Kit.top(clip), 0.0), true)
+    Kit.set_active(Kit.pin(Kit.leading(page), Kit.leading(clip), 0.0), true)
+    Kit.set_active(Kit.pin(Kit.width(page), Kit.width(clip), 0.0), true)
+
+    let (names, items) = (make(c"NSMutableArray"), make(c"NSMutableDictionary"))
+    for n in ["NSToolbarToggleSidebarItem", "NSToolbarSidebarTrackingSeparatorItemIdentifier", "NSToolbarFlexibleSpaceItem"] { Kit.push(names, str_of(n)) }
+    for b in s.tools { tool(b, false, names, items, mut p) }
+    for b in s.primary() { tool(b, true, names, items, mut p) }
+    Kit.attach(delegate, Kit.sel(c"plasmaNames"), .Some(names), 1)
+    Kit.attach(delegate, Kit.sel(c"plasmaItems"), .Some(items), 1)
+    let bar = Kit.init_named(Kit.alloc(class(c"NSToolbar")), str_of("main"))
+    Kit.set_delegate(bar, delegate)
+    Kit.set_display(bar, 2)
+    Kit.set_toolbar(w, bar)
+    Kit.set_toolbar_style(w, 3)
+    Kit.reload(table)
+    Window { window: w, delegate, table, page, queue: p.queue }
+}
+
+fn tool(b: plasma.Button, main: bool, names: Obj, items: Obj, mut p: Pressables) needs { Kit } {
+    let name = str_of("tool-${p.buttons.len()}")
+    let i = Kit.init_tool(Kit.alloc(class(c"NSToolbarItem")), name)
+    Kit.set_label(i, str_of(b.title()))
+    Kit.set_tip(i, str_of(b.title()))
+    if b.symbol() is .Some(s) { Kit.set_image(i, symbol(s, b.title())) } else { Kit.set_title(i, str_of(b.title())) }
+    Kit.set_bordered(i, true)
+    // The prominent style: tinted glass, for the screen's one main action.
+    if main { Kit.set_style(i, 1) }
+    wire(i, b, mut p)
+    Kit.push(names, name)
+    Kit.put(items, i, name)
+}
+
+fn show_page(w: Window, s: plasma.Screen, old: Option<Obj>, mut p: Pressables) -> Obj needs { Kit } {
+    if old is .Some(o) { Kit.remove_view(o) }
+    Kit.set_title(w.window, str_of(s.title))
+    Kit.set_subtitle(w.window, str_of(s.subtitle))
+    let body = stack(s.body, true, 16.0, 20.0, mut p)
+    Kit.set_auto(body, false)
+    Kit.add_view(w.page, body)
+    for pair in [(Kit.top(body), Kit.top(w.page)), (Kit.leading(body), Kit.leading(w.page)), (Kit.trailing(body), Kit.trailing(w.page)), (Kit.bottom(body), Kit.bottom(w.page))] { Kit.set_active(Kit.pin(pair.0, pair.1, 0.0), true) }
+    if s.places.len() > 0 { Kit.select_rows(w.table, Kit.index_set(class(c"NSIndexSet"), s.selected), false) }
+    body
+}
+
+/// Asks before anything that can't be undone.
+fn agreed(c: plasma.Confirmation) -> bool needs { Kit } {
+    let (question, detail, confirm) = c.parts()
+    let a = make(c"NSAlert")
+    Kit.set_question(a, str_of(question))
+    Kit.set_detail(a, str_of(detail))
+    Kit.set_destructive(Kit.add_answer(a, str_of(confirm)), true)
+    let _ = Kit.add_answer(a, str_of("Cancel"))
+    Kit.ask(a) == 1000
+}
+
+/// Runs a Mac app: `draw` turns its state into a screen, `on` changes the state when something is
+/// pressed. Returns when the window is closed. Toolbar buttons and places are fixed at the start.
+pub fn run<S>(name: str, move state: S, draw: |S| -> plasma.Screen, on: |mut S, move plasma.Msg| -> ()) needs { Kit } {
+    define_classes()
+    let app = Kit.app(class(c"NSApplication"))
+    let _ = Kit.set_policy(app, 0)
+    menus(app, name)
+    let s = draw(state)
+    let p = Pressables { queue: make(c"NSMutableArray"), buttons: [] }
+    let w = open_window(s, mut p)
+    let fixed = p.buttons.len()
+    let body = show_page(w, s, .None, mut p)
+    Kit.finish_launching(app)
+    Kit.center(w.window)
+    Kit.show(w.window, .None)
+    Kit.activate(app, true)
+    let mode = make(c"NSMutableArray")
+    Kit.push(mode, str_of("kCFRunLoopDefaultMode"))
+    let at = s.selected
+    while Kit.visible(w.window) {
+        let pool = Kit.pool_push()
+        if Kit.next_event(app, 0xffffffffffffffff, Kit.distant_future(class(c"NSDate")), Kit.at(mode, 0), true) is .Some(e) { Kit.send_event(app, e) }
+        Kit.update_windows(app)
+        let changed = false
+        let row = Kit.selected_row(w.table)
+        if row >= 0 && row.to_u64() != at && row.to_u64() < s.places.len() {
+            at = row.to_u64()
+            on(mut state, s.places[at].message)
+            changed = true
+        }
+        for i in 0..Kit.count(w.queue) {
+            let tag = Kit.tag(Kit.at(w.queue, i))
+            if tag < 1 || tag.to_u64() > p.buttons.len() { continue }
+            let hit = p.buttons[tag.to_u64() - 1]
+            let go = if hit.confirm is .Some(c) { agreed(c) } else { true }
+            if go { on(mut state, hit.message); changed = true }
+        }
+        Kit.clear(w.queue)
+        if changed {
+            s = draw(state)
+            at = s.selected
+            p.buttons.truncate(fixed)
+            body = show_page(w, s, .Some(body), mut p)
+        }
+        Kit.pool_pop(pool)
+    }
+}

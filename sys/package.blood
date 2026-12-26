@@ -1,0 +1,9 @@
+/// `sys`: the only package in this workspace that talks to the Linux kernel. Everything goes
+/// through one C symbol, `syscall`, behind the `sys.Kernel` service, so callers stay safe Blood
+/// and tests swap in `sys.Kernel.Sim`.
+Package {
+    name: "sys"
+    src: "."
+    caps: []
+    ffi: Ffi { symbols: ["syscall", "memmove"] }
+}

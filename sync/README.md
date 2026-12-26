@@ -7,6 +7,38 @@ Garden is its first user: every Garden instance works offline against its own SQ
 > [!NOTE]
 > PowerSync's [service](https://github.com/powersync-ja/powersync-service), [SQLite core](https://github.com/powersync-ja/powersync-sqlite-core) and SDKs are licensed under Apache 2.0. This port keeps their license and notices, credits the original authors, and marks what we changed. "PowerSync" is JourneyApps' name; this project doesn't use it as its own.
 
+## What exists
+
+| Package | Job |
+|---|---|
+| `sync.core`, `caps: []` | Sync rules, buckets, checksums, the protocol's messages, and decoding Postgres's change stream |
+| `sync.service` | One process that follows Postgres and streams to clients, and writes their uploads |
+| `sync.local` | The device's half: queue of changes, checkpoints applied whole or not at all |
+| `sync.client` | Connects the two; `garden sync` uses it |
+| `sync.load` | The benchmark's clients, which speak to either service |
+
+### Against the official service
+
+`sh sync/bench.sh` starts Postgres, MongoDB, the official service and ours in containers, and runs [`garden.toml`](garden.toml). Medians on an i7-6700 ([record](../docs/records/sync.json)):
+
+| | Sync | PowerSync |
+|---|---|---|
+| First copy of 100,000 rows | 9.8 ms | 645.5 ms |
+| 100 clients connect, 1,000 rows each | 40.7 ms | 862.9 ms |
+| A commit reaches 100 clients | 3.2 ms | 74.3 ms |
+| Memory | 120 MB | 383 MB |
+
+**Why the gap is this wide.** Sync keeps every bucket in memory as text that is ready to send, so a first copy is little more than one large write. PowerSync stores buckets on disk in MongoDB and builds each answer from there. That costs time and buys what Sync lacks: a restart without re-reading Postgres, data larger than memory, and several service processes at once.
+
+### Limits
+
+- Buckets live in memory only. After a restart the service reads the tables again, and clients download again.
+- A subset of the sync rules language; every table needs an `id` column; no compaction; no sync streams.
+- Clients must accept NDJSON. The official SDKs weren't tried against this service, nor our client against the official one; only the load client speaks to both.
+- No TLS to Postgres and none of its own: run it on a private network or behind a proxy.
+
+The rest of this page is the original design.
+
 ## How PowerSync works
 
 ```

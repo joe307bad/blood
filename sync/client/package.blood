@@ -1,0 +1,13 @@
+/// `sync.client`: keeps tables of a local SQLite database in step with a sync service. Everything
+/// works offline: changes queue up and go out when the service can be reached.
+Package {
+    name: "sync.client"
+    src: "."
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "sync.core" }
+        Dep { name: "sync.local", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

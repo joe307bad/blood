@@ -1,0 +1,68 @@
+namespace sync.core
+
+fn text(v: str) -> Cell { .Text { value: v.clone() } }
+
+test "however rows change, a client's rows are exactly the ones it may see" (seed: u64, mut t: std.Tape) {
+    let m = Mirror.new(Rules.parse(RULES)?, 7)
+    m.apply(.Relation { relation: Relation { id: 1, name: "lists", columns: [Column { name: "id", kind: 25, key: true }, Column { name: "owner", kind: 25, key: false }, Column { name: "hidden", kind: 25, key: false }, Column { name: "title", kind: 25, key: false }] } })?
+    let owners: Vec<str> = ["ann", "bob"]
+    let truth: Map<str, (str, str, str)> = Map.new()
+    for step in 0..t.pick(60) {
+        let id = "${t.pick(6)}"
+        let row = (owners[t.pick(2)].clone(), if t.pick(3) == 0 { "yes" } else { "no" }, "v$step")
+        let known = try { let _ = truth.get(id)?; true } catch { std.NotFound { .. } => false }
+        match t.pick(12) {
+            0 => { m.apply(.Truncate { relations: [1] })?; truth = Map.new() }
+            1 | 2 | 3 => if known { m.apply(.Delete { relation: 1, old: [text(id), .Null, .Null, .Null] })?; let _ = truth.remove(id) }
+            4 => if known {
+                // The key itself changes.
+                let next = "${10 + step}"
+                m.apply(.Update { relation: 1, old: [text(id), .Null, .Null, .Null], row: [text(next), text(row.0), text(row.1), text(row.2)] })?
+                let _ = truth.remove(id)
+                truth.insert(next, row)
+            }
+            _ => {
+                let cells: Vec<Cell> = [text(id), text(row.0), text(row.1), text(row.2)]
+                if known { m.apply(.Update { relation: 1, old: [], row: cells })? } else { m.apply(.Insert { relation: 1, row: cells })? }
+                truth.insert(id, row)
+            }
+        }
+    }
+    for who in owners {
+        // Replay the bucket the way a client does: the last operation per row wins.
+        let have: Map<str, str> = Map.new()
+        let names = m.names_for(who, Map.new(), Map.new())
+        assert names[1] == "7#mine[\"$who\"]"
+        if m.buckets.find(names[1]) is .Some(b) {
+            let out = std.bytes.Bytes.new()
+            let n = m.buckets.count(b)
+            let _ = m.buckets.push_data(b, 0, n, 1000000, mut out)
+            for o in ((std.json.decode_bytes<Line>(out.view_of()[..out.len() - 1])?).data ?? Data { bucket: "" }).data {
+                let id = o.object_id ?? ""
+                if o.data is .Some(d) { have.insert(id.clone(), d.clone()) } else { let _ = have.remove(id) }
+            }
+        }
+        let expect: u64 = 0
+        for id in truth.keys() { let row = truth.get(id)?.clone(); if row.0 == who && row.1 == "no" { expect += 1; assert have.get(id)? == "{\"id\":\"$id\",\"title\":\"${row.2}\"}" } }
+        assert have.len() == expect
+    }
+}
+
+test "a large value Postgres left out keeps what it was" {
+    let m = Mirror.new(Rules.parse("bucket_definitions:\n  all:\n    data:\n      - SELECT * FROM runs\n")?, 0)
+    m.apply(.Relation { relation: Relation { id: 3, name: "runs", columns: [Column { name: "id", kind: 25, key: true }, Column { name: "n", kind: 23, key: false }, Column { name: "body", kind: 25, key: false }] } })?
+    let big = "x".repeat(4000)
+    m.apply(.Insert { relation: 3, row: [text("a"), text("1"), text(big)] })?
+    m.apply(.Update { relation: 3, old: [], row: [text("a"), text("2"), .Unchanged] })?
+    let out = std.bytes.Bytes.new()
+    let _ = m.buckets.push_data(0, 1, 2, 9000, mut out)
+    let line = std.json.decode_bytes<Line>(out.view_of()[..out.len() - 1])?
+    assert (line.data ?? Data { bucket: "" }).data[0].data == .Some("{\"id\":\"a\",\"n\":2,\"body\":\"$big\"}")
+    // Never seen before: refuse rather than send a row with a hole in it.
+    assert (try m.apply(.Update { relation: 3, old: [], row: [text("b"), text("2"), .Unchanged] })).is_err()
+}
+
+test "COPY text reads back" {
+    let row = copy_row("a\\tb\t\\N\t\tc\\\\\n")
+    assert row == [.Some("a\tb"), .None, .Some(""), .Some("c\\")]
+}

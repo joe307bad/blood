@@ -1,0 +1,13 @@
+# The official service as its documentation sets it up: MongoDB storage, one Postgres source.
+replication:
+  connections:
+    - type: postgresql
+      uri: postgres://postgres:bench@sync-bench-pg:5432/app
+      sslmode: disable
+storage: { type: mongodb, uri: "mongodb://sync-bench-mongo:27017/powersync" }
+port: 8080
+sync_config: { path: rules.yaml }
+client_auth:
+  audience: [sync]
+  jwks: { keys: [{ kty: oct, alg: HS256, kid: bench, k: dGVzdGluZy1vbmx5LXRlc3Rpbmctb25seS10ZXN0aW5nLW9ubHk }] }
+telemetry: { disable_telemetry_sharing: true }

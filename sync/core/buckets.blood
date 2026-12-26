@@ -1,0 +1,92 @@
+namespace sync.core
+
+/// One bucket's operations, oldest first, already as the bytes clients get.
+pub struct Bucket {
+    priv text: std.bytes.Bytes
+    /// Operation ids, and where each one's text ends.
+    priv ids: Vec<u64>
+    priv ends: Vec<u64>
+    priv checksum: u32
+}
+fn Bucket.new() -> Bucket { Bucket { text: std.bytes.Bytes.new(), ids: [], ends: [], checksum: 0 } }
+
+pub struct Buckets { priv all: Vec<Bucket>, priv names: Vec<str>, priv index: Map<str, u64>, priv last: u64, priv changed: Vec<bool> }
+
+/// Operation ids start above `base`. The service passes its start time in microseconds, so a later
+/// run's ids are always higher.
+pub fn Buckets.new(base: u64) -> Buckets { Buckets { all: [], names: [], index: Map.new(), last: base, changed: [] } }
+pub fn Buckets.last_op(b: Buckets) -> u64 { b.last }
+pub fn Buckets.find(b: Buckets, name: str) -> Option<u64> { try { .Some(b.index.get(name)?) } catch { std.NotFound { .. } => .None } }
+
+fn Buckets.at(mut b: Buckets, name: str) -> u64 {
+    if b.find(name) is .Some(i) { return i }
+    let i = b.all.len()
+    b.all.push(Bucket.new())
+    b.names.push(name.clone())
+    b.changed.push(false)
+    b.index.insert(name.clone(), i)
+    i
+}
+
+pub fn Buckets.put(mut b: Buckets, bucket: str, table: str, id: str, key: str, data: str) { b.append(bucket, table, id, key, .Some(data.clone()), put_checksum(table, id, data)) }
+pub fn Buckets.remove(mut b: Buckets, bucket: str, table: str, id: str, key: str) { b.append(bucket, table, id, key, .None, remove_checksum(key)) }
+
+fn Buckets.append(mut b: Buckets, bucket: str, table: str, id: str, key: str, data: Option<str>, sum: u32) {
+    let i = b.at(bucket)
+    b.last += 1
+    let op = b.last
+    if b.all[i].ids.len() > 0 { b.all[i].text.push_byte(44) }
+    push_op(mut b.all[i].text, op, table, id, key, data, sum)
+    b.all[i].ids.push(op)
+    let end = b.all[i].text.len()
+    b.all[i].ends.push(end)
+    b.all[i].checksum = add(b.all[i].checksum, sum)
+    b.changed[i] = true
+}
+
+pub fn Buckets.checksum(b: Buckets, i: u64) -> u32 { b.all[i].checksum }
+pub fn Buckets.count(b: Buckets, i: u64) -> u64 { b.all[i].ids.len() }
+
+/// Buckets changed since the last call.
+pub fn Buckets.take_changed(mut b: Buckets) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..b.changed.len() { if b.changed[i] { out.push(i); b.changed[i] = false } }
+    out
+}
+
+/// How many of a bucket's operations have an id of at most `op`.
+pub fn Buckets.position(b: Buckets, i: u64, op: u64) -> u64 {
+    let (low, high): (u64, u64) = (0, b.all[i].ids.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if b.all[i].ids[mid] <= op { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+/// Appends a `data` line with the operations from `from` on, up to about `room` bytes. Answers
+/// the position after them.
+pub fn Buckets.push_data(b: Buckets, i: u64, from: u64, to: u64, room: u64, mut out: std.bytes.Bytes) -> u64 requires from < to && to <= b.all[i].ids.len() {
+    let k = b.all[i]
+    let start = if from == 0 { 0 } else { k.ends[from - 1] + 1 }
+    let (low, high): (u64, u64) = (from, to - 1)
+    while low < high { let mid = (low + high + 1) / 2; if k.ends[mid] - start <= room { low = mid } else { high = mid - 1 } }
+    let upto = low + 1
+    out.push_bytes("{\"data\":{\"bucket\":")
+    push_string(mut out, b.names[i])
+    out.push_bytes(",\"after\":\"${if from == 0 { 0 } else { k.ids[from - 1] }}\",\"next_after\":\"${k.ids[low]}\",\"has_more\":${if upto < to { "true" } else { "false" }},\"data\":[")
+    out.push_bytes(k.text.view_of()[start..k.ends[low]])
+    out.push_bytes("]}}\n")
+    upto
+}
+
+pub fn Buckets.push_state(b: Buckets, i: u64, mut out: std.bytes.Bytes) {
+    out.push_bytes("{\"bucket\":")
+    push_string(mut out, b.names[i])
+    out.push_bytes(",\"checksum\":${b.all[i].checksum},\"count\":${b.all[i].ids.len()},\"priority\":3,\"subscriptions\":[{\"default\":0}]}")
+}
+pub fn push_empty(name: str, mut out: std.bytes.Bytes) {
+    out.push_bytes("{\"bucket\":")
+    push_string(mut out, name)
+    out.push_bytes(",\"checksum\":0,\"count\":0,\"priority\":3,\"subscriptions\":[{\"default\":0}]}")
+}

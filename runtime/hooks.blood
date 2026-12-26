@@ -1,0 +1,44 @@
+namespace runtime
+
+/// Runs each hook with the container's state on standard input, stopping at the first failure.
+fn run_hooks(hooks: Vec<oci.Hook>, state: str) needs { sys.Kernel } fails { Error } {
+    for h in hooks {
+        let ends = sys.Kernel.pipe() catch { e => fail at("hook", h.path, e) }
+        let pid = sys.Kernel.clone(0, -1) catch { e => { sys.Kernel.close(ends.0); sys.Kernel.close(ends.1); fail at("hook", h.path, e) } }
+        if pid == 0 {
+            sys.Kernel.dup_to(ends.0, 0) ?? ()
+            sys.Kernel.close_from(3, false) ?? ()
+            sys.Kernel.exec(h.path, if h.args.is_empty() { [h.path.clone()] } else { h.args.clone() }, h.env) ?? ()
+            sys.Kernel.exit(127)
+        }
+        sys.Kernel.close(ends.0)
+        // A hook that never reads its input is fine.
+        sys.write_all(ends.1, state) ?? ()
+        sys.Kernel.close(ends.1)
+        let ended = wait_up_to(pid, (h.timeout ?? 0) * 1000) catch { e => { reap(pid); fail at("hook", h.path, e) } }
+        match ended {
+            .Exited { code, .. } if code == 0 => {}
+            .Exited { code, .. } => fail bad("hook", h.path, "exited with status $code")
+            .Killed { signal, .. } => fail bad("hook", h.path, "killed by signal $signal")
+            .StillRunning => {
+                sys.Kernel.kill(pid, sys.SIGKILL) ?? ()
+                let _ = sys.Kernel.wait(pid, true) ?? .StillRunning
+                fail bad("hook", h.path, "timed out")
+            }
+        }
+    }
+}
+
+/// Waits for `pid` for `ms` milliseconds, or for good when `ms` is `0`.
+fn wait_up_to(pid: i32, ms: i64) -> sys.Waited needs { sys.Kernel } fails { std.os.Errno } {
+    if ms <= 0 { return sys.Kernel.wait(pid, true)? }
+    let left = ms
+    while left > 0 {
+        let seen = sys.Kernel.wait(pid, false)?
+        if seen != .StillRunning { return seen }
+        let none: Vec<sys.PollFd> = []
+        let _ = sys.Kernel.poll(mut none, 5)?
+        left -= 5
+    }
+    .StillRunning
+}

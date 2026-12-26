@@ -1,0 +1,11 @@
+namespace runtime
+
+/// What failed (`mount`), on what (`/proc`), and why.
+@derive(Eq, Show)
+pub struct Error { pub step: str, pub subject: str = "", pub reason: str }
+
+pub fn Error.text(e: Error) -> str { if e.subject == "" { "${e.step}: ${e.reason}" } else { "${e.step} ${e.subject}: ${e.reason}" } }
+
+/// An `errno` with the step that met it.
+fn at(step: str, subject: str, e: std.os.Errno) -> Error { Error { step: step.clone(), subject: subject.clone(), reason: e.message() } }
+fn bad(step: str, subject: str, reason: str) -> Error { Error { step: step.clone(), subject: subject.clone(), reason: reason.clone() } }

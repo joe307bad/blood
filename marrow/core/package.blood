@@ -1,0 +1,8 @@
+/// `marrow.core`: Marrow's services file and the rules PID 1 follows. No access to anything: the
+/// supervisor takes events and answers with actions, so tests can put it through any history.
+Package {
+    name: "marrow.core"
+    src: "."
+    caps: []
+    deps: [Dep { name: "toml", source: .Blood }]
+}

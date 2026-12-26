@@ -1,0 +1,167 @@
+/// The database as clients may see it: applies Postgres's changes to the buckets.
+namespace sync.core
+
+/// Where a row is now, and its cells if Postgres might later leave some out of a change.
+struct Placed { buckets: Vec<str>, cells: Vec<Option<str>> }
+
+/// Postgres moves large values out of the row and then sends "unchanged" instead of the value. It
+/// never does that for a row smaller than this.
+const KEEP_CELLS: u64 = 128
+
+pub struct Mirror {
+    pub rules: Rules
+    pub buckets: Buckets
+    priv prefix: str
+    priv relations: Map<u32, Relation>
+    priv rows: Map<str, Placed>
+}
+
+@derive(Eq, Show)
+pub enum Trouble { NoId { table: str }, MissingValue { table: str, column: str }, UnknownTable { id: u32 } }
+
+/// `run` is unique to this run of the service: buckets are named after it, so clients replace what
+/// an earlier run sent them in one step instead of mixing the two.
+pub fn Mirror.new(move rules: Rules, run: u64) -> Mirror {
+    Mirror { rules, buckets: Buckets.new(run), prefix: "$run#", relations: Map.new(), rows: Map.new() }
+}
+
+pub fn Mirror.names_for(m: Mirror, user: str, claims: Map<str, str>, client: Map<str, str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for b in m.rules.buckets_for(user, claims, client) { out.push("${m.prefix}$b") }
+    out
+}
+
+/// Every table the rules read.
+pub fn Rules.tables(r: Rules) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in r.definitions { for q in d.data { let known = false; for t in out { if t == q.table { known = true } }; if !known { out.push(q.table.clone()) } } }
+    out
+}
+
+pub fn Mirror.describe(mut m: Mirror, move r: Relation) fails { Trouble } {
+    let has_id = false
+    for c in r.columns { if c.name == "id" { has_id = true } }
+    let used = false
+    for t in m.rules.tables() { if t == r.name { used = true } }
+    if used && !has_id { fail Trouble.NoId { table: r.name.clone() } }
+    m.relations.insert(r.id, r)
+}
+
+fn id_of(r: Relation, cells: Vec<Option<str>>) -> Option<str> {
+    for i in 0..std.num.min(r.columns.len(), cells.len()) { if r.columns[i].name == "id" { return cells[i].clone() } }
+    .None
+}
+
+fn plain(cells: Vec<Cell>) -> Vec<Option<str>> {
+    let out: Vec<Option<str>> = []
+    for c in cells { out.push(match c { .Text { value } => .Some(value.clone()), _ => .None }) }
+    out
+}
+
+/// The row `cells` is what row `id` holds now.
+pub fn Mirror.set(mut m: Mirror, relation: u32, move cells: Vec<Option<str>>) fails { Trouble } {
+    let r = try { m.relations.get(relation)?.clone() } catch { std.NotFound { .. } => fail Trouble.UnknownTable { id: relation } }
+    let id = id_of(r, cells) ?? return
+    let key = "${r.name}/$id"
+    let names: Vec<str> = []
+    for c in r.columns { names.push(c.name.clone()) }
+    let now: Vec<str> = []
+    for d in m.rules.definitions {
+        for q in d.data {
+            if q.table != r.name { continue }
+            let place = d.place(q, names, cells) ?? continue
+            let bucket = "${m.prefix}$place"
+            m.buckets.put(bucket, r.name, id, key, row_json(r.columns, cells, q.columns))
+            now.push(bucket)
+        }
+    }
+    m.leave(r.name, id, key, now)
+    let size: u64 = 0
+    for c in cells { if c is .Some(v) { size += v.len() } }
+    if now.is_empty() && size < KEEP_CELLS { let _ = m.rows.remove(key); return }
+    m.rows.insert(key, Placed { buckets: now, cells: if size < KEEP_CELLS { [] } else { cells } })
+}
+
+/// Tells every bucket the row was in, except those in `still`, that it's gone.
+fn Mirror.leave(mut m: Mirror, table: str, id: str, key: str, still: Vec<str>) {
+    let before: Vec<str> = try { m.rows.get(key)?.buckets.clone() } catch { std.NotFound { .. } => return }
+    for b in before {
+        let stays = false
+        for s in still { if s == b { stays = true } }
+        if !stays { m.buckets.remove(b, table, id, key) }
+    }
+}
+
+pub fn Mirror.drop(mut m: Mirror, relation: u32, cells: Vec<Option<str>>) fails { Trouble } {
+    let r = try { m.relations.get(relation)?.clone() } catch { std.NotFound { .. } => fail Trouble.UnknownTable { id: relation } }
+    let id = id_of(r, cells) ?? return
+    let key = "${r.name}/$id"
+    m.leave(r.name, id, key, [])
+    let _ = m.rows.remove(key)
+}
+
+/// Applies one change. The caller applies a transaction's changes together, so no client ever sees
+/// half of one.
+pub fn Mirror.apply(mut m: Mirror, move change: Change) fails { Trouble } {
+    match change {
+        .Relation { relation } => m.describe(relation)?
+        .Insert { relation, row } => m.set(relation, plain(row))?
+        .Delete { relation, old } => m.drop(relation, plain(old))?
+        .Update { relation, old, row } => {
+            let r = try { m.relations.get(relation)?.clone() } catch { std.NotFound { .. } => fail Trouble.UnknownTable { id: relation } }
+            let cells = plain(row)
+            let before = plain(old)
+            let id = id_of(r, cells) ?? return
+            let was = id_of(r, before) ?? id.clone()
+            for i in 0..row.len() {
+                if !(row[i] is .Unchanged) { continue }
+                let kept: Vec<Option<str>> = try { m.rows.get("${r.name}/$was")?.cells.clone() } catch { std.NotFound { .. } => [] }
+                if i < kept.len() { cells[i] = kept[i].clone() } else if i < old.len() && old[i] is .Text { .. } { cells[i] = before[i].clone() } else { 
+                    let used = false
+                    for t in m.rules.tables() { if t == r.name { used = true } }
+                    if used { fail Trouble.MissingValue { table: r.name.clone(), column: r.columns[i].name.clone() } }
+                }
+            }
+            if was != id { m.drop(relation, before)? }
+            m.set(relation, cells)?
+        }
+        .Truncate { relations } => {
+            for t in relations {
+                let name = try { m.relations.get(t)?.name.clone() } catch { std.NotFound { .. } => continue }
+                let gone: Vec<str> = []
+                for key in m.rows.keys() { if key.starts_with("$name/") { gone.push(key.clone()) } }
+                for key in gone { let id: str = key[name.len() + 1..].clone(); m.leave(name, id, key, []); let _ = m.rows.remove(key) }
+            }
+        }
+        _ => ()
+    }
+}
+
+/// One line of Postgres's `COPY` text format as cells.
+pub fn copy_row(line: [u8]) -> Vec<Option<str>> {
+    let out: Vec<Option<str>> = []
+    let end = if line.len() > 0 && line[line.len() - 1] == 10 { line.len() - 1 } else { line.len() }
+    let from: u64 = 0
+    loop {
+        let to = std.bytes.find_byte(line, from, end, 9)
+        let cell = line[from..to]
+        if cell.len() == 2 && cell[0] == 92 && cell[1] == 78 { out.push(.None)
+        } else if std.bytes.find_byte(cell, 0, cell.len(), 92) >= cell.len() { out.push(.Some(std.text.from_utf8_lossy(cell)))
+        } else {
+            let plain = std.bytes.Bytes.with_capacity(cell.len())
+            let i: u64 = 0
+            while i < cell.len() {
+                if cell[i] == 92 && i + 1 < cell.len() {
+                    i += 1
+                    plain.push_byte(match cell[i] { 98 => 8, 102 => 12, 110 => 10, 114 => 13, 116 => 9, 118 => 11, c => c })
+                } else { plain.push_byte(cell[i]) }
+                i += 1
+            }
+            out.push(.Some(std.text.from_utf8_lossy(plain.view_of())))
+        }
+        if to >= end { break }
+        from = to + 1
+        continue
+    }
+    out
+}

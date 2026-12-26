@@ -1,0 +1,182 @@
+/// `sys.Kernel`: every kernel operation a container needs, as one service. `sys.Kernel.Live`
+/// performs them; `sys.Kernel.Sim` models them.
+namespace sys
+
+/// What `wait` saw: nothing yet, or which child ended and how.
+@derive(Copy, Eq, Show)
+pub enum Waited {
+    StillRunning
+    Exited { pid: i32, code: i32 }
+    Killed { pid: i32, signal: i32 }
+}
+
+/// The parts of `stat` this workspace reads.
+@derive(Copy, Eq, Show)
+pub struct FileStat { mode: u32, uid: u32, gid: u32, size: u64, rdev: u64, mtime: i64, dev: u64, ino: u64 }
+
+pub fn FileStat.is_dir(s: FileStat) -> bool { s.mode & S_IFMT == S_IFDIR }
+pub fn FileStat.is_link(s: FileStat) -> bool { s.mode & S_IFMT == S_IFLNK }
+
+@derive(Copy, Eq, Show)
+pub struct PollFd { fd: i32, events: u32, ready: u32 = 0 }
+
+pub shareable service Kernel {
+    /// `clone3`: `0` in the new process, its pid in the caller. `cgroup` is a cgroup directory
+    /// descriptor the child is born in, or `-1`.
+    fn clone(flags: u64, cgroup: i32) -> i32 fails { std.os.Errno }
+    fn exec(path: str, argv: Vec<str>, env: Vec<str>) fails { std.os.Errno }
+    /// Ends the process at once, without running any cleanup.
+    fn exit(code: i32)
+    fn wait(pid: i32, block: bool) -> Waited fails { std.os.Errno }
+    fn kill(pid: i32, signal: i32) fails { std.os.Errno }
+    fn getpid() -> i32
+
+    fn mount(source: str, target: str, kind: str, flags: u64, data: str) fails { std.os.Errno }
+    fn umount(target: str, flags: u64) fails { std.os.Errno }
+    fn mount_setattr(fd: i32, path: str, recursive: bool, set: u64, clear: u64) fails { std.os.Errno }
+    fn pivot_root(new_root: str, put_old: str) fails { std.os.Errno }
+    fn chroot(path: str) fails { std.os.Errno }
+    fn chdir(path: str) fails { std.os.Errno }
+    fn fchdir(fd: i32) fails { std.os.Errno }
+
+    fn open(at: i32, path: str, flags: u64, mode: u32) -> i32 fails { std.os.Errno }
+    /// `openat2`, for paths that must stay inside `root` whatever symlinks they cross.
+    fn open_in(root: i32, path: str, flags: u64, mode: u32, resolve: u64) -> i32 fails { std.os.Errno }
+    fn close(fd: i32)
+    fn read(fd: i32, mut into: std.bytes.Bytes, max: u64) -> u64 fails { std.os.Errno }
+    /// Appends raw `linux_dirent64` rows to `into`; `0` at the end.
+    fn read_dir(fd: i32, mut into: std.bytes.Bytes) -> u64 fails { std.os.Errno }
+    fn write(fd: i32, data: [u8]) -> u64 fails { std.os.Errno }
+    fn dup_to(from: i32, to: i32) fails { std.os.Errno }
+    fn close_from(first: i32, cloexec: bool) fails { std.os.Errno }
+    fn mkdir(at: i32, path: str, mode: u32) fails { std.os.Errno }
+    fn unlink(at: i32, path: str, flags: u64) fails { std.os.Errno }
+    fn mknod(at: i32, path: str, mode: u32, dev: u64) fails { std.os.Errno }
+    fn symlink(target: str, at: i32, path: str) fails { std.os.Errno }
+    fn hardlink(from_at: i32, from: str, to_at: i32, to: str) fails { std.os.Errno }
+    fn rename(from: str, to: str) fails { std.os.Errno }
+    fn readlink(at: i32, path: str) -> str fails { std.os.Errno }
+    fn chmod(at: i32, path: str, mode: u32) fails { std.os.Errno }
+    fn fchmod(fd: i32, mode: u32) fails { std.os.Errno }
+    fn chown(at: i32, path: str, uid: u32, gid: u32, flags: u64) fails { std.os.Errno }
+    fn set_xattr(fd: i32, name: str, value: [u8]) fails { std.os.Errno }
+    fn set_mtime(at: i32, path: str, seconds: i64) fails { std.os.Errno }
+    fn stat(at: i32, path: str, flags: u64) -> FileStat fails { std.os.Errno }
+    fn umask(mode: u32) -> u32
+
+    fn unshare(flags: u64) fails { std.os.Errno }
+    fn setns(fd: i32, kind: u64) fails { std.os.Errno }
+    fn set_hostname(name: str) fails { std.os.Errno }
+    fn set_domainname(name: str) fails { std.os.Errno }
+    fn setsid() fails { std.os.Errno }
+
+    fn prctl(op: u64, a: u64, b: u64) -> i32 fails { std.os.Errno }
+    fn capset(effective: u64, permitted: u64, inheritable: u64) fails { std.os.Errno }
+    fn set_user(uid: u32, gid: u32, groups: Vec<u32>) fails { std.os.Errno }
+    fn set_rlimit(resource: u64, soft: u64, hard: u64) fails { std.os.Errno }
+    /// Installs a seccomp filter (`struct sock_filter` rows) on this process.
+    fn seccomp(program: [u8], flags: u64) fails { std.os.Errno }
+    /// Loads an eBPF program (`struct bpf_insn` rows) as the cgroup's device filter.
+    fn attach_device_filter(cgroup: i32, program: [u8]) fails { std.os.Errno }
+
+    fn pipe() -> (i32, i32) fails { std.os.Errno }
+    fn socketpair() -> (i32, i32) fails { std.os.Errno }
+    fn socket(domain: u64, kind: u64, protocol: u64) -> i32 fails { std.os.Errno }
+    /// `address` is a `struct sockaddr` as bytes, here and in `connect`.
+    fn bind(socket: i32, address: [u8]) fails { std.os.Errno }
+    fn connect(socket: i32, address: [u8]) fails { std.os.Errno }
+    fn set_option(socket: i32, level: u64, name: u64, value: [u8]) fails { std.os.Errno }
+    fn connect_unix(path: str) -> i32 fails { std.os.Errno }
+    /// Sends `fd` over the unix socket `socket`, with `name` as the message.
+    fn send_fd(socket: i32, fd: i32, name: str) fails { std.os.Errno }
+    fn recv_fd(socket: i32) -> i32 fails { std.os.Errno }
+    /// Blocks `signals` for this process and returns a descriptor that reads them.
+    fn signal_fd(signals: Vec<i32>) -> i32 fails { std.os.Errno }
+    fn unblock_signals() fails { std.os.Errno }
+    /// Waits up to `timeout_ms` (`-1`: forever) and marks what's ready.
+    fn poll(mut fds: Vec<PollFd>, timeout_ms: i32) -> u64 fails { std.os.Errno }
+    /// `ioctl` with an integer argument.
+    fn ioctl(fd: i32, request: u64, arg: u64) -> i32 fails { std.os.Errno }
+    /// `ioctl` with a buffer argument, read and written in place.
+    fn ioctl_buf(fd: i32, request: u64, mut buf: std.bytes.Bytes) fails { std.os.Errno }
+    /// Sets the machine's clock, in time since 1970.
+    fn set_clock(seconds: i64, nanos: i64) fails { std.os.Errno }
+    fn sync()
+    fn reboot(command: u32) fails { std.os.Errno }
+    /// Loads the kernel module open as `fd`.
+    fn load_module(fd: i32, params: str) fails { std.os.Errno }
+}
+
+/// Reads all of `path`.
+pub fn read_file(path: str) -> std.bytes.Bytes needs { Kernel } fails { std.os.Errno } {
+    let fd = Kernel.open(AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0)?
+    defer Kernel.close(fd)
+    let out = std.bytes.Bytes.with_capacity(8192)
+    while Kernel.read(fd, mut out, 65536)? > 0 {}
+    out
+}
+
+/// Writes all of `data` to `fd`.
+pub fn write_all(fd: i32, data: [u8]) needs { Kernel } fails { std.os.Errno } {
+    let at: u64 = 0
+    while at < data.len() { at += Kernel.write(fd, data[at..])? }
+}
+
+/// Creates or truncates `path` and writes `data` to it.
+pub fn write_file(path: str, data: [u8], mode: u32) needs { Kernel } fails { std.os.Errno } {
+    let fd = Kernel.open(AT_FDCWD, path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode)?
+    defer Kernel.close(fd)
+    write_all(fd, data)?
+}
+
+/// Writes `value` to an existing kernel control file (cgroup, procfs, sysfs) in one `write`.
+pub fn write_control(path: str, value: str) needs { Kernel } fails { std.os.Errno } {
+    let fd = Kernel.open(AT_FDCWD, path, O_WRONLY | O_CLOEXEC, 0)?
+    defer Kernel.close(fd)
+    let _ = Kernel.write(fd, value)?
+}
+
+/// Creates `path` and its missing parents. Existing directories are fine.
+pub fn mkdir_all(path: str, mode: u32) needs { Kernel } fails { std.os.Errno } {
+    try { Kernel.mkdir(AT_FDCWD, path, mode)?; return } catch {
+        std.os.Errno { code } if code == EEXIST => { return }
+        std.os.Errno { code } if code == ENOENT => {}
+        _ => ?
+    }
+    let parent = std.path.parent(path) ?? "/"
+    if parent != "/" && parent != "" && parent != path { mkdir_all(parent, mode)? }
+    try { Kernel.mkdir(AT_FDCWD, path, mode)? } catch {
+        std.os.Errno { code } if code == EEXIST => {}
+        _ => ?
+    }
+}
+
+pub fn exists(path: str) -> bool needs { Kernel } {
+    try { let _ = Kernel.stat(AT_FDCWD, path, 0)?; true } catch { std.os.Errno { .. } => false }
+}
+
+/// The names in directory `path`, without `.` and `..`.
+pub fn list_dir(path: str) -> Vec<str> needs { Kernel } fails { std.os.Errno } {
+    let fd = Kernel.open(AT_FDCWD, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0)?
+    defer Kernel.close(fd)
+    let out: Vec<str> = []
+    let raw = std.bytes.Bytes.with_capacity(32768)
+    loop {
+        raw.clear()
+        let n = Kernel.read_dir(fd, mut raw)?
+        if n == 0 { break }
+        let at: u64 = 0
+        while at + 19 <= n {
+            // struct linux_dirent64 { u64 ino; i64 off; u16 reclen; u8 type; char name[]; }
+            let size = std.bytes.load_u16_le(raw, at + 16).to_u64()
+            if size < 20 { break }
+            let from = at + 19
+            let end = std.bytes.find_byte(raw, from, at + size, 0)
+            let name = std.text.from_utf8_lossy(raw.view_of()[from..end])
+            if name != "." && name != ".." { out.push(name) }
+            at += size
+        }
+        continue
+    }
+    out
+}

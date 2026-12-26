@@ -1,0 +1,355 @@
+/// The live kernel: raw syscalls through C's `syscall`, x86-64 numbers. Nothing outside this file
+/// knows a syscall number or a struct layout.
+namespace sys
+
+@target(os: "linux")
+priv shareable extern service Raw {
+    fn ints(nr: i64, ...a: u64, b: u64, c: u64, d: u64, e: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn path(nr: i64, ...@ptr p: [u8], a: u64, b: u64, c: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn path2(nr: i64, ...@ptr p: [u8], @ptr q: [u8], a: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn at_path(nr: i64, ...at: i64, @ptr p: [u8], a: u64, b: u64, c: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn at_path_at_path(nr: i64, ...at: i64, @ptr p: [u8], at2: i64, @ptr q: [u8], a: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn path_at_path(nr: i64, ...@ptr p: [u8], at: i64, @ptr q: [u8]) -> i64 fails { std.os.Errno } = "syscall"
+    fn mount(nr: i64, ...@ptr source: [u8], @ptr target: [u8], @ptr kind: [u8], flags: u64, @ptr data: [u8]) -> i64 fails { std.os.Errno } = "syscall"
+    fn exec(nr: i64, ...@ptr p: [u8], @ptr argv: [u64], @ptr env: [u64]) -> i64 fails { std.os.Errno } = "syscall"
+    fn buf_in(nr: i64, ...a: i64, @ptr data: [u8], len: u64, b: u64, c: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn buf_out(nr: i64, ...a: i64, @ptr mut data: [u8], len: u64, b: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn args_in(nr: i64, ...@ptr data: [u8], len: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn two_bufs(nr: i64, ...@ptr a: [u8], @ptr b: [u8]) -> i64 fails { std.os.Errno } = "syscall"
+    fn at_path_in(nr: i64, ...at: i64, @ptr p: [u8], @ptr data: [u8], len: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn at_path_flags_in(nr: i64, ...at: i64, @ptr p: [u8], flags: u64, @ptr data: [u8], len: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn fd_path_in(nr: i64, ...fd: i64, @ptr p: [u8], @ptr data: [u8], len: u64, flags: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn at_path_out(nr: i64, ...at: i64, @ptr p: [u8], @ptr mut data: [u8], a: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn ints_in(nr: i64, ...a: u64, b: u64, @ptr data: [u8], c: u64, d: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn ints3_in(nr: i64, ...a: u64, b: u64, c: u64, @ptr data: [u8], len: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn ints_out(nr: i64, ...a: u64, b: u64, @ptr mut data: [u8], c: u64) -> i64 fails { std.os.Errno } = "syscall"
+    fn ints_triple_out(nr: i64, ...a: u64, b: u64, c: u64, @ptr mut data: [u8]) -> i64 fails { std.os.Errno } = "syscall"
+    fn out_ints(nr: i64, ...@ptr mut data: [u8], a: u64, b: u64) -> i64 fails { std.os.Errno } = "syscall"
+    /// `memmove` of nothing answers its destination: a slice's address, without `std.Unsafe`.
+    fn address(@ptr of: [u8], @ptr from: [u8], n: u64) -> u64 = "memmove"
+}
+
+priv fn address_of(data: [u8]) -> u64 needs { Raw } { Raw.address(data, data, 0) }
+priv fn keep<T>(_v: T) {}
+
+/// A path or name as C reads it: its bytes and a NUL. Text with a NUL inside is refused as
+/// `EINVAL`. A plain buffer and not a `std.mem.Arena`, whose guard pages cost three more syscalls
+/// per call.
+priv fn c(text: str) -> std.bytes.Bytes fails { std.os.Errno } {
+    let bytes: [u8] = text
+    if std.bytes.find_byte(bytes, 0, bytes.len(), 0) < bytes.len() { fail std.os.Errno { code: EINVAL } }
+    let out = std.bytes.Bytes.with_capacity(bytes.len() + 1)
+    out.push_bytes(bytes)
+    out.push_byte(0)
+    out
+}
+
+priv fn at(fd: i32) -> i64 { fd.to_i64() }
+
+pub layer Kernel.Live: Kernel needs { Raw } {
+    fn clone(flags: u64, cgroup: i32) -> i32 fails { std.os.Errno } {
+        let into: u64 = if cgroup >= 0 { CLONE_INTO_CGROUP } else { 0 }
+        // struct clone_args: flags, pidfd, child_tid, parent_tid, exit_signal, stack,
+        // stack_size, tls, set_tid, set_tid_size, cgroup
+        let args = std.bytes.Bytes.with_capacity(88)
+        args.push_u64_le(flags | into)
+        for i in 1..11u64 {
+            args.push_u64_le(if i == 4 { SIGCHLD.to_u64() } else if i == 10 && cgroup >= 0 { cgroup.to_u64() } else { 0 })
+        }
+        Raw.args_in(435, args, 88)?.to_i32()
+    }
+    fn exec(path: str, argv: Vec<str>, env: Vec<str>) fails { std.os.Errno } {
+        let texts: Vec<std.bytes.Bytes> = []
+        defer keep(texts)
+        for a in argv { texts.push(c(a)?) }
+        for e in env { texts.push(c(e)?) }
+        let args: Vec<u64> = Vec.with_capacity<u64>(argv.len() + 1)
+        for i in 0..argv.len() { args.push(address_of(texts[i])) }
+        args.push(0)
+        let vars: Vec<u64> = Vec.with_capacity<u64>(env.len() + 1)
+        for i in 0..env.len() { vars.push(address_of(texts[argv.len() + i])) }
+        vars.push(0)
+        let _ = Raw.exec(59, c(path)?, args, vars)?
+    }
+    fn exit(code: i32) { let _ = Raw.ints(231, code.to_u64(), 0, 0, 0, 0) ?? 0 }
+    fn wait(pid: i32, block: bool) -> Waited fails { std.os.Errno } {
+        let status: [u8; 4] = [0, 0, 0, 0]
+        let got: i64 = loop {
+            let r = try { Raw.buf_out(61, pid.to_i64(), mut status, if block { 0 } else { 1 }, 0)? } catch {
+                std.os.Errno { code } if code == EINTR => -4
+                _ => ?
+            }
+            if r != -4 { break r }
+            continue
+        }
+        if got == 0 { return .StillRunning }
+        let signal = (status[0] & 0x7f).to_i32()
+        if signal == 0 { .Exited { pid: got.to_i32(), code: status[1].to_i32() } }
+        else { .Killed { pid: got.to_i32(), signal: signal } }
+    }
+    fn kill(pid: i32, signal: i32) fails { std.os.Errno } { let _ = Raw.ints(62, pid.to_i64().to_u64(), signal.to_u64(), 0, 0, 0)? }
+    fn getpid() -> i32 { (Raw.ints(39, 0, 0, 0, 0, 0) ?? 0).to_i32() }
+
+    fn mount(source: str, target: str, kind: str, flags: u64, data: str) fails { std.os.Errno } {
+        let _ = Raw.mount(165, c(source)?, c(target)?, c(kind)?, flags, c(data)?)?
+    }
+    fn umount(target: str, flags: u64) fails { std.os.Errno } { let _ = Raw.path(166, c(target)?, flags, 0, 0)? }
+    fn mount_setattr(fd: i32, path: str, recursive: bool, set: u64, clear: u64) fails { std.os.Errno } {
+        // struct mount_attr: attr_set, attr_clr, propagation, userns_fd
+        let attr = std.bytes.Bytes.with_capacity(32)
+        attr.push_u64_le(set)
+        attr.push_u64_le(clear)
+        attr.push_u64_le(0)
+        attr.push_u64_le(0)
+        let flags = AT_EMPTY_PATH | (if recursive { 0x8000 } else { 0 })
+        let _ = Raw.at_path_flags_in(442, at(fd), c(path)?, flags, attr, 32)?
+    }
+    fn pivot_root(new_root: str, put_old: str) fails { std.os.Errno } { let _ = Raw.path2(155, c(new_root)?, c(put_old)?, 0)? }
+    fn chroot(path: str) fails { std.os.Errno } { let _ = Raw.path(161, c(path)?, 0, 0, 0)? }
+    fn chdir(path: str) fails { std.os.Errno } { let _ = Raw.path(80, c(path)?, 0, 0, 0)? }
+    fn fchdir(fd: i32) fails { std.os.Errno } { let _ = Raw.ints(81, fd.to_u64(), 0, 0, 0, 0)? }
+
+    fn open(at_fd: i32, path: str, flags: u64, mode: u32) -> i32 fails { std.os.Errno } {
+        Raw.at_path(257, at(at_fd), c(path)?, flags, mode.to_u64(), 0)?.to_i32()
+    }
+    fn open_in(root: i32, path: str, flags: u64, mode: u32, resolve: u64) -> i32 fails { std.os.Errno } {
+        let how = std.bytes.Bytes.with_capacity(24)
+        how.push_u64_le(flags)
+        how.push_u64_le(mode.to_u64())
+        how.push_u64_le(resolve)
+        Raw.at_path_in(437, at(root), c(path)?, how, 24)?.to_i32()
+    }
+    fn close(fd: i32) { let _ = Raw.ints(3, fd.to_u64(), 0, 0, 0, 0) ?? 0 }
+    fn read(fd: i32, mut into: std.bytes.Bytes, max: u64) -> u64 fails { std.os.Errno } {
+        let start = into.len()
+        into.resize(start + max, 0)
+        let n = Raw.buf_out(0, at(fd), mut into.slice_mut(start, start + max), max, 0) catch { e => { into.truncate(start); fail e } }
+        into.truncate(start + n.to_u64())
+        n.to_u64()
+    }
+    fn read_dir(fd: i32, mut into: std.bytes.Bytes) -> u64 fails { std.os.Errno } {
+        let start = into.len()
+        into.resize(start + 32768, 0)
+        let n = Raw.buf_out(217, at(fd), mut into.slice_mut(start, start + 32768), 32768, 0) catch { e => { into.truncate(start); fail e } }
+        into.truncate(start + n.to_u64())
+        n.to_u64()
+    }
+    fn write(fd: i32, data: [u8]) -> u64 fails { std.os.Errno } { Raw.buf_in(1, at(fd), data, data.len(), 0, 0)?.to_u64() }
+    fn dup_to(from: i32, to: i32) fails { std.os.Errno } { let _ = Raw.ints(33, from.to_u64(), to.to_u64(), 0, 0, 0)? }
+    fn close_from(first: i32, cloexec: bool) fails { std.os.Errno } { let _ = Raw.ints(436, first.to_u64(), 0xffffffff, if cloexec { 4 } else { 0 }, 0, 0)? }
+    fn mkdir(at_fd: i32, path: str, mode: u32) fails { std.os.Errno } { let _ = Raw.at_path(258, at(at_fd), c(path)?, mode.to_u64(), 0, 0)? }
+    fn unlink(at_fd: i32, path: str, flags: u64) fails { std.os.Errno } { let _ = Raw.at_path(263, at(at_fd), c(path)?, flags, 0, 0)? }
+    fn mknod(at_fd: i32, path: str, mode: u32, dev: u64) fails { std.os.Errno } { let _ = Raw.at_path(259, at(at_fd), c(path)?, mode.to_u64(), dev, 0)? }
+    fn symlink(target: str, at_fd: i32, path: str) fails { std.os.Errno } { let _ = Raw.path_at_path(266, c(target)?, at(at_fd), c(path)?)? }
+    fn hardlink(from_at: i32, from: str, to_at: i32, to: str) fails { std.os.Errno } { let _ = Raw.at_path_at_path(265, at(from_at), c(from)?, at(to_at), c(to)?, 0)? }
+    fn rename(from: str, to: str) fails { std.os.Errno } { let _ = Raw.path2(82, c(from)?, c(to)?, 0)? }
+    fn readlink(at_fd: i32, path: str) -> str fails { std.os.Errno } {
+        let out = std.bytes.Bytes.zeroed(4096)
+        let n = Raw.at_path_out(267, at(at_fd), c(path)?, mut out.slice_mut(0, 4096), 4096)?
+        out.truncate(n.to_u64())
+        out.to_str() catch { std.Malformed { .. } => fail std.os.Errno { code: EINVAL } }
+    }
+    fn chmod(at_fd: i32, path: str, mode: u32) fails { std.os.Errno } { let _ = Raw.at_path(268, at(at_fd), c(path)?, mode.to_u64(), 0, 0)? }
+    fn fchmod(fd: i32, mode: u32) fails { std.os.Errno } { let _ = Raw.ints(91, fd.to_u64(), mode.to_u64(), 0, 0, 0)? }
+    fn chown(at_fd: i32, path: str, uid: u32, gid: u32, flags: u64) fails { std.os.Errno } { let _ = Raw.at_path(260, at(at_fd), c(path)?, uid.to_u64(), gid.to_u64(), flags)? }
+    fn set_xattr(fd: i32, name: str, value: [u8]) fails { std.os.Errno } { let _ = Raw.fd_path_in(190, at(fd), c(name)?, value, value.len(), 0)? }
+    fn set_mtime(at_fd: i32, path: str, seconds: i64) fails { std.os.Errno } {
+        let times = std.bytes.Bytes.with_capacity(32)
+        for _ in 0..2u64 {
+            times.push_u64_le(seconds.to_u64())
+            times.push_u64_le(0)
+        }
+        let _ = Raw.at_path_in(280, at(at_fd), c(path)?, times, AT_SYMLINK_NOFOLLOW)?
+    }
+    fn stat(at_fd: i32, path: str, flags: u64) -> FileStat fails { std.os.Errno } {
+        let st = std.bytes.Bytes.zeroed(144)
+        let _ = Raw.at_path_out(262, at(at_fd), c(path)?, mut st.slice_mut(0, 144), flags)?
+        FileStat {
+            dev: std.bytes.load_u64_le(st, 0), ino: std.bytes.load_u64_le(st, 8), mode: (std.bytes.load_u64_le(st, 24) & 0xffffffff).to_u32(), uid: (std.bytes.load_u64_le(st, 24) >> 32).to_u32(),
+            gid: (std.bytes.load_u64_le(st, 32) & 0xffffffff).to_u32(), rdev: std.bytes.load_u64_le(st, 40), size: std.bytes.load_u64_le(st, 48), mtime: std.bytes.load_u64_le(st, 88).to_i64()
+        }
+    }
+    fn umask(mode: u32) -> u32 { (Raw.ints(95, mode.to_u64(), 0, 0, 0, 0) ?? 0).to_u32() }
+
+    fn unshare(flags: u64) fails { std.os.Errno } { let _ = Raw.ints(272, flags, 0, 0, 0, 0)? }
+    fn setns(fd: i32, kind: u64) fails { std.os.Errno } { let _ = Raw.ints(308, fd.to_u64(), kind, 0, 0, 0)? }
+    fn set_hostname(name: str) fails { std.os.Errno } { let _ = Raw.args_in(170, name, name.len())? }
+    fn set_domainname(name: str) fails { std.os.Errno } { let _ = Raw.args_in(171, name, name.len())? }
+    fn setsid() fails { std.os.Errno } { let _ = Raw.ints(112, 0, 0, 0, 0, 0)? }
+
+    fn prctl(op: u64, a: u64, b: u64) -> i32 fails { std.os.Errno } { Raw.ints(157, op, a, b, 0, 0)?.to_i32() }
+    fn capset(effective: u64, permitted: u64, inheritable: u64) fails { std.os.Errno } {
+        // _LINUX_CAPABILITY_VERSION_3, this thread; then two rows of effective/permitted/inheritable
+        let head = std.bytes.Bytes.with_capacity(8)
+        head.push_u32_le(0x20080522)
+        head.push_u32_le(0)
+        let data = std.bytes.Bytes.with_capacity(24)
+        for shift in [0u64, 32u64] {
+            data.push_u32_le(((effective >> shift) & 0xffffffff).to_u32())
+            data.push_u32_le(((permitted >> shift) & 0xffffffff).to_u32())
+            data.push_u32_le(((inheritable >> shift) & 0xffffffff).to_u32())
+        }
+        let _ = Raw.two_bufs(126, head, data)?
+    }
+    fn set_user(uid: u32, gid: u32, groups: Vec<u32>) fails { std.os.Errno } {
+        let list = std.bytes.Bytes.with_capacity(groups.len() * 4)
+        for g in groups { list.push_u32_le(g) }
+        // A user namespace that denies setgroups has no groups to drop.
+        try { let _ = Raw.buf_in(116, groups.len().to_i64(), list, 0, 0, 0)? } catch {
+            std.os.Errno { code } if code == EPERM && groups.len() == 0 => {}
+            _ => ?
+        }
+        let g = gid.to_u64()
+        let u = uid.to_u64()
+        let _ = Raw.ints(119, g, g, g, 0, 0)?
+        let _ = Raw.ints(117, u, u, u, 0, 0)?
+    }
+    fn set_rlimit(resource: u64, soft: u64, hard: u64) fails { std.os.Errno } {
+        let limit = std.bytes.Bytes.with_capacity(16)
+        limit.push_u64_le(soft)
+        limit.push_u64_le(hard)
+        let _ = Raw.ints_in(302, 0, resource, limit, 0, 0)?
+    }
+    fn seccomp(program: [u8], flags: u64) fails { std.os.Errno } {
+        // struct sock_fprog { u16 len; struct sock_filter *filter; }
+        let prog = std.bytes.Bytes.with_capacity(16)
+        prog.push_u64_le(program.len() / 8)
+        prog.push_u64_le(address_of(program))
+        let _ = Raw.ints_in(317, 1, flags, prog, 0, 0)?
+    }
+    fn attach_device_filter(cgroup: i32, program: [u8]) fails { std.os.Errno } {
+        let license: Vec<u8> = b"GPL\0"
+        defer keep(license)
+        // union bpf_attr for BPF_PROG_LOAD: prog_type 15 (CGROUP_DEVICE), insn_cnt, insns, license
+        let load = std.bytes.Bytes.with_capacity(72)
+        load.push_u32_le(15)
+        load.push_u32_le((program.len() / 8).to_u32())
+        load.push_u64_le(address_of(program))
+        load.push_u64_le(address_of(license))
+        for _ in 0..6u64 { load.push_u64_le(0) }
+        let prog = Raw.buf_in(321, 5, load, load.len(), 0, 0)?
+        defer { let _ = Raw.ints(3, prog.to_u64(), 0, 0, 0, 0) ?? 0 }
+        // BPF_PROG_ATTACH: target, program, attach type 6 (CGROUP_DEVICE), BPF_F_ALLOW_MULTI
+        let attach = std.bytes.Bytes.with_capacity(16)
+        attach.push_u32_le(cgroup.to_u32())
+        attach.push_u32_le(prog.to_u32())
+        attach.push_u32_le(6)
+        attach.push_u32_le(2)
+        let _ = Raw.buf_in(321, 8, attach, 16, 0, 0)?
+    }
+
+    fn pipe() -> (i32, i32) fails { std.os.Errno } {
+        let fds = std.bytes.Bytes.zeroed(8)
+        let _ = Raw.out_ints(293, mut fds.slice_mut(0, 8), O_CLOEXEC, 0)?
+        (std.bytes.load_u32_le(fds, 0).to_i32(), std.bytes.load_u32_le(fds, 4).to_i32())
+    }
+    fn socketpair() -> (i32, i32) fails { std.os.Errno } {
+        let fds = std.bytes.Bytes.zeroed(8)
+        // AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC
+        let _ = Raw.ints_triple_out(53, 1, 0x80001, 0, mut fds.slice_mut(0, 8))?
+        (std.bytes.load_u32_le(fds, 0).to_i32(), std.bytes.load_u32_le(fds, 4).to_i32())
+    }
+    fn socket(domain: u64, kind: u64, protocol: u64) -> i32 fails { std.os.Errno } { Raw.ints(41, domain, kind | 0x80000, protocol, 0, 0)?.to_i32() }
+    fn bind(socket: i32, address: [u8]) fails { std.os.Errno } { let _ = Raw.buf_in(49, at(socket), address, address.len(), 0, 0)? }
+    fn connect(socket: i32, address: [u8]) fails { std.os.Errno } { let _ = Raw.buf_in(42, at(socket), address, address.len(), 0, 0)? }
+    fn set_option(socket: i32, level: u64, name: u64, value: [u8]) fails { std.os.Errno } { let _ = Raw.ints3_in(54, socket.to_u64(), level, name, value, value.len())? }
+    fn connect_unix(path: str) -> i32 fails { std.os.Errno } {
+        if path.len() > 107 { fail std.os.Errno { code: 36 } }
+        let fd = Raw.ints(41, 1, 0x80001, 0, 0, 0)?
+        let addr = std.bytes.Bytes.with_capacity(110)
+        addr.push_u16_le(1)
+        addr.push_str(path)
+        addr.push_byte(0)
+        let _ = Raw.buf_in(42, fd, addr, addr.len(), 0, 0) catch { e => { let _ = Raw.ints(3, fd.to_u64(), 0, 0, 0, 0) ?? 0; fail e } }
+        fd.to_i32()
+    }
+    fn send_fd(socket: i32, fd: i32, name: str) fails { std.os.Errno } {
+        let text = std.bytes.of_str(if name == "" { "x" } else { name })
+        defer keep(text)
+        let iov = std.bytes.Bytes.with_capacity(16)
+        defer keep(iov)
+        iov.push_u64_le(address_of(text))
+        iov.push_u64_le(text.len())
+        // cmsghdr { len: 20, level: SOL_SOCKET, type: SCM_RIGHTS } and one descriptor
+        let control = std.bytes.Bytes.with_capacity(24)
+        defer keep(control)
+        control.push_u64_le(20)
+        control.push_u32_le(1)
+        control.push_u32_le(1)
+        control.push_u32_le(fd.to_u32())
+        control.push_u32_le(0)
+        let msg = message(address_of(iov), address_of(control))
+        let _ = Raw.buf_in(46, at(socket), msg, 0, 0, 0)?
+    }
+    fn recv_fd(socket: i32) -> i32 fails { std.os.Errno } {
+        let text = std.bytes.Bytes.zeroed(256)
+        defer keep(text)
+        let iov = std.bytes.Bytes.with_capacity(16)
+        defer keep(iov)
+        iov.push_u64_le(address_of(text))
+        iov.push_u64_le(256)
+        let control = std.bytes.Bytes.zeroed(24)
+        let msg = message(address_of(iov), address_of(control))
+        // MSG_CMSG_CLOEXEC
+        let _ = Raw.buf_out(47, at(socket), mut msg.slice_mut(0, 56), 0x40000000, 0)?
+        if std.bytes.load_u64_le(control, 0) != 20 { fail std.os.Errno { code: EINVAL } }
+        std.bytes.load_u32_le(control, 16).to_i32()
+    }
+    fn signal_fd(signals: Vec<i32>) -> i32 fails { std.os.Errno } {
+        let bits: u64 = 0
+        for s in signals { bits |= 1 << (s - 1).to_u64() }
+        let mask = std.bytes.Bytes.with_capacity(8)
+        mask.push_u64_le(bits)
+        let _ = Raw.buf_in(14, 0, mask, 0, 8, 0)?
+        Raw.buf_in(289, -1, mask, 8, O_CLOEXEC, 0)?.to_i32()
+    }
+    fn unblock_signals() fails { std.os.Errno } {
+        let none: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+        let _ = Raw.buf_in(14, 2, none, 0, 8, 0)?
+    }
+    fn poll(mut fds: Vec<PollFd>, timeout_ms: i32) -> u64 fails { std.os.Errno } {
+        let rows = std.bytes.Bytes.with_capacity(fds.len() * 8)
+        for f in fds {
+            rows.push_u32_le(f.fd.to_u32())
+            rows.push_u16_le(f.events.to_u16())
+            rows.push_u16_le(0)
+        }
+        let size = rows.len()
+        let n = try { Raw.out_ints(7, mut rows.slice_mut(0, size), fds.len(), timeout_ms.to_i64().to_u64())? } catch {
+            std.os.Errno { code } if code == EINTR => 0
+            _ => ?
+        }
+        for i in 0..fds.len() { fds[i].ready = if n > 0 { std.bytes.load_u16_le(rows, i * 8 + 6).to_u32() } else { 0 } }
+        n.to_u64()
+    }
+    fn ioctl(fd: i32, request: u64, arg: u64) -> i32 fails { std.os.Errno } { Raw.ints(16, fd.to_u64(), request, arg, 0, 0)?.to_i32() }
+    fn ioctl_buf(fd: i32, request: u64, mut buf: std.bytes.Bytes) fails { std.os.Errno } {
+        let n = buf.len()
+        let _ = Raw.ints_out(16, fd.to_u64(), request, mut buf.slice_mut(0, n), 0)?
+    }
+    fn set_clock(seconds: i64, nanos: i64) fails { std.os.Errno } {
+        let t = std.bytes.Bytes.with_capacity(16)
+        t.push_u64_le(seconds.to_u64())
+        t.push_u64_le(nanos.to_u64())
+        let _ = Raw.buf_in(227, 0, t, 0, 0, 0)?
+    }
+    fn sync() { let _ = Raw.ints(162, 0, 0, 0, 0, 0) ?? 0 }
+    fn reboot(command: u32) fails { std.os.Errno } { let _ = Raw.ints(169, 0xfee1dead, 672274793, command.to_u64(), 0, 0)? }
+    fn load_module(fd: i32, params: str) fails { std.os.Errno } { let _ = Raw.at_path(313, at(fd), c(params)?, 0, 0, 0)? }
+}
+
+/// The whole live kernel, for a program's `main`.
+pub bundle Host = { Raw, Kernel.Live }
+
+/// `struct msghdr` with one iovec and 24 bytes of control data.
+priv fn message(iov: u64, control: u64) -> std.bytes.Bytes {
+    let msg = std.bytes.Bytes.with_capacity(56)
+    msg.push_u64_le(0)
+    msg.push_u64_le(0)
+    msg.push_u64_le(iov)
+    msg.push_u64_le(1)
+    msg.push_u64_le(control)
+    msg.push_u64_le(24)
+    msg.push_u64_le(0)
+    msg
+}

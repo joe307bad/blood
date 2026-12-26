@@ -1,0 +1,167 @@
+/// The local side: what the service has sent, what's waiting to go out, and when it may show.
+namespace sync.local
+
+@derive(Eq, Show)
+pub struct Error { pub why: str }
+pub fn from_db(e: bsqlite.Error) -> Error { Error { why: "$e" } }
+
+/// A local table that is synced. Columns the service sends and this doesn't name are ignored.
+pub struct Table { pub name: str, pub columns: Vec<str> }
+
+const TABLES: [str; 6] = [
+    "CREATE TABLE IF NOT EXISTS ps_buckets (name TEXT PRIMARY KEY, last_op INTEGER NOT NULL, sum INTEGER NOT NULL)"
+    "CREATE TABLE IF NOT EXISTS ps_oplog (bucket TEXT NOT NULL, key TEXT NOT NULL, op INTEGER NOT NULL, kind TEXT NOT NULL, row TEXT NOT NULL, data TEXT, PRIMARY KEY (bucket, key))"
+    "CREATE INDEX IF NOT EXISTS ps_oplog_row ON ps_oplog (kind, row)"
+    "CREATE TABLE IF NOT EXISTS ps_changed (kind TEXT NOT NULL, row TEXT NOT NULL, PRIMARY KEY (kind, row))"
+    "CREATE TABLE IF NOT EXISTS ps_crud (seq INTEGER PRIMARY KEY, op TEXT NOT NULL, kind TEXT NOT NULL, row TEXT NOT NULL)"
+    "CREATE TABLE IF NOT EXISTS ps_meta (name TEXT PRIMARY KEY, value TEXT NOT NULL)"
+]
+
+fn run(mut db: bsqlite.Database, sql: str, values: Vec<bsqlite.OwnedVal>) -> i64 needs { std.sys.Fs } fails { Error } { db.exec_params(sql, values) catch { e => fail from_db(e) } }
+fn ask(mut db: bsqlite.Database, sql: str, values: Vec<bsqlite.OwnedVal>) -> bsqlite.RowSet needs { std.sys.Fs } fails { Error } { db.query_params(sql, values) catch { e => fail from_db(e) } }
+fn text(v: str) -> bsqlite.OwnedVal { bsqlite.OwnedVal.text(v) }
+fn cell(r: bsqlite.RowSet, row: u64, column: u64) -> str { if r.cell(row, column) is .Some(.Text(t)) { std.text.from_utf8_lossy(t) } else { "" } }
+fn number(r: bsqlite.RowSet, row: u64, column: u64) -> i64 { if r.cell(row, column) is .Some(.Int(n)) { n } else { 0 } }
+fn quoted(name: str) -> str { "\"${name.replace("\"", "\"\"")}\"" }
+
+pub fn setup(mut db: bsqlite.Database) needs { std.sys.Fs } fails { Error } { for t in TABLES { let _ = db.exec(t) catch { e => fail from_db(e) } } }
+
+/// Notes that this device changed a row, so it's sent. Call it in the transaction that changes it.
+pub fn changed(mut db: bsqlite.Database, table: str, id: str) needs { std.sys.Fs } fails { Error } { let _ = run(mut db, "INSERT INTO ps_crud (op, kind, row) VALUES ('PUT', ?, ?)", [text(table), text(id)])? }
+pub fn removed(mut db: bsqlite.Database, table: str, id: str) needs { std.sys.Fs } fails { Error } { let _ = run(mut db, "INSERT INTO ps_crud (op, kind, row) VALUES ('DELETE', ?, ?)", [text(table), text(id)])? }
+
+pub fn meta(mut db: bsqlite.Database, name: str) -> str needs { std.sys.Fs } fails { Error } { let r = ask(mut db, "SELECT value FROM ps_meta WHERE name = ?", [text(name)])?; if r.len() > 0 { cell(r, 0, 0) } else { "" } }
+pub fn set_meta(mut db: bsqlite.Database, name: str, value: str) needs { std.sys.Fs } fails { Error } { let _ = run(mut db, "INSERT OR REPLACE INTO ps_meta VALUES (?, ?)", [text(name), text(value)])? }
+
+/// The next changes to send, and the last one's number.
+pub struct Outgoing { pub crud: Vec<Crud>, pub upto: i64 }
+@derive(std.Json)
+pub struct Crud { pub op: str, pub table: str, pub id: str, pub data: Option<Map<str, std.json.Value>> = .None }
+@derive(std.Json)
+pub struct Batch { pub crud: Vec<Crud> }
+
+pub fn outgoing(mut db: bsqlite.Database, tables: Vec<Table>) -> Outgoing needs { std.sys.Fs } fails { Error } {
+    let r = ask(mut db, "SELECT seq, op, kind, row FROM ps_crud ORDER BY seq LIMIT 100", [])?
+    let out = Outgoing { crud: [], upto: 0 }
+    for i in 0..r.len() {
+        out.upto = number(r, i, 0)
+        let (kind, id) = (cell(r, i, 2), cell(r, i, 3))
+        let c = Crud { op: cell(r, i, 1), table: kind.clone(), id: id.clone() }
+        if c.op == "PUT" {
+            let columns: Vec<str> = []
+            for t in tables { if t.name == kind { columns = t.columns.clone() } }
+            if columns.is_empty() { fail Error { why: "`$kind` isn't a synced table" } }
+            let names: Vec<str> = []
+            for k in columns { names.push(quoted(k)) }
+            let row = ask(mut db, "SELECT ${std.text.join(names, ", ")} FROM ${quoted(kind)} WHERE id = ?", [text(id)])?
+            // Changed, then removed: the removal is further down the queue.
+            if row.len() == 0 { continue }
+            let data: Map<str, std.json.Value> = Map.new()
+            for k in 0..columns.len() {
+                let v: std.json.Value = match row.cell(0, k) {
+                    .Some(.Int(n)) => .Number { value: std.json.Number { text: "$n" } }
+                    .Some(.Real(n)) => .Number { value: std.json.Number { text: std.json.encode(n) } }
+                    .Some(.Text(t)) => .Str { value: std.text.from_utf8_lossy(t) }
+                    _ => .Null
+                }
+                data.insert(columns[k].clone(), v)
+            }
+            c.data = .Some(data)
+        }
+        out.crud.push(c)
+    }
+    out
+}
+
+pub fn sent(mut db: bsqlite.Database, upto: i64) needs { std.sys.Fs } fails { Error } { let _ = run(mut db, "DELETE FROM ps_crud WHERE seq <= ?", [.Int(upto)])? }
+
+pub fn waiting(mut db: bsqlite.Database) -> u64 needs { std.sys.Fs } fails { Error } { number(ask(mut db, "SELECT COUNT(*) FROM ps_crud", [])?, 0, 0).to_u64() }
+
+pub fn buckets(mut db: bsqlite.Database) -> Vec<sync.core.BucketRequest> needs { std.sys.Fs } fails { Error } {
+    let r = ask(mut db, "SELECT name, last_op FROM ps_buckets", [])?
+    let out: Vec<sync.core.BucketRequest> = []
+    for i in 0..r.len() { out.push(sync.core.BucketRequest { name: cell(r, i, 0), after: "${number(r, i, 1)}" }) }
+    out
+}
+
+pub fn as_op(t: str) -> i64 { std.num.parse_i64(t) catch { _ => 0 } }
+
+/// Stores a line of operations. A later operation on a row replaces the earlier one; its checksum
+/// stays in the bucket's sum, since the service counts both.
+pub fn receive(mut db: bsqlite.Database, d: sync.core.Data) needs { std.sys.Fs } fails { Error } {
+    let old = ask(mut db, "SELECT sum, last_op FROM ps_buckets WHERE name = ?", [text(d.bucket)])?
+    let sum = if old.len() > 0 { number(old, 0, 0).to_u32() } else { 0 }
+    let last = if old.len() > 0 { number(old, 0, 1) } else { 0 }
+    for o in d.data {
+        let op = as_op(o.op_id)
+        if op <= last { continue }
+        last = op
+        sum = sync.core.add(sum, (o.checksum & 0xffffffff).to_u32())
+        if o.op == "MOVE" { continue }
+        if o.op == "CLEAR" {
+            let _ = run(mut db, "INSERT OR IGNORE INTO ps_changed SELECT kind, row FROM ps_oplog WHERE bucket = ?", [text(d.bucket)])?
+            let _ = run(mut db, "DELETE FROM ps_oplog WHERE bucket = ?", [text(d.bucket)])?
+            sum = (o.checksum & 0xffffffff).to_u32()
+            continue
+        }
+        let (kind, row) = (o.object_type.clone() ?? "", o.object_id.clone() ?? "")
+        let key = "$kind/$row/${o.subkey.clone() ?? ""}"
+        let _ = run(mut db, "INSERT OR IGNORE INTO ps_changed VALUES (?, ?)", [text(kind), text(row)])?
+        if o.data is .Some(data) { let _ = run(mut db, "INSERT OR REPLACE INTO ps_oplog VALUES (?, ?, ?, ?, ?, ?)", [text(d.bucket), text(key), .Int(op), text(kind), text(row), text(data)])? } else { let _ = run(mut db, "DELETE FROM ps_oplog WHERE bucket = ? AND key = ?", [text(d.bucket), text(key)])? }
+    }
+    let _ = run(mut db, "INSERT OR REPLACE INTO ps_buckets VALUES (?, ?, ?)", [text(d.bucket), .Int(last), .Int(sum.to_i64())])?
+}
+
+fn forget(mut db: bsqlite.Database, bucket: str) needs { std.sys.Fs } fails { Error } {
+    let _ = run(mut db, "INSERT OR IGNORE INTO ps_changed SELECT kind, row FROM ps_oplog WHERE bucket = ?", [text(bucket)])?
+    let _ = run(mut db, "DELETE FROM ps_oplog WHERE bucket = ?", [text(bucket)])?
+    let _ = run(mut db, "DELETE FROM ps_buckets WHERE name = ?", [text(bucket)])?
+}
+
+/// Buckets whose contents don't add up to what the service says; they're forgotten, to be fetched
+/// again.
+pub fn verify(mut db: bsqlite.Database, listed: Map<str, u32>) -> u64 needs { std.sys.Fs } fails { Error } {
+    let have = ask(mut db, "SELECT name, sum FROM ps_buckets", [])?
+    let want = listed.clone()
+    let bad: u64 = 0
+    for i in 0..have.len() {
+        let name = cell(have, i, 0)
+        // A bucket the service no longer lists is one this client may no longer see.
+        let expect = want.get_cloned(name) ?? { forget(mut db, name)?; continue }
+        if number(have, i, 1).to_u32() != expect { forget(mut db, name)?; bad += 1 }
+        let _ = want.remove(name)
+    }
+    for name in want.keys() { if (want.get_cloned(name) ?? 0) != 0 { bad += 1 } }
+    bad
+}
+
+/// Makes the app's tables show what has arrived.
+pub fn publish(mut db: bsqlite.Database, tables: Vec<Table>) -> u64 needs { std.sys.Fs } fails { Error } {
+    let r = ask(mut db, "SELECT kind, row, (SELECT data FROM ps_oplog o WHERE o.kind = c.kind AND o.row = c.row ORDER BY op DESC LIMIT 1) FROM ps_changed c", [])?
+    let n: u64 = 0
+    for i in 0..r.len() {
+        let (kind, id) = (cell(r, i, 0), cell(r, i, 1))
+        for t in tables {
+            if t.name != kind { continue }
+            n += 1
+            if r.cell(i, 2) is .Some(.Text(raw)) {
+                let row = std.json.decode_bytes<Map<str, std.json.Value>>(raw) catch { e => fail Error { why: "a row can't be read: ${e.format()}" } }
+                let (names, marks, values): (Vec<str>, Vec<str>, Vec<bsqlite.OwnedVal>) = ([], [], [])
+                for c in t.columns {
+                    let v = row.get_cloned(c) ?? continue
+                    names.push(quoted(c))
+                    marks.push("?")
+                    values.push(match v {
+                        .Str { value } => text(value)
+                        .Number { value } => try { bsqlite.OwnedVal.Int(std.num.parse_i64(value.text)?) } catch { _ => bsqlite.OwnedVal.Real(std.num.parse_f64(value.text) catch { _ => 0.0 }) }
+                        .Bool { value } => bsqlite.OwnedVal.bool(value)
+                        _ => .Null
+                    })
+                }
+                let _ = run(mut db, "INSERT OR REPLACE INTO ${quoted(kind)} (${std.text.join(names, ", ")}) VALUES (${std.text.join(marks, ", ")})", values)?
+            } else { let _ = run(mut db, "DELETE FROM ${quoted(kind)} WHERE id = ?", [text(id)])? }
+        }
+    }
+    let _ = run(mut db, "DELETE FROM ps_changed", [])?
+    n
+}

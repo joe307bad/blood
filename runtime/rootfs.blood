@@ -1,0 +1,179 @@
+/// Building the container's file tree, inside its new mount namespace. Every path from the config
+/// resolves through `openat2(RESOLVE_IN_ROOT)`, so a symlink planted in an image can't aim a mount
+/// or a device node at the host.
+namespace runtime
+
+/// `/proc/self/fd/N`: a path to exactly the file already open as `fd`.
+fn fd_path(fd: i32) -> str { "/proc/self/fd/$fd" }
+
+fn mounted(source: str, target: str, kind: str, flags: u64, data: str, label: str) needs { sys.Kernel } fails { Error } {
+    sys.Kernel.mount(source, target, kind, flags, data) catch { e => fail at("mount", label, e) }
+}
+
+/// Opens `path` inside `root`, creating what's missing: directories on the way, then a directory
+/// or an empty file.
+fn open_target(root: i32, path: str, dir: bool) -> i32 needs { sys.Kernel } fails { Error } {
+    let flags = sys.O_PATH | sys.O_CLOEXEC
+    try { return sys.Kernel.open_in(root, path, flags, 0, sys.RESOLVE_IN_ROOT)? } catch {
+        std.os.Errno { code } if code == sys.ENOENT => {}
+        e => fail at("open", path, e)
+    }
+    let here = sys.Kernel.open_in(root, "/", flags | sys.O_DIRECTORY, 0, sys.RESOLVE_IN_ROOT) catch { e => fail at("open", "/", e) }
+    let parts: Vec<str> = []
+    for part in path.split("/") { if part != "" && part != "." { parts.push(part.clone()) } }
+    let so_far = ""
+    for i in 0..parts.len() {
+        so_far.push("/")
+        so_far.push(parts[i])
+        let last = i + 1 == parts.len()
+        let next = try { sys.Kernel.open_in(root, so_far, flags, 0, sys.RESOLVE_IN_ROOT)? } catch {
+            std.os.Errno { code } if code == sys.ENOENT => {
+                if last && !dir {
+                    let made = sys.Kernel.open(here, parts[i], sys.O_CREAT | sys.O_NOFOLLOW | sys.O_CLOEXEC, 0o644) catch { e => fail at("create", so_far, e) }
+                    sys.Kernel.close(made)
+                } else {
+                    sys.Kernel.mkdir(here, parts[i], 0o755) catch { e => fail at("create", so_far, e) }
+                }
+                sys.Kernel.open_in(root, so_far, flags, 0, sys.RESOLVE_IN_ROOT) catch { e => fail at("open", so_far, e) }
+            }
+            e => fail at("open", so_far, e)
+        }
+        sys.Kernel.close(here)
+        here = next
+    }
+    here
+}
+
+/// Performs one config mount under `root`.
+fn mount_one(root: i32, m: oci.Mount, cgroup_ns: bool) needs { sys.Kernel } fails { Error } {
+    let plan = oci.MountPlan.from_options(m.options)
+    let bind = plan.is_bind() || m.kind == "bind"
+    let dir = if bind { (sys.Kernel.stat(sys.AT_FDCWD, m.source, 0) catch { e => fail at("bind source", m.source, e) }).is_dir() } else { true }
+    let target = open_target(root, m.destination, dir)?
+    defer sys.Kernel.close(target)
+    let to = fd_path(target)
+    if bind {
+        let recursive = plan.flags & sys.MS_REC
+        mounted(m.source, to, "", sys.MS_BIND | recursive, "", m.destination)?
+        if plan.needs_remount() || plan.recursive_set | plan.recursive_clear != 0 {
+            // `target` still names the directory underneath; reopen to reach the mount on top.
+            let top = open_target(root, m.destination, dir)?
+            defer sys.Kernel.close(top)
+            if plan.needs_remount() { mounted("", fd_path(top), "", plan.flags & ~sys.MS_REC | sys.MS_BIND | sys.MS_REMOUNT, "", m.destination)? }
+            attributes(top, plan, m.destination)?
+        }
+    } else if m.kind == "cgroup" || m.kind == "cgroup2" {
+        if cgroup_ns { mounted("cgroup", to, "cgroup2", plan.flags, "", m.destination)? }
+        else {
+            mounted("/sys/fs/cgroup", to, "", sys.MS_BIND | sys.MS_REC, "", m.destination)?
+            let top = open_target(root, m.destination, true)?
+            defer sys.Kernel.close(top)
+            mounted("", fd_path(top), "", plan.flags | sys.MS_BIND | sys.MS_REMOUNT, "", m.destination)?
+        }
+    } else {
+        try { sys.Kernel.mount(m.source, to, m.kind, plan.flags, plan.data)? } catch {
+            // Without its own network namespace a user namespace may not mount sysfs: show the host's.
+            std.os.Errno { code } if code == sys.EPERM && m.kind == "sysfs" => mounted("/sys", to, "", sys.MS_BIND | sys.MS_REC, "", m.destination)?
+            e => fail at("mount", m.destination, e)
+        }
+        if plan.recursive_set | plan.recursive_clear != 0 {
+            let top = open_target(root, m.destination, true)?
+            defer sys.Kernel.close(top)
+            attributes(top, plan, m.destination)?
+        }
+    }
+    for p in plan.propagation {
+        let top = open_target(root, m.destination, dir)?
+        defer sys.Kernel.close(top)
+        mounted("", fd_path(top), "", p, "", m.destination)?
+    }
+}
+
+fn attributes(fd: i32, plan: oci.MountPlan, label: str) needs { sys.Kernel } fails { Error } {
+    if plan.recursive_set | plan.recursive_clear == 0 { return }
+    sys.Kernel.mount_setattr(fd, "", true, plan.recursive_set, plan.recursive_clear) catch { e => fail at("set attributes of", label, e) }
+}
+
+struct Node { name: str, minor: u64, major: u64 }
+const NODES: [Node; 6] = [
+    Node { name: "null", major: 1, minor: 3 }, Node { name: "zero", major: 1, minor: 5 },
+    Node { name: "full", major: 1, minor: 7 }, Node { name: "random", major: 1, minor: 8 },
+    Node { name: "urandom", major: 1, minor: 9 }, Node { name: "tty", major: 5, minor: 0 },
+]
+
+/// The kernel's `dev_t` for `major`:`minor`.
+pub fn device_number(major: u64, minor: u64) -> u64 {
+    (minor & 0xff) | ((major & 0xfff) << 8) | ((minor & ~0xff) << 12) | ((major & ~0xfff) << 32)
+}
+
+/// Fills `/dev`: the spec's default nodes and links, then the config's own devices.
+fn make_devices(root: i32, devices: Vec<oci.Device>, user_ns: bool) needs { sys.Kernel } fails { Error } {
+    let dev = open_target(root, "/dev", true)?
+    defer sys.Kernel.close(dev)
+    let old = sys.Kernel.umask(0)
+    defer { let _ = sys.Kernel.umask(old) }
+    for n in NODES {
+        if user_ns { bind_device(root, "/dev/${n.name}")?; continue }
+        try { sys.Kernel.mknod(dev, n.name, sys.S_IFCHR | 0o666, device_number(n.major, n.minor))? } catch {
+            std.os.Errno { code } if code == sys.EEXIST => { continue }
+            std.os.Errno { code } if code == sys.EPERM => bind_device(root, "/dev/${n.name}")?
+            e => fail at("create device", n.name, e)
+        }
+    }
+    let links = [("/proc/self/fd", "fd"), ("/proc/self/fd/0", "stdin"), ("/proc/self/fd/1", "stdout"), ("/proc/self/fd/2", "stderr"), ("pts/ptmx", "ptmx")]
+    for link in links {
+        try { sys.Kernel.symlink(link.0, dev, link.1)? } catch {
+            std.os.Errno { code } if code == sys.EEXIST => { continue }
+            e => fail at("link", link.1, e)
+        }
+    }
+    for d in devices {
+        if user_ns { bind_device(root, d.path)?; continue }
+        let kind: u32 = match d.kind { "c" | "u" => sys.S_IFCHR, "b" => sys.S_IFBLK, "p" => sys.S_IFIFO, _ => fail bad("device", d.path, "unknown type ${d.kind}") }
+        let parent = open_target(root, std.path.parent(d.path) ?? "/", true)?
+        defer sys.Kernel.close(parent)
+        let parts = d.path.split("/")
+        let name = parts.pop() ?? ""
+        let number = device_number(std.num.max(d.major, 0).to_u64(), std.num.max(d.minor, 0).to_u64())
+        try { sys.Kernel.mknod(parent, name, kind | (d.file_mode ?? 0o666) & 0o7777, number)? } catch {
+            std.os.Errno { code } if code == sys.EEXIST => {}
+            e => fail at("create device", d.path, e)
+        }
+        if (d.uid ?? 0) != 0 || (d.gid ?? 0) != 0 {
+            sys.Kernel.chown(parent, name, d.uid ?? 0, d.gid ?? 0, sys.AT_SYMLINK_NOFOLLOW) catch { e => fail at("chown", d.path, e) }
+        }
+    }
+}
+
+fn bind_device(root: i32, path: str) needs { sys.Kernel } fails { Error } {
+    let target = open_target(root, path, false)?
+    defer sys.Kernel.close(target)
+    mounted(path, fd_path(target), "", sys.MS_BIND, "", path)?
+}
+
+/// Hides `path`: an unreadable file becomes `/dev/null`, a directory an empty read-only tmpfs.
+fn mask(path: str) needs { sys.Kernel } fails { Error } {
+    try { sys.Kernel.mount("/dev/null", path, "", sys.MS_BIND, "")? } catch {
+        std.os.Errno { code } if code == sys.ENOENT => { return }
+        std.os.Errno { code } if code == sys.ENOTDIR => mounted("tmpfs", path, "tmpfs", sys.MS_RDONLY, "", path)?
+        e => fail at("mask", path, e)
+    }
+}
+
+fn make_read_only(path: str) needs { sys.Kernel } fails { Error } {
+    try { sys.Kernel.mount(path, path, "", sys.MS_BIND | sys.MS_REC, "")? } catch {
+        std.os.Errno { code } if code == sys.ENOENT => { return }
+        e => fail at("make read-only", path, e)
+    }
+    remount_read_only(path)?
+}
+
+/// Remounts read-only, keeping flags the mount is locked with (inside a user namespace, dropping
+/// `nosuid` and the like is refused).
+fn remount_read_only(path: str) needs { sys.Kernel } fails { Error } {
+    let flags = sys.MS_BIND | sys.MS_REMOUNT | sys.MS_RDONLY
+    try { sys.Kernel.mount("", path, "", flags, "")? } catch {
+        std.os.Errno { code } if code == sys.EPERM => mounted("", path, "", flags | sys.MS_NOSUID | sys.MS_NODEV | sys.MS_NOEXEC, "", path)?
+        e => fail at("remount read-only", path, e)
+    }
+}

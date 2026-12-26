@@ -1,0 +1,16 @@
+/// `vessel`: pull images and run containers, with no daemon. The runtime is linked in, so a run
+/// starts no helper program.
+Package {
+    name: "vessel.cli"
+    src: "."
+    entry: "vessel.cli.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "sys", allow_ffi: true }
+        Dep { name: "oci" }
+        Dep { name: "runtime" }
+        Dep { name: "store", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "distribution", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

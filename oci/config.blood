@@ -1,0 +1,199 @@
+/// The OCI runtime spec's `config.json`. Unknown members are ignored, as the spec asks.
+namespace oci
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct Config {
+    pub oci_version: str
+    pub process: Option<Process> = .None
+    pub root: Option<Root> = .None
+    pub hostname: str = ""
+    pub domainname: str = ""
+    pub mounts: Vec<Mount> = []
+    pub hooks: Option<Hooks> = .None
+    pub annotations: Map<str, str> = Map.new()
+    pub linux: Option<Linux> = .None
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct Process {
+    pub terminal: bool = false
+    pub console_size: Option<ConsoleSize> = .None
+    pub user: User = User {}
+    pub args: Vec<str> = []
+    pub env: Vec<str> = []
+    pub cwd: str = "/"
+    pub capabilities: Option<Capabilities> = .None
+    pub rlimits: Vec<Rlimit> = []
+    pub no_new_privileges: bool = false
+    pub apparmor_profile: str = ""
+    pub oom_score_adj: Option<i64> = .None
+    pub selinux_label: str = ""
+}
+
+@derive(std.Json, Copy)
+pub struct ConsoleSize { pub height: u64 = 0, pub width: u64 = 0 }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct User { pub uid: u32 = 0, pub gid: u32 = 0, pub umask: Option<u32> = .None, pub additional_gids: Vec<u32> = [] }
+
+@derive(std.Json)
+pub struct Capabilities {
+    pub bounding: Vec<str> = []
+    pub effective: Vec<str> = []
+    pub permitted: Vec<str> = []
+    pub inheritable: Vec<str> = []
+    pub ambient: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct Rlimit { @std.Json(rename: "type") pub kind: str, pub hard: u64, pub soft: u64 }
+
+@derive(std.Json)
+pub struct Root { pub path: str, pub readonly: bool = false }
+
+@derive(std.Json)
+pub struct Mount {
+    pub destination: str
+    @std.Json(rename: "type") pub kind: str = ""
+    pub source: str = ""
+    pub options: Vec<str> = []
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct Hooks {
+    pub prestart: Vec<Hook> = []
+    pub create_runtime: Vec<Hook> = []
+    pub create_container: Vec<Hook> = []
+    pub start_container: Vec<Hook> = []
+    pub poststart: Vec<Hook> = []
+    pub poststop: Vec<Hook> = []
+}
+
+@derive(std.Json)
+pub struct Hook { pub path: str, pub args: Vec<str> = [], pub env: Vec<str> = [], pub timeout: Option<i64> = .None }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct Linux {
+    pub uid_mappings: Vec<IdMap> = []
+    pub gid_mappings: Vec<IdMap> = []
+    pub sysctl: Map<str, str> = Map.new()
+    pub resources: Option<Resources> = .None
+    pub cgroups_path: str = ""
+    pub namespaces: Vec<Namespace> = []
+    pub devices: Vec<Device> = []
+    pub seccomp: Option<Seccomp> = .None
+    pub rootfs_propagation: str = ""
+    pub masked_paths: Vec<str> = []
+    pub readonly_paths: Vec<str> = []
+}
+
+@derive(std.Json, Copy)
+pub struct IdMap {
+    @std.Json(rename: "containerID") pub container_id: u32 = 0
+    @std.Json(rename: "hostID") pub host_id: u32 = 0
+    pub size: u32 = 0
+}
+
+@derive(std.Json)
+pub struct Namespace { @std.Json(rename: "type") pub kind: str, pub path: str = "" }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct Device {
+    @std.Json(rename: "type") pub kind: str
+    pub path: str
+    pub major: i64 = 0
+    pub minor: i64 = 0
+    pub file_mode: Option<u32> = .None
+    pub uid: Option<u32> = .None
+    pub gid: Option<u32> = .None
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct Resources {
+    pub devices: Vec<DeviceRule> = []
+    pub memory: Option<Memory> = .None
+    pub cpu: Option<Cpu> = .None
+    pub pids: Option<Pids> = .None
+    @std.Json(rename: "blockIO") pub block_io: Option<BlockIo> = .None
+    pub hugepage_limits: Vec<HugepageLimit> = []
+    pub unified: Map<str, str> = Map.new()
+}
+
+@derive(std.Json)
+pub struct DeviceRule {
+    pub allow: bool
+    @std.Json(rename: "type") pub kind: str = "a"
+    pub major: Option<i64> = .None
+    pub minor: Option<i64> = .None
+    pub access: str = "rwm"
+}
+
+@derive(std.Json, Copy)
+pub struct Memory { pub limit: Option<i64> = .None, pub reservation: Option<i64> = .None, pub swap: Option<i64> = .None }
+
+@derive(std.Json)
+pub struct Cpu {
+    pub shares: Option<u64> = .None
+    pub quota: Option<i64> = .None
+    pub burst: Option<u64> = .None
+    pub period: Option<u64> = .None
+    pub cpus: str = ""
+    pub mems: str = ""
+    pub idle: Option<i64> = .None
+}
+
+@derive(std.Json, Copy)
+pub struct Pids { pub limit: Option<i64> = .None }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct BlockIo {
+    pub weight: Option<u64> = .None
+    pub throttle_read_bps_device: Vec<Throttle> = []
+    pub throttle_write_bps_device: Vec<Throttle> = []
+    @std.Json(rename: "throttleReadIOPSDevice") pub throttle_read_iops_device: Vec<Throttle> = []
+    @std.Json(rename: "throttleWriteIOPSDevice") pub throttle_write_iops_device: Vec<Throttle> = []
+}
+
+@derive(std.Json, Copy)
+pub struct Throttle { pub major: i64, pub minor: i64, pub rate: u64 }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct HugepageLimit { pub page_size: str, pub limit: u64 }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct Seccomp {
+    pub default_action: str
+    pub default_errno_ret: Option<u32> = .None
+    pub architectures: Vec<str> = []
+    pub flags: Vec<str> = []
+    pub listener_path: str = ""
+    pub syscalls: Vec<SyscallRule> = []
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct SyscallRule {
+    pub names: Vec<str>
+    pub action: str
+    pub errno_ret: Option<u32> = .None
+    pub args: Vec<SyscallArg> = []
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct SyscallArg { pub index: u32, pub value: u64, pub value_two: u64 = 0, pub op: str }
+
+/// The container state every OCI runtime reports and hands to hooks.
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct State {
+    pub oci_version: str
+    pub id: str
+    pub status: str
+    pub pid: i32 = 0
+    pub bundle: str
+    pub annotations: Map<str, str> = Map.new()
+}
+
+pub fn Config.parse(text: [u8]) -> Config fails { std.json.Bad } { std.json.decode_bytes<Config>(text)? }
+
+/// A setting the kernel compilers refuse, and why.
+@derive(Eq, Show)
+pub struct Unsupported { pub what: str, pub value: str }

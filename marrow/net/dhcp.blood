@@ -1,0 +1,69 @@
+/// The DHCP messages (RFC 2131), as bytes in and values out.
+namespace marrow.net
+
+@derive(Eq, Show)
+pub struct Offer {
+    pub kind: u8
+    pub address: u32
+    pub server: u32 = 0
+    pub mask: u32 = 0
+    pub router: u32 = 0
+    pub names: Vec<u32> = []
+    pub lease_s: u32 = 0
+}
+
+pub const DISCOVER: u8 = 1
+pub const OFFER: u8 = 2
+pub const REQUEST: u8 = 3
+pub const ACK: u8 = 5
+pub const NAK: u8 = 6
+
+pub fn dotted(a: u32) -> str { "${a >> 24}.${a >> 16 & 255}.${a >> 8 & 255}.${a & 255}" }
+
+/// A question to every server. `wanted` and `server` go with a request.
+pub fn question(kind: u8, id: u32, mac: [u8], wanted: u32, server: u32) -> std.bytes.Bytes requires mac.len() >= 6 {
+    let m = std.bytes.Bytes.zeroed(240)
+    m.set(0, 1)
+    m.set(1, 1)
+    m.set(2, 6)
+    m.put_u32_be(4, id)
+    // We have no address yet, so answers must be broadcast.
+    m.put_u16_be(10, 0x8000)
+    for i in 0..6 { m.set(28 + i, mac[i]) }
+    m.put_u32_be(236, 0x63825363)
+    m.push_bytes([53u8, 1, kind])
+    if wanted != 0 { m.push_bytes([50u8, 4]); m.push_u32_be(wanted) }
+    if server != 0 { m.push_bytes([54u8, 4]); m.push_u32_be(server) }
+    // Mask, router, name servers, lease time.
+    m.push_bytes([55u8, 4, 1, 3, 6, 51, 255])
+    if m.len() < 300 { m.resize(300, 0) }
+    m
+}
+
+/// What a server answered to question `id`, or `.None` for anything else, however broken.
+pub fn answer(m: [u8], id: u32) -> Option<Offer> {
+    if m.len() < 240 || m[0] != 2 { return .None }
+    if std.bytes.load_u32_be(m, 4) != id || std.bytes.load_u32_be(m, 236) != 0x63825363 { return .None }
+    let o = Offer { kind: 0, address: std.bytes.load_u32_be(m, 16) }
+    let at: u64 = 240
+    while at + 1 < m.len() && m[at] != 255 {
+        if m[at] == 0 { at += 1; continue }
+        let n = m[at + 1].to_u64()
+        let from = at + 2
+        if from + n > m.len() { return .None }
+        if m[at] == 53 && n == 1 { o.kind = m[from] }
+        if n >= 4 {
+            let v = std.bytes.load_u32_be(m, from)
+            match m[at] {
+                1 => o.mask = v
+                3 => o.router = v
+                6 => for i in 0..n / 4 { o.names.push(std.bytes.load_u32_be(m, from + i * 4)) }
+                51 => o.lease_s = v
+                54 => o.server = v
+                _ => ()
+            }
+        }
+        at = from + n
+    }
+    if o.kind == 0 { .None } else { .Some(o) }
+}

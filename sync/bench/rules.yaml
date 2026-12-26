@@ -1,0 +1,6 @@
+# The same file configures both services. `writes` is Sync's own; PowerSync leaves writing to you.
+bucket_definitions:
+  team:
+    parameters: SELECT request.jwt() ->> 'team' AS team
+    data:
+      - SELECT * FROM runs WHERE team = bucket.team

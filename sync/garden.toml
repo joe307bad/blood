@@ -1,0 +1,88 @@
+# How Garden verifies Sync against the official PowerSync service. Run it with `sh sync/bench.sh`.
+[product]
+name = "sync"
+
+[[scenario]]
+name = "a client's copy adds up"
+run = "sync-load verify sync-bench-blood:8080 red"
+expect_output = "100000"
+
+[[scenario]]
+name = "the official service sends the same rows"
+run = "sync-load verify sync-bench-official:8080 red"
+expect_output = "100000"
+
+[[scenario]]
+name = "a team sees only its own rows"
+run = "sync-load verify sync-bench-blood:8080 blue"
+expect_output = "1000"
+
+[[scenario]]
+name = "a team without rows gets none"
+run = "sync-load verify sync-bench-blood:8080 nobody"
+expect_output = "0"
+
+# A new device: 100,000 rows.
+[[benchmark]]
+name = "first copy"
+metric = "printed"
+run = "sync-load copy sync-bench-blood:8080 red 1"
+samples = 20
+warmup = 2
+
+[[benchmark.baseline]]
+name = "powersync"
+run = "sync-load copy sync-bench-official:8080 red 1"
+
+[[guardrail]]
+benchmark = "first copy"
+of = "powersync"
+
+# 100 devices at once, 1,000 rows each.
+[[benchmark]]
+name = "100 clients connect"
+metric = "printed"
+run = "sync-load copy sync-bench-blood:8080 blue 100"
+samples = 20
+warmup = 2
+
+[[benchmark.baseline]]
+name = "powersync"
+run = "sync-load copy sync-bench-official:8080 blue 100"
+
+[[guardrail]]
+benchmark = "100 clients connect"
+of = "powersync"
+
+# From sending a commit to Postgres until all 100 connected devices have the row.
+[[benchmark]]
+name = "a change reaches 100 clients"
+metric = "printed"
+run = "sync-load change sync-bench-blood:8080 blue 100"
+samples = 30
+warmup = 2
+
+[[benchmark.baseline]]
+name = "powersync"
+run = "sync-load change sync-bench-official:8080 blue 100"
+
+[[guardrail]]
+benchmark = "a change reaches 100 clients"
+of = "powersync"
+
+# After the load above. The official service also needs MongoDB, which isn't counted.
+[[benchmark]]
+name = "memory"
+metric = "printed"
+unit = "MB"
+run = "sh sync/bench/memory.sh '[^ ]*sync-service'"
+samples = 5
+warmup = 0
+
+[[benchmark.baseline]]
+name = "powersync"
+run = "sh sync/bench/memory.sh node"
+
+[[guardrail]]
+benchmark = "memory"
+of = "powersync"

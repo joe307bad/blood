@@ -1,0 +1,71 @@
+namespace sync.core
+
+const RULES: str = """
+bucket_definitions:
+  everyone:
+    data:
+      - SELECT * FROM products
+  mine:
+    parameters: SELECT request.user_id() AS owner
+    data:
+      - SELECT id, title FROM lists WHERE owner = bucket.owner AND hidden = 'no'
+"""
+
+test "rules place rows and choose buckets" {
+    let r = Rules.parse(RULES)?
+    assert r.buckets_for("ann", Map.new(), Map.new()) == ["everyone[]", "mine[\"ann\"]"]
+    let d = r.definitions[1]
+    let names: Vec<str> = ["id", "owner", "hidden"]
+    assert d.place(d.data[0], names, [.Some("1"), .Some("ann"), .Some("no")]) == .Some("mine[\"ann\"]")
+    assert d.place(d.data[0], names, [.Some("1"), .Some("ann"), .Some("yes")]) == .None
+    assert d.place(d.data[0], names, [.Some("1"), .None, .Some("no")]) == .None
+}
+
+test "rules that would leak or be half understood are refused" {
+    for bad in [
+        "SELECT id FROM lists", "SELECT title FROM lists WHERE owner = bucket.owner", "SELECT id FROM lists WHERE owner = bucket.other"
+        "SELECT id FROM lists WHERE owner = bucket.owner OR 1 = 1", "SELECT id FROM lists JOIN x WHERE owner = bucket.owner", "SELECT id FROM lists WHERE owner = title"
+    ] { assert (try Rules.parse("bucket_definitions:\n  mine:\n    parameters: SELECT request.user_id() AS owner\n    data:\n      - $bad\n")).is_err() }
+}
+
+test "a client without the parameter gets no bucket" {
+    let r = Rules.parse("bucket_definitions:\n  p:\n    parameters: SELECT request.parameters() ->> 'product' AS product\n    data:\n      - SELECT * FROM runs WHERE product = bucket.product\n")?
+    assert r.buckets_for("ann", Map.new(), Map.new()) == []
+}
+
+test "a truncated change is an error, never a crash" {
+    // Insert into relation 5, one text cell "hi".
+    let whole: [u8] = [73, 0, 0, 0, 5, 78, 0, 1, 116, 0, 0, 0, 2, 104, 105]
+    assert read_change(whole)? == .Insert { relation: 5, row: [.Text { value: "hi" }] }
+    for cut in 0..whole.len() { assert (try read_change(whole[..cut])).is_err() }
+}
+
+test "whatever pieces data is sent in, a client ends with every operation and the right sum" (seed: u64, mut t: std.Tape) {
+    let b = Buckets.new(100)
+    let n = t.pick(40) + 1
+    for i in 0..n { if t.pick(4) == 0 { b.remove("x[]", "t", "$i", "k$i") } else { b.put("x[]", "t", "$i", "k$i", "{\"v\":\"${t.pick(1000)}\"}") } }
+    let (at, sum, seen): (u64, u32, u64) = (0, 0, 0)
+    while at < n {
+        let out = std.bytes.Bytes.new()
+        at = b.push_data(0, at, n, t.pick(400), mut out)
+        let d = (std.json.decode_bytes<Line>(out.view_of()[..out.len() - 1])?).data ?? Data { bucket: "" }
+        for o in d.data {
+            seen += 1
+            let expect = match o.data { .Some(x) => put_checksum("t", o.object_id ?? "", x), .None => remove_checksum(o.subkey ?? "") }
+            assert o.checksum == expect.to_i64()
+            sum = add(sum, expect)
+        }
+        assert d.has_more == (at < n)
+    }
+    assert seen == n && sum == b.checksum(0)
+}
+
+test "writing is refused unless a rule names the table and the caller" {
+    let r = Rules.parse("bucket_definitions:\n  a:\n    data:\n      - SELECT * FROM t\nwrites:\n  runs: team = request.jwt() ->> 'team'\n")?
+    let claims: Map<str, str> = Map.new()
+    assert r.may_write("runs", "ann", claims) == .None
+    claims.insert("team", "red")
+    assert r.may_write("runs", "ann", claims) == .Some(("team", "red"))
+    assert r.may_write("t", "ann", claims) == .None
+    assert (try Rules.parse("bucket_definitions:\n  a:\n    data:\n      - SELECT * FROM t\nwrites:\n  runs: team = request.parameters() ->> 'team'\n")).is_err()
+}

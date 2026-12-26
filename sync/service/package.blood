@@ -1,0 +1,13 @@
+/// `sync-service`: follows a Postgres database and streams each client the rows its rules allow.
+Package {
+    name: "sync.service"
+    src: "."
+    entry: "sync.service.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "sync.core" }
+        Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "jwt", source: .Blood }
+    ]
+}

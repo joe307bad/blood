@@ -1,0 +1,8 @@
+/// `sync.core`: which rows go to whom, and the exact bytes that say so. `caps: []`: the part that
+/// decides who may see a row can't do anything but decide.
+Package {
+    name: "sync.core"
+    src: "."
+    caps: []
+    deps: [Dep { name: "yaml", source: .Blood }]
+}

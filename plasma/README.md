@@ -6,38 +6,58 @@ Plasma is **step 1** of the [workspace plan](../README.md). [Garden](../garden/R
 
 Why the name: plasma is the clear, translucent part of blood, as Liquid Glass is the translucent layer of Apple's interface.
 
-## Where Blood is today
+![Garden for Mac, a Plasma app](../docs/shots/garden-mac-light.png)
 
-Blood's own [`ui`](https://github.com/anomalyco/blood/tree/dev/pkg/ui) package (v0.0.23) draws windows itself with Metal. On macOS 26 and later it puts a real `NSGlassEffectView` behind the window, but its buttons, fields, lists and toolbars are drawn by Blood. They don't get Liquid Glass and don't behave like Apple's controls: no automatic Dynamic Type, standard menus and shortcuts, system accessibility or iPhone-to-Mac adaptation. Custom-drawn controls can imitate Apple's look, but much of the HIG is behavior, and Liquid Glass changes with every OS release.
+## What exists
 
-So Plasma doesn't draw anything itself.
+| Package | Job |
+|---|---|
+| `plasma` (`core/`), `caps: []` | The description of a screen, with the types that make guideline violations impossible to write |
+| `plasma.mac` (`mac/`) | Draws it on macOS 26 with AppKit's own controls |
+| `plasma.phone` (`phone/`) | Draws it on iOS 26 with UIKit's own controls |
 
-## Architecture: Blood describes, SwiftUI renders
+Everything is Blood: there is no Swift, Objective-C or C. The plan was a renderer in SwiftUI. Blood turned out to call AppKit and UIKit directly, which leaves one language, no generated bindings and a smaller app. Apple's controls bring Liquid Glass, Dynamic Type, dark mode and VoiceOver with them. What this gives up is anything only SwiftUI has, and one renderer for both systems.
 
-```
-  your app (Blood, no FFI)
-      │  state, draw(), on(msg)
-      ▼
-  plasma.core          caps: []    typed view description + HIG rules as types
-      │  view tree (generated C ABI)
-      ▼
-  plasma.swiftui       Swift       one generic renderer, written once
-      │
-      ▼
-  SwiftUI ──▶ real controls, Liquid Glass, Dynamic Type, VoiceOver, menus
-```
+App packages hold no FFI, so they can't reach AppKit or UIKit around Plasma.
 
-| Package | Language | Job |
+## Checking it
+
+| Check | Command | Where |
 |---|---|---|
-| `plasma.core` | Blood, `caps: []` | The view description (navigation, sidebars, toolbars, lists, forms, sheets, alerts, buttons) and the types that make HIG violations impossible to write. Pure: no I/O, no platform code. |
-| `plasma.hig` | Blood, `caps: []` | Design tokens, SF Symbols as a generated enum, constant checks, and `plasma.hig.audit` for the rules that need layout. |
-| `plasma.bridge` | Blood + `blood-swift` | Sends the view tree and messages across the C ABI. [`blood-swift`](https://github.com/anomalyco/blood/tree/dev/tools/blood-swift) generates the Swift package from the compiler's own header, so the two sides can't drift apart. |
-| `plasma.swiftui` | Swift | A single generic renderer that turns the view tree into SwiftUI, with `.glassEffect()` and `GlassEffectContainer` where the HIG calls for them. App authors never touch it. |
-| `plasma.host` | Xcode templates | Host app projects for macOS and iOS, since Blood's Apple app targets build static libraries. |
+| Every rule refuses a program that breaks it (11 of them), and a correct one compiles | `sh plasma/refusals/check.sh` | anywhere |
+| Wording at run time: short, title-case button names and so on, on every Garden screen | `blood test` | anywhere |
+| Layout: nothing clipped, controls at least 44 points, a VoiceOver name on each, at the smallest, usual and largest text | `sh plasma/phone/photograph.sh APP ID OUT` | a Mac, on a simulated iPhone |
+| Launch time and memory against Apple's apps | `garden run -f plasma/garden.toml` | a Mac |
 
-**Targets:** macOS 26 and iOS/iPadOS 26 or newer, the first releases with Liquid Glass. No fallback for older systems.
+Medians on GitHub's macOS 26 runner ([record](../docs/records/plasma.json)):
 
-**Why SwiftUI and not AppKit and UIKit:** one renderer serves Mac, iPhone and iPad; SwiftUI gets new Liquid Glass features first; and some of them, like the `.glassEffect()` modifier, exist only in SwiftUI. Blood can't call Swift directly, so the renderer is the one piece of Swift in Plasma.
+| | Garden | TextEdit | Calculator | Activity Monitor |
+|---|---|---|---|---|
+| Launch to window | 590 ms | 724 ms | 1012 ms | 888 ms |
+| Memory | 24.8 MB | 33.8 MB | 39.6 MB | 37.3 MB |
+
+These apps do more than Garden does. The comparison shows that Plasma adds little, not that Garden is the better editor.
+
+## TestFlight
+
+Pushing a tag such as `testflight-1` builds Garden for iPhone, signs it and uploads it for internal testers. It needs, once:
+
+1. An app record in App Store Connect with your bundle ID. Set the ID as the repository variable `GARDEN_BUNDLE_ID` if it isn't `dev.blood.garden`.
+2. An App Store Connect API key. Apple's cloud signing for distribution most likely needs the **Admin** role.
+3. Four secrets, set from your own terminal:
+
+```sh
+gh secret set APPLE_TEAM_ID
+gh secret set ASC_KEY_ID
+gh secret set ASC_ISSUER_ID
+gh secret set ASC_KEY_P8 < AuthKey_XXXXXXXXXX.p8
+```
+
+The upload has not been run yet: it can't be without those.
+
+## The design
+
+The rest of this page is the full design. Of it, the 11 rules in [`refusals/`](refusals) and the layout audit above exist today; tabs, alerts, sheets, contrast checks and iPad layouts do not.
 
 ## What the compiler enforces
 
@@ -92,17 +112,10 @@ Layout-dependent rules run headless in `blood test`, across Mac, iPhone and iPad
 
 Tone of writing, icon design and whether a flow makes sense can't be automated. Garden tracks a short manual HIG review as a gate on each release.
 
-## Milestones
-
-1. `plasma.core` with the type-level rules, and a test for every rule proving that a violating program is refused.
-2. The SwiftUI renderer on macOS: a window with a sidebar, toolbar and Liquid Glass, written only in Blood.
-3. `plasma.hig.audit` running headless, in a container, in CI.
-4. iOS and iPadOS through the same renderer and an Xcode host project.
-5. Garden, built entirely with Plasma, passes the audit on Mac, iPhone and iPad.
-
 ## Limits
 
-- Blood is pre-alpha and Apple's APIs change every year. Expect breakage at each new OS release.
-- The renderer is Swift, so building a Plasma app needs a Mac with Xcode 26 or newer. `plasma.core`, `plasma.hig` and the audit are plain Blood and run anywhere, including in containers.
-- Android, Linux and Windows are out of scope. Blood's `ui` package remains the cross-platform option.
-- Passing Plasma's checks isn't the same as passing App Store review.
+- Blood is pre-alpha and Apple's APIs change every year.
+- Linking an app needs a Mac with Xcode 26. `plasma.core` and type-checking everything run anywhere.
+- A press that destroys something stays disabled on iPhone, because that renderer can't ask for confirmation yet.
+- On iPhone, Garden shows the measurements it was built with. It doesn't sync yet.
+- Passing these checks isn't the same as passing App Store review.

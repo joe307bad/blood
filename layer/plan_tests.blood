@@ -1,0 +1,48 @@
+namespace layer
+
+fn plan(bytes: [u8], step: u64) -> Vec<Op> fails { Error } {
+    let p = Planner.new()
+    let out: Vec<Op> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + step, bytes.len())
+        p.push(bytes[at..end])
+        at = end
+        while p.next()? is .Some(op) { if !(op is .Data { .. }) { out.push(op) } }
+    }
+    p.finish()?
+    out
+}
+
+fn archive(headers: Vec<tar.Header>) -> Vec<u8> fails { tar.Error } {
+    let out: Vec<u8> = []
+    let w = tar.Writer.for_format(.Pax, tar.Options { validate_paths: false })
+    for h in headers { w.write_entry(h, b"", mut out)? }
+    w.finish(mut out)?
+    out
+}
+
+test "whiteouts become deletions and never files" {
+    let ops = plan(archive([tar.Header.file("etc/.wh.passwd", 0), tar.Header.file("var/.wh..wh..opq", 0), tar.Header.file(".wh.tmp", 0)])?, 512)?
+    assert ops[0] == .Whiteout { path: "etc/passwd" }
+    assert ops[1] == .Opaque { path: "var" }
+    assert ops[2] == .Whiteout { path: "tmp" }
+}
+
+test "a path that climbs out is refused, wherever it hides" {
+    for bad in ["../etc/passwd", "a/../../b", "/../x", ".wh..."] { assert (try clean_path(bad)).is_err() || bad == ".wh..." }
+    assert (try plan(archive([tar.Header.file("a/.wh...", 0)])?, 512)).is_err()
+    assert (try plan(archive([tar.Header.hardlink("a", "../../etc/shadow")])?, 512)).is_err()
+    assert clean_path("/./usr//bin/")? == "usr/bin"
+}
+
+test "absolute symlink targets are kept as text" {
+    let ops = plan(archive([tar.Header.symlink("etc/mtab", "/proc/mounts")])?, 7)?
+    let .Symlink { target, .. } = ops[0] else { assert false; return }
+    assert target == "/proc/mounts"
+}
+
+test "a layer cut short anywhere is an error" {
+    let whole = archive([tar.Header.dir("a"), tar.Header.file("a/b", 0)])?
+    for cut in 1..whole.len() / 512 { assert (try plan(whole[..cut * 512], 4096)).is_err() }
+}

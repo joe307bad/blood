@@ -1,0 +1,11 @@
+/// `distribution`: image names, and pulling manifests and layers from an OCI registry over HTTPS.
+/// It hands bytes to its caller; the wide `caps` are what the HTTP and TLS packages ask for.
+Package {
+    name: "distribution"
+    src: "."
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http.tls", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

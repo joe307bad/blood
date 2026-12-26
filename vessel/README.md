@@ -4,6 +4,35 @@ Docker, rewritten in Blood. A container runtime, image store and CLI with no dae
 
 See the [workspace plan](../README.md) for the shared architecture and phases.
 
+![Vessel running containers, on Marrow](../docs/shots/vessel.png)
+
+## What exists
+
+`vessel pull|run|ps|stop|rm|images…` and `vessel-runc`, an OCI runtime. No daemon. `sh vessel/bench.sh` runs [`garden.toml`](garden.toml) in an isolated container. Medians on an i7-6700 ([record](../docs/records/vessel.json)):
+
+| | Vessel | Rivals |
+|---|---|---|
+| OCI runtime, `run` of `/bin/true` | 7.8 ms | crun 14.4 ms, runc 45.3 ms |
+| `run --rm` | 13.6 ms | Docker 288.9 ms, Podman 180.0 ms |
+| Pull and unpack `python:3-slim` | 792 ms | Docker 1491 ms, Podman 1367 ms |
+| Memory for 10 idle containers | 3.1 MB | Docker 255 MB, Podman 186 MB |
+
+Every tool used host networking. Docker does more for its time: a daemon with an API, log collection and a stricter system call filter. youki was measured apart from this record: 27.0 ms against Vessel's 4.1 ms.
+
+**Conformance.** Of 58 [OCI runtime tests](https://github.com/opencontainers/runtime-tools), Vessel passes 17, skips 20 and fails 21. In the same setup crun passes 16, youki 12 and runc 12, so many of the failures belong to the suite or the setup. It is not a clean pass.
+
+**A simulated kernel.** `sys.Kernel.Sim` keeps files, descriptors, processes and cgroups in memory, so `blood test runtime` needs no Linux. Its tests fail every single kernel call of a launch in turn, and hold two promises: `launch` leaves nothing behind, and if any step of the sandbox fails the program never starts. They found a leaked descriptor that no test on a real kernel had.
+
+### Limits
+
+- The system call filter lists what is refused; Docker's lists what is allowed, which is safer.
+- `--memory` allows no swap, where Docker allows as much again.
+- Networking is host or none. No volumes beyond binds, no build, no zstd layers.
+- Not tested: terminals, user namespaces, pause and resume, running under `dockerd`.
+- Of the kernel handles, `Container` and `Cgroup` are linear. Mounts and namespaces are not.
+
+The rest of this page is the original design.
+
 ## What it replaces
 
 | Docker piece | Vessel equivalent |

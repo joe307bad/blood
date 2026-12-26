@@ -1,0 +1,24 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request: { branches: [main] }
+  workflow_dispatch:
+concurrency: { group: "ci-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }
+permissions: { contents: read }
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -q -t blood-toolchain toolchain
+      - name: Check, test and build
+        run: |
+          docker run --rm -v "$PWD:/src" -e HOME=/tmp blood-toolchain sh -euc '
+            git config --global --add safe.directory /src
+            blood pkg fetch
+            blood check
+            blood test
+            mkdir -p target
+            blood build vessel.runc.main --target x86_64-unknown-linux-musl -o target/vessel-runc'

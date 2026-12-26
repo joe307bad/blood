@@ -1,0 +1,37 @@
+/// A process's limits, capabilities and syscall filter, resolved to numbers before anything is
+/// created: a config the kernel can't honor is refused while there's still nothing to undo.
+namespace runtime
+
+pub struct Limit { resource: u64, soft: u64, hard: u64 }
+@derive(Copy)
+pub struct Capset { bounding: u64, effective: u64, permitted: u64, inheritable: u64, ambient: u64 }
+
+pub struct Privileges {
+    limits: Vec<Limit> = []
+    capabilities: Option<Capset> = .None
+    filter: Option<std.bytes.Bytes> = .None
+    filter_flags: u64 = 0
+}
+
+fn refused(e: oci.Unsupported) -> Error { bad(e.what, e.value, "not supported") }
+
+pub fn Privileges.resolve(p: oci.Process, filter: Option<oci.Seccomp>) -> Privileges fails { Error } {
+    let out = Privileges {}
+    for r in p.rlimits {
+        out.limits.push(Limit { resource: oci.rlimit_number(r.kind) catch { e => fail refused(e) }, soft: r.soft, hard: r.hard })
+    }
+    if p.capabilities is .Some(c) {
+        out.capabilities = .Some(Capset {
+            bounding: oci.capability_bits(c.bounding) catch { e => fail refused(e) }
+            effective: oci.capability_bits(c.effective) catch { e => fail refused(e) }
+            permitted: oci.capability_bits(c.permitted) catch { e => fail refused(e) }
+            inheritable: oci.capability_bits(c.inheritable) catch { e => fail refused(e) }
+            ambient: oci.capability_bits(c.ambient) catch { e => fail refused(e) }
+        })
+    }
+    if filter is .Some(f) {
+        out.filter_flags = f.flag_bits() catch { e => fail refused(e) }
+        out.filter = .Some(oci.encode_insns(f.compile() catch { e => fail refused(e) }))
+    }
+    out
+}

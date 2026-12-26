@@ -1,0 +1,112 @@
+/// The container lifecycle on the simulated kernel, with every call failing in its turn.
+namespace runtime
+
+const BUNDLE: str = "/bundle"
+
+fn machine() -> sys.Machine {
+    let m = sys.Machine.new()
+    for d in [BUNDLE, "/bundle/rootfs"] { m.add_dir(d) }
+    m
+}
+
+fn standard() -> oci.Config {
+    let c = oci.Config.standard("c1", "rootfs")
+    if c.process is .Some(p) { let q = p.clone(); q.args = ["/bin/true"]; c.process = .Some(q) }
+    if c.linux is .Some(l) { let k = l.clone(); k.resources = .Some(oci.Resources { pids: .Some(oci.Pids { limit: .Some(64) }) }); c.linux = .Some(k) }
+    c
+}
+
+fn order(id: str, hold: bool) -> Launch { Launch { id: id.clone(), bundle: BUNDLE.clone(), root: "/run/v", hold, config: std.bytes.Bytes.new() } }
+
+test "a container is launched, recorded, and leaves nothing behind" {
+    let m = machine()
+    defer m.close()
+    provide { sys.Kernel.Sim(m) } {
+        let c = launch(standard(), order("c1", false))?
+        let there = m.has("/run/v/c1/state.json") && m.has("/sys/fs/cgroup/vessel/c1")
+        let status = try { state("/run/v", "c1")?.status.clone() } catch { e => e.text() }
+        c.destroy()
+        assert there && status == "running"
+    }
+    assert m.left() == ["/run/v", "/sys/fs/cgroup/vessel", "/sys/fs/cgroup/vessel/cgroup.freeze", "/sys/fs/cgroup/vessel/cgroup.kill", "/sys/fs/cgroup/vessel/cgroup.procs", "/sys/fs/cgroup/vessel/cgroup.subtree_control", "/sys/fs/cgroup/vessel/cpu.max", "/sys/fs/cgroup/vessel/cpu.weight", "/sys/fs/cgroup/vessel/memory.max", "/sys/fs/cgroup/vessel/memory.swap.max", "/sys/fs/cgroup/vessel/pids.max"]
+}
+
+/// What `left` answers, without the shared parents that stay on purpose.
+fn leaks(m: sys.Machine) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in m.left() { if x == "/run/v" || x.starts_with("/sys/fs/cgroup/vessel") && !x.starts_with("/sys/fs/cgroup/vessel/c1") { continue }; out.push(x.clone()) }
+    out
+}
+
+test "whichever call fails, a launch cleans up after itself" {
+    let found = ""
+    let rounds: u64 = 0
+    for hold in [false, true, true] {
+        // The third time round, with a hook to run before the child may go on.
+        rounds += 1
+        let c = standard()
+        if rounds == 3 { c.hooks = .Some(oci.Hooks { prestart: [oci.Hook { path: "/bin/hook" }] }) }
+        let n: u64 = 1
+        let reached = true
+        while reached {
+            let m = machine()
+            defer m.close()
+            m.fail_call(n, 5)
+            if hold { m.child_says([READY]) }
+            provide { sys.Kernel.Sim(m) } {
+                try { let made = launch(c, order("c1", hold))?; made.destroy() } catch { _ => () }
+            }
+            reached = m.failed() != ""
+            // The clean-up itself may be what failed.
+            if !m.failed().starts_with("unlink") && !leaks(m).is_empty() { found.push("${if hold { "create" } else { "run" }} $n (${m.failed()}): ${leaks(m)[0]}, ${leaks(m).len()} in all\n") }
+            n += 1
+        }
+        assert n > 20
+    }
+    assert found == ""
+}
+
+/// An `assert` that says what was wrong.
+fn must(ok: bool, why: str) fails { Error } { if !ok { fail bad("test", "", why) } }
+
+fn become_container(m: sys.Machine) -> str {
+    let c = standard()
+    let p = c.process ?? oci.Process {}
+    let l = c.linux ?? oci.Linux {}
+    provide { sys.Kernel.Sim(m) } {
+        try {
+            let own = Privileges.resolve(p, l.seccomp)?
+            child(c, l, p, own, BUNDLE, new_namespaces(l)?, Wires { report: 1 }, "{}")?
+            "returned"
+        } catch { e => e.text() }
+    }
+}
+
+test "the child gives up every right before the program starts" {
+    let m = machine()
+    defer m.close()
+    let _ = become_container(m)
+    assert m.started()[0] == "/bin/true"
+    let at: Map<str, u64> = Map.new()
+    let calls = m.calls()
+    for i in 0..calls.len() { if !at.contains(calls[i]) { at.insert(calls[i].clone(), i) } }
+    let program = at.get(calls[calls.len() - 1])?.clone()
+    for step in ["pivot_root", "umount", "set_user", "capset", "seccomp"] { must(at.get(step)?.clone() < program, "$step comes after the program")? }
+    assert at.get("pivot_root")?.clone() < at.get("umount")?.clone() && at.get("set_user")?.clone() < at.get("capset")?.clone()
+}
+
+test "if any step of the sandbox fails, the program never starts" {
+    let n: u64 = 1
+    let reached = true
+    while reached {
+        let m = machine()
+        defer m.close()
+        m.fail_call(n, 5)
+        let _ = become_container(m)
+        let failed = m.failed()
+        reached = failed != ""
+        if reached && !failed.starts_with("exec ") { must(m.started().is_empty(), "call $n ($failed) failed and the program started anyway")? }
+        n += 1
+    }
+    assert n > 60
+}

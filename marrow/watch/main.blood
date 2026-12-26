@@ -1,0 +1,86 @@
+namespace marrow.watch
+
+const USAGE: str = """
+usage: marrow-watch until ADDRESS COMMAND             ms until COMMAND first succeeds
+       marrow-watch after ADDRESS COMMAND WAIT_MS ASK  then waits, and prints what ASK printed
+ADDRESS (host:port) is the serial console of a machine that starts when someone connects.
+"""
+
+@derive(Eq, Show)
+struct Stop { why: str }
+
+const PATIENCE_NS: u64 = 240_000_000_000
+
+fn say(fd: std.os.Fd, line: str) needs { std.sys.Net } fails { Stop } { std.sys.Net.send(fd, "$line\n") catch { _ => fail Stop { why: "the machine went away" } } }
+
+/// Reads until a line with `mark` has been seen, and answers the rest of that line; `.None` when
+/// `ms` pass without it.
+fn hear(fd: std.os.Fd, mut rx: std.bytes.Bytes, mut poll: std.sys.Poller, mark: str, ms: u64) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Stop } {
+    let until = std.sys.Clock.now() + ms * 1_000_000
+    loop {
+        let i = std.bytes.find(rx.view_of(), 0, rx.len(), mark)
+        if i < rx.len() {
+            let end = std.bytes.find_byte(rx.view_of(), i, rx.len(), 10)
+            if end < rx.len() { return .Some(std.text.from_utf8_lossy(rx.view_of()[i + mark.len()..end]).trim().clone()) }
+        }
+        let now = std.sys.Clock.now()
+        if now >= until { return .None }
+        let events: Vec<std.sys.PollEvent> = []
+        let n = std.sys.Poll.wait(mut poll, mut events, .Some(until - now)) catch { _ => fail Stop { why: "can't wait" } }
+        if n == 0 { continue }
+        let got = std.sys.Net.recv_upto(fd, mut rx, 65536) catch { _ => fail Stop { why: "the machine went away" } }
+        if got == 0 { fail Stop { why: "the machine went away; it last said: ${tail(rx)}" } }
+        continue
+    }
+}
+
+fn tail(rx: std.bytes.Bytes) -> str { std.text.from_utf8_lossy(rx.view_of()[rx.len() - std.num.min(rx.len(), 600)..]) }
+
+fn watch(fd: std.os.Fd, argv: Vec<str>) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Stop } {
+    let poll = std.sys.Poll.open() catch { _ => fail Stop { why: "can't wait" } }
+    defer { std.sys.Poll.close(mut poll) catch { _ => () } }
+    std.sys.Poll.register_fd(mut poll, fd.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable)) catch { _ => fail Stop { why: "can't wait" } }
+    let rx = std.bytes.Bytes.new()
+    let from = std.sys.Clock.now()
+    // The echo of what we type holds the sum, and only a shell's answer holds the result.
+    loop {
+        if std.sys.Clock.now() - from > PATIENCE_NS { fail Stop { why: "not ready after four minutes; it last said: ${tail(rx)}" } }
+        say(fd, "${argv[2]} >/dev/null 2>&1 && echo MARK-$$((6*7))=")?
+        if hear(fd, mut rx, mut poll, "MARK-42=", 50)? is .Some(_) { break }
+        continue
+    }
+    let took = std.sys.Clock.now() - from
+    if argv[0] == "until" { return std.text.fmt_f64_fixed(took.to_f64() / 1000000.0, 1) }
+    let ms = std.num.parse_u64(argv[3]) catch { _ => fail Stop { why: "WAIT_MS must be a number" } }
+    let _ = hear(fd, mut rx, mut poll, "never said", ms)?
+    say(fd, "echo TOLD-$$((6*7))=$$(${argv[4]})")?
+    hear(fd, mut rx, mut poll, "TOLD-42=", 120000)? ?? fail Stop { why: "it didn't answer; it last said: ${tail(rx)}" }
+}
+
+fn connect(address: str) -> std.os.Fd needs { std.sys.Net, std.sys.Clock } fails { Stop } {
+    let parts = address.split(":")
+    if parts.len() != 2 { fail Stop { why: "ADDRESS is host:port" } }
+    let port = std.num.parse_u16(parts[1]) catch { _ => fail Stop { why: "bad port" } }
+    let ip = std.sys.Ipv4Addr.parse(parts[0]) catch { _ => fail Stop { why: "ADDRESS starts with an IPv4 address" } }
+    // The emulator may still be opening its port.
+    let from = std.sys.Clock.now()
+    while std.sys.Clock.now() - from < 10_000_000_000 {
+        let fd = std.sys.Net.connect(std.sys.SocketAddr.v4(ip, port), .None) catch { _ => continue }
+        return move fd
+    }
+    fail Stop { why: "can't connect to $address" }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let argv = std.os.args()
+        if !(argv.len() == 3 && argv[0] == "until" || argv.len() == 5 && argv[0] == "after") { std.sys.Stdio.eprintln(USAGE); return 2 }
+        try {
+            let fd = connect(argv[1])?
+            defer std.sys.Net.close_quiet(move fd)
+            let out = watch(fd, argv)?
+            std.sys.Stdio.write_out("$out\n") ?? ()
+            0
+        } catch { e => { std.sys.Stdio.eprintln("marrow-watch: ${e.why}"); 1 } }
+    }
+}
