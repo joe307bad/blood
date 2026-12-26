@@ -2,7 +2,7 @@
 
 A Blood package for native iOS, iPadOS and macOS apps that use Liquid Glass and follow Apple's [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/) (HIG). The guidelines are enforced by the compiler wherever that's possible, and by tests everywhere else.
 
-Plasma is **step 1** of the [workspace plan](../README.md). [Heart](../heart/README.md), our software factory, is its first app.
+Plasma is **step 1** of the [workspace plan](../README.md). [Garden](../garden/README.md), our software factory, is its first app.
 
 Why the name: plasma is the clear, translucent part of blood, as Liquid Glass is the translucent layer of Apple's interface.
 
@@ -41,7 +41,7 @@ So Plasma doesn't draw anything itself.
 
 ## What the compiler enforces
 
-"Enforced by the compiler" covers four mechanisms, from strongest to weakest. Rules that depend on layout or real content can't be checked at compile time, so they run as tests, and [Heart](../heart/README.md) runs those on every change.
+"Enforced by the compiler" covers four mechanisms, from strongest to weakest. Rules that depend on layout or real content can't be checked at compile time, so they run as tests, and [Garden](../garden/README.md) runs those on every change.
 
 ### 1. Types that can't express a violation
 
@@ -90,7 +90,7 @@ Layout-dependent rules run headless in `blood test`, across Mac, iPhone and iPad
 
 ### What stays with people
 
-Tone of writing, icon design and whether a flow makes sense can't be automated. Heart tracks a short manual HIG review as a gate on each release.
+Tone of writing, icon design and whether a flow makes sense can't be automated. Garden tracks a short manual HIG review as a gate on each release.
 
 ## Milestones
 
@@ -98,7 +98,7 @@ Tone of writing, icon design and whether a flow makes sense can't be automated. 
 2. The SwiftUI renderer on macOS: a window with a sidebar, toolbar and Liquid Glass, written only in Blood.
 3. `plasma.hig.audit` running headless, in a container, in CI.
 4. iOS and iPadOS through the same renderer and an Xcode host project.
-5. Heart, built entirely with Plasma, passes the audit on Mac, iPhone and iPad.
+5. Garden, built entirely with Plasma, passes the audit on Mac, iPhone and iPad.
 
 ## Limits
 

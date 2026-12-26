@@ -41,7 +41,7 @@ A crash in PID 1 takes the machine down, so `marrow-init` is held to a stricter 
 1. `marrow-init` boots in QEMU with a stock kernel and starts one container.
 2. System services (udev, networking, NTP, SSH) as containers from a boot graph, plus a console container.
 3. BurmillaOS-compatible `cloud-config` support for the common keys.
-4. Heart's runner, Vessel and Bank run as Marrow system containers.
+4. Garden's runner, Vessel and Bank run as Marrow system containers.
 5. Benchmarks against BurmillaOS on the same VM: kernel-to-console time, idle memory, image size.
 6. Atomic A/B upgrades.
 

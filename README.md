@@ -5,12 +5,12 @@ Building native Apple apps and rethinking containers from the ground up in [Bloo
 | Order | Code name | What it is | Folder |
 |---|---|---|---|
 | 1 | **Plasma** | A Blood package for native iOS and macOS apps with Liquid Glass, where Apple's Human Interface Guidelines are enforced by the compiler | [`plasma/`](plasma/README.md) |
-| 2 | **Heart** | Our software factory: a native Mac and iOS app, built with Plasma, that tracks remaining work and runs quality assurance, including end-to-end tests | [`heart/`](heart/README.md) |
+| 2 | **Garden** | Our software factory: a native Mac and iOS app, built with Plasma, that verifies the end-to-end behavior and performance of whatever we're building against guardrails we set | [`garden/`](garden/README.md) |
 | 3 | **Vessel** | Docker, rewritten in Blood | [`vessel/`](vessel/README.md) |
 | 4 | **Marrow** | BurmillaOS, rewritten in Blood with a focus on performance | [`marrow/`](marrow/README.md) |
 | 5 | **Bank** | A container registry (optional) | [`bank/`](bank/README.md) |
 
-Why the names: **plasma** is the clear, translucent part of blood, like Liquid Glass. The **heart** pumps blood to everything else and keeps it moving. A **vessel** carries blood, the way a container carries a process. **Marrow** is where blood is made: the base of the system that everything else grows from. A blood **bank** stores blood until it's needed, the way a registry stores images.
+Why the names: **plasma** is the clear, translucent part of blood, like Liquid Glass. A **garden** is many different plants tended into one healthy whole, as good software is many parts tested and tuned together; its concepts are gardening-themed (see [`garden/README.md`](garden/README.md#the-vocabulary)). A **vessel** carries blood, the way a container carries a process. **Marrow** is where blood is made: the base of the system that everything else grows from. A blood **bank** stores blood until it's needed, the way a registry stores images.
 
 > [!WARNING]
 > Blood is pre-alpha (this plan was written against v0.0.23, December 2026). It has no backward compatibility before 1.0, its ownership checker has known gaps, and its TLS and cryptography are unaudited. Everything here is an experiment until Blood stabilizes.
@@ -19,29 +19,30 @@ Why the names: **plasma** is the clear, translucent part of blood, like Liquid G
 
 ## Order of work
 
-**Plasma and Heart come first.** Heart is the tool we build the rest with, and Plasma is what Heart is built with:
+**Plasma and Garden come first.** Garden is the tool we build the rest with, and Plasma is what Garden is built with:
 
 ```
-Plasma ──builds──▶ Heart ──tracks work and runs QA for──▶ Vessel, Marrow, Bank
+Plasma ──builds──▶ Garden ──verifies e2e and performance of──▶ Vessel, Marrow, Bank
    ▲                 │
-   └──first customer─┘   (Heart's needs decide Plasma's priorities)
+   └──first customer─┘   (Garden's needs decide Plasma's priorities)
 ```
 
 - **Plasma** turns Apple's Human Interface Guidelines into types, capabilities and compile-time checks, so a Blood app that compiles already follows most of them.
-- **Heart** is Plasma's first real app, and the factory floor for everything after: it holds the roadmap, runs every test suite on every platform, and decides when a milestone is actually done.
-- **Vessel, Marrow and Bank** start once Heart can run their end-to-end tests: Linux VMs for containers, QEMU boots for Marrow, conformance suites for both.
+- **Garden** is Plasma's first real app, and the factory floor for everything after: it runs end-to-end tests and benchmarks on every platform, holds each product to its performance guardrails, and decides when a release is ready. It isn't specific to this workspace: the same app would verify an online store or a backend API.
+- **Vessel, Marrow and Bank** start once Garden can run their end-to-end tests: Linux VMs for containers, QEMU boots for Marrow, conformance suites for both.
 
-There's a bootstrap problem: Heart needs Plasma, and Plasma needs QA. It's solved by starting Heart as a command-line tool with no interface (Phase 0), which runs Plasma's checks from day one and gets a Plasma interface once Plasma can draw one.
+There's a bootstrap problem: Garden needs Plasma, and Plasma needs QA. It's solved by starting Garden as a command-line tool with no interface (Phase 0), which runs Plasma's checks from day one and gets a Plasma interface once Plasma can draw one.
 
 ---
 
-## Apple apps: Plasma and Heart
+## Apple apps: Plasma and Garden
 
-See [`plasma/README.md`](plasma/README.md) and [`heart/README.md`](heart/README.md) for the full designs. In short:
+See [`plasma/README.md`](plasma/README.md) and [`garden/README.md`](garden/README.md) for the full designs. In short:
 
 - **Plasma renders through SwiftUI**, so apps get real Liquid Glass and Apple's own controls. App authors write only Blood. Blood's [`blood-swift`](https://github.com/anomalyco/blood/tree/dev/tools/blood-swift) tool generates the Swift bindings between the two.
-- **"Enforced by the compiler" means four kinds of check**, from strongest to weakest: types that can't express a violation, linear types, package capabilities, and compile-time evaluation of constant values. Rules that depend on layout or real content (tap target sizes, contrast, truncation at large text sizes) run as tests, and Heart runs those on every change. Plasma's README lists which rule lands where.
-- **Heart's Mac app is the control room; the iOS app is a companion** for status, failure notifications and approvals. Both share a Blood core.
+- **"Enforced by the compiler" means four kinds of check**, from strongest to weakest: types that can't express a violation, linear types, package capabilities, and compile-time evaluation of constant values. Rules that depend on layout or real content (tap target sizes, contrast, truncation at large text sizes) run as tests, and Garden runs those on every change. Plasma's README lists which rule lands where.
+- **Garden's Mac app is the control room; the iOS app is a companion** for status, failure notifications and approvals. Both share a Blood core.
+- **Garden works for any product.** A product describes its end-to-end scenarios, load profiles, guardrails and comparison baselines in one file. For Vessel that means container start latency against `runc` and `crun`; for an online store it would mean checkout latency under holiday traffic.
 
 ---
 
@@ -120,13 +121,13 @@ Vessel, Marrow and Bank live in one Blood workspace and share packages. Each pac
 
 ## Every component builds and runs as a container
 
-Every part of this workspace that can run on Linux is built and run as an OCI container image, from the first day. The same images run on a laptop, in CI and under Heart.
+Every part of this workspace that can run on Linux is built and run as an OCI container image, from the first day. The same images run on a laptop, in CI and under Garden.
 
 | Component | Image | Runs as |
 |---|---|---|
 | Blood toolchain | `blood-toolchain`: the pinned Blood release plus Clang, verified by checksum | The build environment for every other image |
 | `plasma.core` and `plasma.hig.audit` | Test image | Headless HIG checks (the view description and layout have no Apple code) |
-| Heart's runner and server | `heart` | The QA runner and the API the Mac and iOS apps talk to |
+| Garden's runner, load generator and server | `garden` | Runs tests and benchmarks, and serves the API the Mac and iOS apps talk to |
 | Vessel | `vessel` | The CLI and runtime (privileged, to create containers) |
 | Marrow | `marrow-build` | Builds the boot image; boot tests run in QEMU inside a container |
 | Bank | `bank` | The registry |
@@ -135,7 +136,7 @@ Every part of this workspace that can run on Linux is built and run as an OCI co
 
 **The projects build each other.** Docker or Apple's `container` tool builds and runs the images at first. Once Vessel can, it takes over: Vessel builds and runs the workspace's images, including its own, and Bank stores them. Marrow boots them as its system services. This self-hosting is a milestone for each project, not an afterthought.
 
-**What can't be a container.** Plasma's SwiftUI renderer and the Heart Mac and iOS apps are Apple apps: they're built with Xcode and only run on macOS and iOS, so they build on a Mac and run there or in the iOS simulator. Containers can't host them, and Apple's license limits macOS to Apple hardware. Everything they depend on that isn't Apple-specific (Plasma's core, Heart's core, runner and server) still builds and runs as a container.
+**What can't be a container.** Plasma's SwiftUI renderer and the Garden Mac and iOS apps are Apple apps: they're built with Xcode and only run on macOS and iOS, so they build on a Mac and run there or in the iOS simulator. Containers can't host them, and Apple's license limits macOS to Apple hardware. Everything they depend on that isn't Apple-specific (Plasma's core, Garden's core, runner and server) still builds and runs as a container.
 
 ---
 
@@ -147,9 +148,9 @@ Each phase ends with something that works on its own and can be measured.
 
 - [x] Pick code names and write this plan
 - [ ] Install Blood v0.0.23 and pin it in `workspace.blood`; install Xcode 26 for the Liquid Glass SDKs
-- [ ] Workspace skeleton: `workspace.blood` with empty `plasma.*` and `heart.*` packages, their `caps` set
-- [ ] `heart` command-line tool, first version: runs `blood check`, `blood lint` and `blood test` across the workspace and records results
-- [ ] `blood-toolchain` container image (pinned Blood release, checksum-verified) and a `heart` image built inside it
+- [ ] Workspace skeleton: `workspace.blood` with empty `plasma.*` and `garden.*` packages, their `caps` set
+- [ ] `garden` command-line tool, first version: runs `blood check`, `blood lint` and `blood test` across the workspace and records results
+- [ ] `blood-toolchain` container image (pinned Blood release, checksum-verified) and a `garden` image built inside it
 - [ ] CI: the same checks on GitHub Actions, on a macOS runner and in `blood-toolchain` on Linux
 
 ### Phase 1: Plasma on macOS
@@ -161,19 +162,23 @@ Each phase ends with something that works on its own and can be measured.
 - [ ] **Milestone:** a macOS window with a sidebar, toolbar and Liquid Glass, written only in Blood
 - [ ] **Measure:** every compile-time rule has a test proving a violating program is refused
 
-### Phase 2: Heart, the software factory
+### Phase 2: Garden, the software factory
 
-- [ ] Heart for macOS on Plasma: roadmap and remaining work, synced with GitHub Issues and milestones
-- [ ] QA runner: test matrix across macOS, iOS simulators, Linux VMs and QEMU; history, flaky-test detection, one-click replay of failures
-- [ ] Quality gates: a milestone is done only when its gates pass
-- [ ] Plasma's iOS renderer, then the Heart iOS companion (status, notifications, approvals)
+- [ ] Product definition file: end-to-end scenarios, load profiles, guardrails, baselines
+- [ ] Runner for end-to-end tests across containers, macOS, iOS simulators, Linux VMs and QEMU
+- [ ] Benchmark engine: interleaved runs against baselines, with statistics that separate real regressions from noise
+- [ ] Built-in load generator with open-loop schedules, so slow responses can't hide in the results
+- [ ] Guardrails: a release is ready only when every guardrail holds; history, flaky-test detection, one-click replay of failures
+- [ ] Garden for macOS on Plasma
+- [ ] Plasma's iOS renderer, then the Garden iOS companion (status, notifications, approvals)
 - [ ] Every QA job runs in a container, except the Apple app builds and simulator tests
-- [ ] **Milestone:** Heart tracks and tests its own development and Plasma's
-- [ ] **Measure:** Heart passes `plasma.hig.audit` on Mac, iPhone and iPad
+- [ ] **Milestone:** Garden verifies its own releases and Plasma's
+- [ ] **Milestone:** a sample non-Blood product (a small online store with an API) verified end to end with guardrails, proving Garden isn't tied to this workspace
+- [ ] **Measure:** Garden passes `plasma.hig.audit` on Mac, iPhone and iPad
 
 ### Phase 3: Vessel runtime, the `runc` replacement
 
-- [ ] Add Lima VMs (Linux arm64, cgroup v2) to Heart's QA runner
+- [ ] Add Lima VMs (Linux arm64, cgroup v2) to Garden's QA runner
 - [ ] `sys`: namespaces, mounts, `pivot_root`, cgroup v2, `pidfd`, with linear handle types and a `Kernel.Sim` layer
 - [ ] `runtime`: OCI runtime commands against an unpacked bundle
 - [ ] Model-check the container lifecycle state machine with `pkg/verify`
@@ -186,18 +191,18 @@ Each phase ends with something that works on its own and can be measured.
 - [ ] Overlay filesystem snapshots; io_uring-backed parallel layer unpacking
 - [ ] `vessel pull`, `vessel run`, `vessel ps`, `vessel stop`, `vessel rm`, `vessel images`
 - [ ] **Milestone:** `vessel run alpine echo hi` from a cold start
-- [ ] **Milestone:** Vessel builds and runs the workspace's own images, including `vessel`, `heart` and `blood-toolchain`, replacing Docker in CI
+- [ ] **Milestone:** Vessel builds and runs the workspace's own images, including `vessel`, `garden` and `blood-toolchain`, replacing Docker in CI
 - [ ] **Measure:** pull and unpack time, and cold `run` time, against Docker and Podman
 
 ### Phase 5: Marrow, the performance-focused OS
 
-- [ ] Add QEMU boot tests (serial console checks) to Heart's QA runner
+- [ ] Add QEMU boot tests (serial console checks) to Garden's QA runner
 - [ ] PID 1 written in Blood, embedding Vessel's runtime as a library (no System Docker)
 - [ ] Boot in QEMU with a stock kernel and an initramfs of static Blood binaries
 - [ ] System services as containers, started in parallel from a dependency graph
 - [ ] BurmillaOS-compatible `cloud-config` and a `ros`-style config tool
 - [ ] **Milestone:** boot to a console container in QEMU
-- [ ] **Milestone:** Marrow runs Heart's runner, Vessel and Bank as its system containers
+- [ ] **Milestone:** Marrow runs Garden's runner, Vessel and Bank as its system containers
 - [ ] **Measure:** kernel-to-console time and idle memory, against BurmillaOS on the same VM
 
 ### Phase 6: Bank, the registry (optional)

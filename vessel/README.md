@@ -28,7 +28,7 @@ See the [workspace plan](../README.md) for the shared architecture and phases.
 1. `vessel-runc run` boots an unpacked Alpine bundle in Lima.
 2. Pass the [OCI runtime-tools](https://github.com/opencontainers/runtime-tools) validation suite; publish the pass rate with the command that produced it.
 3. `vessel pull alpine` from Docker Hub, then `vessel run alpine echo hi`.
-4. Vessel builds and runs the workspace's own images (`vessel`, `heart`, `blood-toolchain`), replacing Docker in CI.
+4. Vessel builds and runs the workspace's own images (`vessel`, `garden`, `blood-toolchain`), replacing Docker in CI.
 5. Benchmarks against `runc`, `crun`, `youki`, Docker and Podman: container start latency, pull and unpack time, memory.
 
 ## Not yet
