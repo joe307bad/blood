@@ -5,7 +5,7 @@ on:
   pull_request:
     paths: ["plasma/**", "garden/**", "catalog.toml", "workspace.blood", ".github/blood.sh", ".github/workflows/mac.yml"]
   workflow_dispatch:
-    inputs: { only: { description: "team: only the apps in a team", default: "" } }
+    inputs: { only: { description: "team: only the apps in a team, and where the Mac app's memory goes", default: "" } }
 concurrency: { group: "mac-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }
 permissions: { contents: read }
 
@@ -43,6 +43,16 @@ jobs:
         run: |
           . garden/names.sh
           sh garden/e2e/devices.sh "target/$APP_NAME.app" "target/phone/$APP_NAME.app" "$APP_ID" target/shots
+      - name: Where the Mac app's memory goes
+        if: always() && inputs.only == 'team'
+        run: |
+          . garden/names.sh; garden import docs/records/*.json && garden status >/dev/null
+          for place in team tickets releases vessel; do
+            plasma-window "$APP_NAME" open -n "target/$APP_NAME.app" --args --show $place; sleep 3; echo "== $place"
+            sudo footprint -p "$(pgrep -nx "$APP_NAME")" | sed -n 1,32p; pkill -x "$APP_NAME"; sleep 1
+          done
+          size -m target/garden-mac | grep -E 'Segment|total'
+          sh plasma/phone/photograph.sh "target/phone/$APP_NAME.app" "$APP_ID" target/shots | grep -E ':|audit|layout'
       - name: Run every use case and judge the limits
         if: always() && inputs.only != 'team'
         run: |
