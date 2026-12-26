@@ -125,10 +125,10 @@ test "one file gives the recipe, the services and the settings of a machine" {
 }
 
 test "the same file makes a virtual machine" {
-    let text = HUB.replace("[settings]", "kind = \"vm\"\nports = [\"{port}\", \"{port+2}\"]\nmemory = \"2g\"\ncpus = \"1.5\"\n[settings]\nON = \"{bind}\"")
+    let text = HUB.replace("[settings]", "kind = \"vm\"\nports = [\"{port}\", \"{port+2}\"]\nmemory = \"2g\"\ncpus = \"1.5\"\n[settings]\nON = \"{bind}\"\nAT = \"{inside}\"")
     let m = Machine.parse(text) catch { e => { assert e.text() == ""; return } }
     assert m.kind == .Vm && m.ports == [8437, 8439] && m.megabytes() == 2048 && m.processors() == 2 && m.disk == 8192
-    assert (m.settle("", || -> str { "abc" }) ?? "").starts_with("ON=0.0.0.0\n")
+    assert (m.settle("", || -> str { "abc" }) ?? "").starts_with("ON=0.0.0.0\nAT=127.0.0.1\n")
     // Its services are those of the container, and its own network after them.
     let back = parse(m.services_file()) ?? []
     assert back.len() == m.services.len() + 3 && back[0] == m.services[0] && back[2].name == "network" && back[2].keep == .Once && back[4].caps == ["CAP_SYS_TIME"]

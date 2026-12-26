@@ -129,12 +129,13 @@ pub fn Machine.processors(m: Machine) -> u64 {
 }
 
 /// `{host}` and `{port}` are where the machine answers, seen from outside. `{bind}` is what a
-/// service listens on for that: in a virtual machine the outside address isn't one of its own.
+/// service listens on for that, and `{inside}` is where another service finds it: in a virtual
+/// machine the outside address isn't one of its own.
 fn Machine.placed(m: Machine, text: str) -> str fails { BadServices } {
-    if !text.contains("{host}") && !text.contains("{port") && !text.contains("{bind}") { return text.clone() }
+    if !text.contains("{host}") && !text.contains("{port") && !text.contains("{bind}") && !text.contains("{inside}") { return text.clone() }
     let port = m.port()?
     let host = m.listen[..m.listen.find(":") ?? 0].clone()
-    text.replace("{bind}", if m.kind == .Vm { "0.0.0.0" } else { host }).replace("{host}", host).replace("{port+1}", "${port + 1}").replace("{port+2}", "${port + 2}").replace("{port}", "$port")
+    text.replace("{bind}", if m.kind == .Vm { "0.0.0.0" } else { host }).replace("{inside}", if m.kind == .Vm { "127.0.0.1" } else { host }).replace("{host}", host).replace("{port+1}", "${port + 1}").replace("{port+2}", "${port + 2}").replace("{port}", "$port")
 }
 
 fn Machine.port(m: Machine) -> u64 fails { BadServices } {

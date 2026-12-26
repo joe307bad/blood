@@ -569,6 +569,12 @@ run = "sh garden/e2e/marrow.sh"
 expect_output = "marrow: ok"
 
 [[app.scenario.case]]
+id = "vm"
+name = "The same file boots it in a virtual machine, with its own kernel and disk"
+run = "sh garden/e2e/marrow.sh vm"
+expect_output = "marrow: ok"
+
+[[app.scenario.case]]
 id = "worker"
 name = "The worker that runs a team's tests is a service too"
 
@@ -876,4 +882,4 @@ id = "marrow-hub"
 name = "Garden's hub runs on Marrow and Vessel"
 about = "Our own infrastructure on our own system. Docker only holds the outermost container."
 criteria = ["One file builds and boots all of it", "The app sets the hub's address, and keeps its key when the hub moves", "A restart, a crash and a power cut lose nothing", "A week beside the old hub without a manual fix", "It uses no more memory than the old hub", "The worker moves too, once Vessel can do what its tests need"]
-cases = ["marrow/hub/beside", "marrow/hub/worker"]
+cases = ["marrow/hub/beside", "marrow/hub/vm", "marrow/hub/worker"]

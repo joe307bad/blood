@@ -1,10 +1,10 @@
 ---
 title: "One file, one command"
 order: 4
-description: "marrow up builds the system that a file describes, and boots it in a container."
+description: "marrow up builds the system that a file describes, and boots it in a container or a virtual machine."
 ---
 
-`marrow up FILE` reads one file, builds a Marrow system from it and boots that in a Docker container. Run it again after a change: the new system is built first, then takes the old one's place. Data and secrets stay.
+`marrow up FILE` reads one file, builds a Marrow system from it and boots that in a Docker container, or in a virtual machine. Run it again after a change: the new system is built first, then takes the old one's place. Data and secrets stay.
 
 ```toml
 [machine]
@@ -38,12 +38,27 @@ after = ["db"]
 | Key | Meaning | Unless given |
 |---|---|---|
 | `name` | The name of the container, its image and its volume | required |
+| `kind` | `container` or `vm` | `container` |
 | `listen` | `HOST:PORT`. `up` waits until something answers there | nothing is waited for |
 | `root` | The folder that `files` are below, from the folder of this file | `.` |
 | `memory`, `cpus` | The most it may use | `1g`, `2` |
+| `disk` | For `vm`: how far its data disk can grow. It is made once, so a later change does nothing | `8g` |
+| `ports` | For `vm`: the ports that are let in. They can use `{port}` as settings do | the one in `listen` |
 | `folders` | Folders or volumes from outside, as `OUTSIDE:/inside` | none |
 
 `/var` is a volume with the machine's name, so what services keep there stays.
+
+## In a virtual machine
+
+With `kind = "vm"` the system gets a Linux kernel of its own. It needs `target/marrow-net` and `target/marrow-machine` as well. The kernel is BurmillaOS's: it is downloaded while building and compared with a known checksum.
+
+- The container around it runs QEMU, and has no rights beyond Docker's usual ones.
+- `/var` is on a disk of its own, in the volume `NAME-disk`. If that disk can't be used, the machine doesn't start.
+- Marrow also gets an address, and sets the clock from `pool.ntp.org`. The service names `network`, `lease` and `time` are taken.
+- `/dev/kvm` is used when the server has it. Without it, everything is emulated and slow.
+- `memory` is what the machine has. The container around it may use 512 MB more.
+
+A system can't change from one kind to the other under the same name, because its data would stay behind. `marrow up` says so and stops.
 
 ## Services
 
@@ -60,7 +75,7 @@ A service with neither `from` nor `files` uses the files of the service that `im
 
 ## Settings
 
-A value can use `{host}` and `{port}` from `listen`, `{port+1}`, `{port+2}`, and any setting above it. `{random}` is made once and kept in `~/.marrow/NAME/settings`, which only you can read. Settings are never in the image.
+A value can use `{host}` and `{port}` from `listen`, `{port+1}`, `{port+2}`, and any setting above it. In a virtual machine the outside address isn't one of its own, so a service listens on `{bind}` and finds another one at `{inside}`. In a container both are the same as `{host}`. `{random}` is made once and kept in `~/.marrow/NAME/settings`, which only you can read. Settings are never in the image.
 
 ## Commands
 
@@ -75,5 +90,6 @@ A value can use `{host}` and `{port}` from `listen`, `{port+1}`, `{port+2}`, and
 ## Limits
 
 - It needs Docker on Linux, for building and for the outermost container. That container isn't privileged, but it may mount and manage control groups, so run only services you trust.
-- It is a container, not a virtual machine: it shares the host's kernel and network. [Boot Marrow in a virtual machine](/docs/marrow/boot/) for a kernel of its own.
+- As a container it shares the host's kernel and network. Use `kind = "vm"` for its own.
+- [`marrow/image`](/docs/marrow/boot/) boots a general system with a console instead, without this file.
 - It doesn't build programs; do that first.
