@@ -111,6 +111,10 @@ fn draw(v: plasma.View, p: Pressables) -> Obj needs { Kit } {
             Kit.set_hug(said, 751.0, 0)
             Kit.set_resist(said, 751.0, 0)
             Kit.add_arranged(head, words(label, .Body, .Label))
+            // Takes up the slack, so the value ends at the edge in either reading direction.
+            let slack = make(c"UIView")
+            Kit.set_hug(slack, 1.0, 0)
+            Kit.add_arranged(head, slack)
             Kit.add_arranged(head, said)
             let bar = make(c"UIProgressView")
             Kit.set_progress(bar, if most > 0.0 { (value / most).to_f32() } else { 0.0 })
