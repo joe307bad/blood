@@ -12,7 +12,7 @@ jobs:
   mac:
     # Apple silicon with the macOS 26 SDK. Minutes here cost ten times Linux ones: keep it short.
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned Blood release

@@ -130,6 +130,8 @@ pub extern service Kit {
     @objc("buttonWithConfiguration:primaryAction:") fn button(c: Obj, look: Obj, action: Option<Obj>) -> Obj
     @objc("addTarget:action:forControlEvents:") fn on_press(b: Obj, target: Obj, action: Sel, events: u64)
 
+    fn class_name(o: Obj) -> std.ffi.CStr = "object_getClassName"
+    @objc("contentView") fn cell_view(c: Obj) -> Obj
     @objc("layoutIfNeeded") fn lay_out(v: Obj)
     @objc("subviews") fn subviews(v: Obj) -> Obj
     @objc("bounds") fn bounds(v: Obj) -> Rect

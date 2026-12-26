@@ -19,14 +19,14 @@ open_app() {
 }
 shot() { name=$1; shift; xcrun simctl terminate "$phone" "$id" 2>/dev/null || true; open_app "$name" "$@"; sleep 4; xcrun simctl io "$phone" screenshot "$out/$name.png"; }
 shot garden-phone-places
-shot garden-phone-light -PlasmaOpen 1
-xcrun simctl ui "$phone" appearance dark; shot garden-phone-dark -PlasmaOpen 1
-xcrun simctl ui "$phone" appearance light; xcrun simctl ui "$phone" content_size accessibility-extra-large; shot garden-phone-large-text -PlasmaOpen 1
+shot garden-phone-light -PlasmaOpen 2
+xcrun simctl ui "$phone" appearance dark; shot garden-phone-dark -PlasmaOpen 2
+xcrun simctl ui "$phone" appearance light; xcrun simctl ui "$phone" content_size accessibility-extra-large; shot garden-phone-large-text -PlasmaOpen 2
 # The guidelines that depend on layout, at the smallest, usual and largest text, on every screen.
 bad=0
 for size in extra-small large accessibility-extra-extra-extra-large; do
   xcrun simctl ui "$phone" content_size $size
-  for place in places 0 1 2; do
+  for place in places 0 1 2 3; do
     set -- -PlasmaAudit 1; [ $place = places ] || set -- "$@" -PlasmaOpen $place
     xcrun simctl terminate "$phone" "$id" 2>/dev/null || true
     open_app "audit-$size-$place" "$@"; sleep 2

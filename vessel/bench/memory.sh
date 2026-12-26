@@ -3,8 +3,10 @@
 # usage: memory.sh vessel|docker|podman
 set -eu
 tool=$1; image=localhost:5000/alpine:3.22; pids=()
-for i in $(seq 10); do "$tool" run --rm --network host --name "m$i" $image sleep 5 >/dev/null 2>&1 & pids+=($!); done
-sleep 3
+for i in $(seq 10); do "$tool" run --rm --network host --name "m$i" $image sleep 15 >/dev/null 2>&1 & pids+=($!); done
+# All ten are up, and then a second of calm.
+for _ in $(seq 100); do [ "$(pgrep -cx sleep || true)" -ge 10 ] && break; read -rt 0.1 <> <(:) || true; done
+sleep 1
 case $tool in
   docker) names='^(docker|dockerd|containerd|containerd-shim.*|docker-proxy)$' ;;
   podman) names='^(podman|conmon|catatonit)$' ;;

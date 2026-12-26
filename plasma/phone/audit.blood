@@ -11,12 +11,21 @@ fn told(o: Option<Obj>) -> str needs { Kit } { match o { .Some(s) => (Kit.utf8(s
 fn inspect(v: Obj, width: f64, mut a: Audit) needs { Kit } {
     if Kit.is_hidden(v) { return }
     let box = Kit.bounds(v)
-    if box.width > width + 0.5 { a.problems.push("a view is ${box.width.to_i64()} points wide on a screen of ${width.to_i64()}") }
+    let kind = Kit.class_name(v).to_str() ?? ""
+    // UIKit's private views, such as the blur behind a bar, may reach past the edges.
+    if box.width > width + 0.5 && !kind.starts_with("_") { a.problems.push("a $kind is ${box.width.to_i64()} points wide on a screen of ${width.to_i64()}") }
     if Kit.is_kind(v, class(c"UILabel")) {
         a.texts += 1
         let text = told(Kit.text(v))
         let needs_size = Kit.fits(v, Size { width: box.width, height: 100000.0 })
         if text != "" && (needs_size.height > box.height + 1.0 || needs_size.width > box.width + 1.0) { a.problems.push("\"$text\" is cut off") }
+        return
+    }
+    // A row is tapped as a whole, and its arrow is part of it.
+    if Kit.is_kind(v, class(c"UITableViewCell")) {
+        a.controls += 1
+        if box.height < SMALLEST_TAP { a.problems.push("a row is ${box.height.to_i64()} points high, too small to tap") }
+        inspect(Kit.cell_view(v), width, mut a)
         return
     }
     if Kit.is_kind(v, class(c"UIControl")) && !Kit.is_kind(v, class(c"UIProgressView")) {
