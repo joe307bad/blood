@@ -8,12 +8,13 @@ const SMALLEST_TAP: f64 = 44.0
 
 fn told(o: Option<Obj>) -> str needs { Kit } { match o { .Some(s) => (Kit.utf8(s).to_str() ?? "").clone(), .None => "" } }
 
-fn inspect(v: Obj, width: f64, mut a: Audit) needs { Kit } {
+fn inspect(v: Obj, inside_of: str, width: f64, mut a: Audit) needs { Kit } {
     if Kit.is_hidden(v) { return }
     let box = Kit.bounds(v)
     let kind = Kit.class_name(v).to_str() ?? ""
+    let path = "$inside_of/$kind"
     // UIKit's private views, such as the blur behind a bar, may reach past the edges.
-    if box.width > width + 0.5 && !kind.starts_with("_") { a.problems.push("a $kind is ${box.width.to_i64()} points wide on a screen of ${width.to_i64()}") }
+    if box.width > width + 0.5 && !kind.starts_with("_") { a.problems.push("$path is ${box.width.to_i64()} points wide on a screen of ${width.to_i64()}") }
     if Kit.is_kind(v, class(c"UILabel")) {
         a.texts += 1
         let text = told(Kit.text(v))
@@ -25,7 +26,7 @@ fn inspect(v: Obj, width: f64, mut a: Audit) needs { Kit } {
     if Kit.is_kind(v, class(c"UITableViewCell")) {
         a.controls += 1
         if box.height < SMALLEST_TAP { a.problems.push("a row is ${box.height.to_i64()} points high, too small to tap") }
-        inspect(Kit.cell_view(v), width, mut a)
+        inspect(Kit.cell_view(v), path, width, mut a)
         return
     }
     if Kit.is_kind(v, class(c"UIControl")) && !Kit.is_kind(v, class(c"UIProgressView")) {
@@ -35,8 +36,13 @@ fn inspect(v: Obj, width: f64, mut a: Audit) needs { Kit } {
         if name == "" { a.problems.push("a control has no name for VoiceOver") }
         return
     }
+    // A scroll view also holds UIKit's own decorations. What Plasma drew is all in one stack.
+    let page = Kit.is_kind(v, class(c"UIScrollView")) && !Kit.is_kind(v, class(c"UITableView"))
     let inside = Kit.subviews(v)
-    for i in 0..Kit.count(inside) { inspect(Kit.at(inside, i), width, mut a) }
+    for i in 0..Kit.count(inside) {
+        let child = Kit.at(inside, i)
+        if !page || Kit.is_kind(child, class(c"UIStackView")) { inspect(child, path, width, mut a) }
+    }
 }
 
 /// Audits the screen on top, when launched with `-PlasmaAudit 1`, and answers a line to print.
@@ -49,7 +55,7 @@ pub fn audit(this: Obj) -> Option<str> needs { Kit } {
     let page = Kit.view(Kit.top_controller(nav))
     Kit.lay_out(page)
     let a = Audit {}
-    inspect(page, Kit.bounds(page).width, mut a)
+    inspect(page, "", Kit.bounds(page).width, mut a)
     let out = "audit: ${a.texts} texts, ${a.controls} controls, ${a.problems.len()} problems"
     for p in a.problems { out.push("\naudit: $p") }
     .Some(out)

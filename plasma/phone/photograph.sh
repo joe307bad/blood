@@ -29,7 +29,9 @@ for size in extra-small large accessibility-extra-extra-extra-large; do
   for place in places 0 1 2 3; do
     set -- -PlasmaAudit 1; [ $place = places ] || set -- "$@" -PlasmaOpen $place
     xcrun simctl terminate "$phone" "$id" 2>/dev/null || true
-    open_app "audit-$size-$place" "$@"; sleep 2
+    open_app "audit-$size-$place" "$@"
+    for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q '^audit:' "$out/audit-$size-$place.log" && break; sleep 2; done
+    grep -q '^audit:' "$out/audit-$size-$place.log" || echo "$size, $place: the audit said nothing"
     grep '^audit:' "$out/audit-$size-$place.log" | sed "s/^/$size, $place: /" || true
     grep -q '^audit: .* 0 problems' "$out/audit-$size-$place.log" || bad=1
   done
