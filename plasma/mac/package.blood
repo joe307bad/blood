@@ -34,7 +34,7 @@ Package {
             "setTitlePosition:", "setToolTip:", "setToolbar:", "setToolbarStyle:",
             "setTranslatesAutoresizingMaskIntoConstraints:", "setView:", "sharedApplication",
             "sidebarWithViewController:", "splitViewItemWithViewController:", "stringWithUTF8String:",
-            "systemGreenColor", "systemOrangeColor", "systemRedColor", "tag", "topAnchor", "trailingAnchor",
+            "centerYAnchor", "systemGreenColor", "systemOrangeColor", "systemRedColor", "tag", "topAnchor", "trailingAnchor",
             "updateWindows", "widthAnchor", "wrappingLabelWithString:",
         ]
         macos: Link { frameworks: ["AppKit"] }

@@ -17,7 +17,7 @@ expect_output = "0"
 name = "launch to window"
 metric = "printed"
 before = "pkill -9 -x Garden; sleep 0.5"
-run = "plasma-window Garden open -n -a target/Garden.app"
+run = "plasma-window Garden open -n target/Garden.app"
 samples = 15
 warmup = 2
 

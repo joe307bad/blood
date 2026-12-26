@@ -85,3 +85,8 @@ pub fn Buckets.push_state(b: Buckets, i: u64, mut out: std.bytes.Bytes) {
     push_string(mut out, b.names[i])
     out.push_bytes(",\"checksum\":${b.all[i].checksum},\"count\":${b.all[i].ids.len()},\"priority\":3,\"subscriptions\":[{\"default\":0}]}")
 }
+pub fn push_empty(name: str, mut out: std.bytes.Bytes) {
+    out.push_bytes("{\"bucket\":")
+    push_string(mut out, name)
+    out.push_bytes(",\"checksum\":0,\"count\":0,\"priority\":3,\"subscriptions\":[{\"default\":0}]}")
+}

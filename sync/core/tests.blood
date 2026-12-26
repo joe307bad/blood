@@ -59,3 +59,13 @@ test "whatever pieces data is sent in, a client ends with every operation and th
     }
     assert seen == n && sum == b.checksum(0)
 }
+
+test "writing is refused unless a rule names the table and the caller" {
+    let r = Rules.parse("bucket_definitions:\n  a:\n    data:\n      - SELECT * FROM t\nwrites:\n  runs: team = request.jwt() ->> 'team'\n")?
+    let claims: Map<str, str> = Map.new()
+    assert r.may_write("runs", "ann", claims) == .None
+    claims.insert("team", "red")
+    assert r.may_write("runs", "ann", claims) == .Some(("team", "red"))
+    assert r.may_write("t", "ann", claims) == .None
+    assert (try Rules.parse("bucket_definitions:\n  a:\n    data:\n      - SELECT * FROM t\nwrites:\n  runs: team = request.parameters() ->> 'team'\n")).is_err()
+}

@@ -47,7 +47,8 @@ pub fn main() -> u8 {
         let cmd = std.sys.command(argv[1])
         cmd.args = argv.slice(2, argv.len())
         let from = std.sys.Clock.now()
-        let _ = std.sys.Process.run_status(cmd) catch { e => { std.sys.Stdio.eprintln("$e"); return 1 } }
+        let done = std.sys.Process.run_status(cmd) catch { e => { std.sys.Stdio.eprintln("$e"); return 1 } }
+        if !(done.status is .Code { code: 0 }) { std.sys.Stdio.eprintln("${argv[1]} failed"); return 1 }
         while !shows(argv[0]) {
             if std.sys.Clock.now() - from > 20_000_000_000 { std.sys.Stdio.eprintln("${argv[0]} showed no window in 20 s"); return 1 }
             std.sys.Clock.sleep(std.time.millis(2))

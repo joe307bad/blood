@@ -1,0 +1,383 @@
+/// One thread, one poller: Postgres on one side, every client on the other. A client that reads
+/// slowly costs its unsent text (at most about `HIGH`), never a thread.
+namespace sync.service
+
+const HIGH: u64 = 1048576
+const MAX_CLIENTS: u64 = 20000
+const KEEPALIVE: u64 = 20_000_000_000
+const REQUEST_TIME: u64 = 15_000_000_000
+
+pub struct Settings { pub key: jwt.VerifyingKey, pub audience: Option<str>, pub port: u16 }
+
+/// What a client is being sent: for each bucket, how far it has got and how far this checkpoint goes.
+struct Session {
+    who: str
+    expires: i64
+    names: Vec<str>
+    at: Vec<Option<u64>>
+    sent: Vec<u64>
+    goal: Vec<u64>
+    started: bool
+    busy: bool
+    wrote: u64
+    told: u64
+}
+
+linear struct Client { fd: std.os.Fd, rx: std.bytes.Bytes, tx: std.bytes.Bytes, from: u64, scan: u64, session: Option<Session>, last: bool, writing: bool, gone: bool, since: u64 }
+
+struct Waiting { who: str, id: u64, lsn: u64 }
+
+pub linear struct Server {
+    settings: Settings
+    mirror: sync.core.Mirror
+    poll: std.sys.Poller
+    clients: Vec<Option<Client>>
+    free: Vec<u64>
+    /// Changes of a transaction whose commit hasn't arrived.
+    pending: Vec<sync.core.Change>
+    applied: u64
+    waiting: Vec<Waiting>
+    written: Map<str, u64>
+    next_write: u64
+}
+
+fn Server.new(move settings: Settings, move mirror: sync.core.Mirror, applied: u64, now: u64) -> Server needs { std.sys.Poll } fails { Broken } {
+    let poll = std.sys.Poll.open() catch { e => fail Broken { why: "$e" } }
+    Server { settings, mirror, poll, clients: [], free: [], pending: [], applied, waiting: [], written: Map.new(), next_write: now }
+}
+
+fn shut(move c: Client) needs { std.sys.Net } { let Client { fd, .. } = move c; std.sys.Net.close_quiet(move fd) }
+
+fn Server.close(move s: Server) needs { std.sys.Net, std.sys.Poll } {
+    let Server { clients, poll, .. } = move s
+    std.sys.Poll.close(mut poll) catch { _ => () }
+    for c in move clients { match move c { .Some(k) => shut(k), .None => () } }
+}
+
+fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+pub fn Server.run(mut s: Server, mut stream: Replication, mut sql: pg.Conn, listener: std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Broken } {
+    let want = std.sys.Interest.of(.Readable)
+    std.sys.Poll.register_fd(mut s.poll, stream.fd.borrow(), std.sys.Token { raw: 0 }, want) catch { e => fail Broken { why: "$e" } }
+    std.sys.Poll.register_fd(mut s.poll, listener.borrow(), std.sys.Token { raw: 1 }, want) catch { e => fail Broken { why: "$e" } }
+    let events: Vec<std.sys.PollEvent> = []
+    let beat = std.sys.Clock.now()
+    while true {
+        events.clear()
+        // While an upload waits for its own change to come back, ask Postgres more often.
+        let pause: u64 = if s.waiting.is_empty() { 1_000_000_000 } else { 5_000_000 }
+        let _ = std.sys.Poll.wait(mut s.poll, mut events, .Some(pause)) catch { e => if e.is_interrupted() { 0u64 } else { fail Broken { why: "$e" } } }
+        let changed = false
+        for e in events {
+            match e.token.raw {
+                0 => if s.follow(mut stream)? { changed = true }
+                1 => s.welcome(listener)
+                n => {
+                    let i = n - 2
+                    if e.readable || e.hangup || e.error { s.hear(i, mut sql) }
+                    s.push(i)
+                }
+            }
+        }
+        let now = std.sys.Clock.now()
+        if s.settle(stream)? { changed = true }
+        if changed { for i in 0..s.clients.len() { s.push(i) } }
+        if now - beat > KEEPALIVE / 2 {
+            beat = now
+            stream.report(s.applied, false)?
+            s.sweep(now)
+        }
+    }
+}
+
+/// Takes in what Postgres sent. True when a transaction was applied.
+fn Server.follow(mut s: Server, mut stream: Replication) -> bool needs { std.sys.Net } fails { Broken } {
+    let any = false
+    for _ in 0..64 {
+        if !stream.fill()? { break }
+        let at: u64 = 0
+        loop {
+            match stream.next(mut at)? {
+                .Nothing => break
+                .Alive { end, reply } => {
+                    if s.pending.is_empty() && end > s.applied { s.applied = end }
+                    if reply { stream.report(s.applied, false)? }
+                }
+                .Change { change } => match change {
+                    .Commit { end } => {
+                        let all = std.mem.replace<Vec<sync.core.Change>>(mut s.pending, [])
+                        for c in move all { s.mirror.apply(c) catch { t => fail Broken { why: explain(t) } } }
+                        s.applied = end
+                        any = true
+                    }
+                    .Begin | .Other => ()
+                    c => s.pending.push(c)
+                }
+            }
+            continue
+        }
+        stream.rx.consume(at)
+    }
+    any
+}
+
+fn explain(t: sync.core.Trouble) -> str {
+    match t {
+        .NoId { table } => "table `$table` has no `id` column; every synced table needs one"
+        .MissingValue { table, column } => "Postgres left `$table.$column` out of an update; run ALTER TABLE \"$table\" REPLICA IDENTITY FULL"
+        .UnknownTable { id } => "Postgres sent a change for an undescribed table ($id)"
+    }
+}
+
+/// Finishes uploads whose changes have come back round. True when some did.
+fn Server.settle(mut s: Server, stream: Replication) -> bool needs { std.sys.Net } fails { Broken } {
+    if s.waiting.is_empty() { return false }
+    let left: Vec<Waiting> = []
+    let done = false
+    for w in s.waiting {
+        if w.lsn <= s.applied { if s.written.len() > 10000 { s.written = Map.new() }; s.written.insert(w.who.clone(), w.id); done = true } else { left.push(Waiting { who: w.who.clone(), id: w.id, lsn: w.lsn }) }
+    }
+    s.waiting = left
+    if !s.waiting.is_empty() { stream.report(s.applied, true)? }
+    done
+}
+
+fn Server.welcome(mut s: Server, listener: std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    for _ in 0..256 {
+        let fd = std.sys.Net.accept_nonblocking(listener) catch { _ => return }
+        if s.clients.len() - s.free.len() >= MAX_CLIENTS { std.sys.Net.close_quiet(move fd); continue }
+        let i = s.free.pop() ?? s.clients.len()
+        let ok = try { std.sys.Poll.register_fd(mut s.poll, fd.borrow(), std.sys.Token { raw: i + 2 }, std.sys.Interest.of(.Readable))?; true } catch { _ => false }
+        if !ok { std.sys.Net.close_quiet(move fd); s.free.push(i); continue }
+        let c = Client { fd, rx: std.bytes.Bytes.new(), tx: std.bytes.Bytes.new(), from: 0, scan: 0, session: .None, last: false, writing: false, gone: false, since: std.sys.Clock.now() }
+        if i == s.clients.len() { s.clients.push(.Some(c)) } else { s.put(i, c) }
+    }
+}
+
+/// Puts a client back in its slot, which was emptied to work on it.
+fn Server.put(mut s: Server, i: u64, move c: Client) needs { std.sys.Net } {
+    match std.mem.replace<Option<Client>>(mut s.clients[i], .Some(c)) { .Some(old) => shut(old), .None => () }
+}
+
+/// Reads from client `i` and acts on whole requests.
+fn Server.hear(mut s: Server, i: u64, mut sql: pg.Conn) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if i >= s.clients.len() { return }
+    let c = std.mem.replace<Option<Client>>(mut s.clients[i], .None) ?? return
+    for _ in 0..16 {
+        let n = std.sys.Net.recv_upto(c.fd, mut c.rx, 65536) catch { e => { if !(e.kind is .WouldBlock) { c.gone = true }; break } }
+        if n == 0 { c.gone = true; break }
+        // A streaming client has nothing more to say.
+        if c.session is .Some(_) { c.rx.clear() }
+    }
+    while !c.gone && !c.last && c.session is .None {
+        match http.next_request_with_limits(c.rx.view_of(), mut c.scan, http.ConnLimits { max_body: 4194304 }) {
+            .More => break
+            .Refused { status, .. } => { answer(mut c, status.to_u64(), "{\"error\":\"bad request\"}"); c.last = true }
+            .Whole { req } => {
+                s.serve(mut c, req, mut sql)
+                c.rx.consume(req.wire_len())
+                c.scan = 0
+                if !req.head.keep_alive { c.last = true }
+            }
+        }
+    }
+    s.put(i, c)
+}
+
+fn answer(mut c: Client, status: u64, body: str) {
+    let word = match status { 200 => "OK", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 413 => "Content Too Large", 422 => "Unprocessable Content", _ => "Error" }
+    c.tx.push_bytes("HTTP/1.1 $status $word\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n$body")
+}
+fn refuse(mut c: Client, status: u64, why: str) { answer(mut c, status, "{\"error\":${std.json.encode(why)}}") }
+
+struct Caller { user: str, claims: Map<str, str>, expires: i64 }
+
+fn scalar(v: std.json.Value) -> Option<str> {
+    match v { .Str { value } => .Some(value.clone()), .Null | .List { .. } | .Object { .. } => .None, other => .Some(std.json.encode(other)) }
+}
+fn scalars(m: Map<str, std.json.Value>) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    m.for_each({ k, v => if scalar(v) is .Some(t) { out.insert(k.clone(), t) } })
+    out
+}
+
+fn Server.caller(s: Server, rx: [u8], head: http.RequestHead) -> Option<Caller> needs { std.sys.Clock } {
+    let span = try { http.header(rx, head, "Authorization")? } catch { _ => return .None }
+    let value = std.text.from_utf8_lossy(rx[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()])
+    let token: str = if value.starts_with("Bearer ") { value[7..].clone() } else if value.starts_with("Token ") { value[6..].clone() } else { return .None }
+    let rules = jwt.Validation { allowed_algorithms: jwt.AlgorithmSet.only(.HS256), now: seconds(), require_sub: true, audience: s.settings.audience.clone() }
+    let t = jwt.verify(token, s.settings.key, rules) catch { _ => return .None }
+    let all = std.json.decode<Map<str, std.json.Value>>(t.payload_json) catch { _ => return .None }
+    .Some(Caller { user: t.claims.sub ?? return .None, claims: scalars(all), expires: t.claims.exp ?? 0 })
+}
+
+fn Server.serve(mut s: Server, mut c: Client, req: http.WireRequest, mut sql: pg.Conn) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let raw = c.rx.view_of()
+    let target = std.text.from_utf8_lossy(raw[req.head.target.off.to_u64()..req.head.target.off.to_u64() + req.head.target.len.to_u64()])
+    let path: str = target[..req.head.path_len.to_u64()].clone()
+    let query: str = if path.len() < target.len() { target[path.len() + 1..].clone() } else { "" }
+    if path == "/probes/liveness" { answer(mut c, 200, "{\"ready\":true}"); return }
+    let who = s.caller(raw, req.head) ?? { refuse(mut c, 401, "a valid token is needed"); return }
+    let body: Vec<u8> = raw[req.body.off.to_u64()..req.body.off.to_u64() + req.body.len.to_u64()].to_vec()
+    match path {
+        "/sync/stream" => {
+            let r = std.json.decode_bytes<sync.core.StreamRequest>(body.view_of()) catch { e => { refuse(mut c, 400, "$e"); return } }
+            if !r.raw_data { refuse(mut c, 400, "only raw_data clients are supported"); return }
+            let names = s.mirror.names_for(who.user, who.claims, scalars(r.parameters))
+            let session = Session { who: "${who.user}/${r.client_id}", expires: who.expires, names, at: [], sent: [], goal: [], started: false, busy: false, wrote: 0, told: std.sys.Clock.now() }
+            for n in session.names {
+                let at = s.mirror.buckets.find(n)
+                let have: u64 = 0
+                for b in r.buckets { if b.name == n { if at is .Some(k) { have = s.mirror.buckets.position(k, std.num.parse_u64(b.after) catch { _ => 0 }) } } }
+                session.at.push(at)
+                session.sent.push(have)
+                session.goal.push(have)
+            }
+            c.tx.push_bytes("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+            c.session = .Some(session)
+        }
+        "/write-checkpoint2.json" => {
+            let client: str = ""
+            for (k, v) in http.Form.parse(query) { if k == "client_id" { client = v.clone() } }
+            let rows = sql.simple_query("SELECT pg_current_wal_lsn()") catch { e => { refuse(mut c, 500, "$e"); return } }
+            let lsn = position(text_of(rows, 0, 0)) catch { e => { refuse(mut c, 500, e.why); return } }
+            s.next_write += 1
+            s.waiting.push(Waiting { who: "${who.user}/$client", id: s.next_write, lsn })
+            answer(mut c, 200, "{\"data\":{\"write_checkpoint\":\"${s.next_write}\"}}")
+        }
+        "/upload" => {
+            let batch = std.json.decode_bytes<Batch>(body.view_of()) catch { e => { refuse(mut c, 400, "$e"); return } }
+            let bad = s.store(batch, who, mut sql) catch { e => { refuse(mut c, 422, e.why); return } }
+            if bad is .Some(why) { refuse(mut c, 403, why) } else { answer(mut c, 200, "{}") }
+        }
+        _ => refuse(mut c, 404, "no such address")
+    }
+}
+
+fn text_of(rows: Vec<pg.QueryResult>, row: u64, column: u64) -> str {
+    if rows.len() == 0 || rows[0].rows.len() <= row || rows[0].rows[row].len() <= column { return "" }
+    match rows[0].rows[row][column] { .Some(b) => std.text.from_utf8_lossy(b.view_of()), .None => "" }
+}
+
+@derive(std.Json)
+pub struct Batch { pub crud: Vec<Crud> }
+@derive(std.Json)
+pub struct Crud { pub op: str, pub table: str, pub id: str, pub data: Option<Map<str, std.json.Value>> = .None }
+
+fn quoted(name: str) -> str { "\"${name.replace("\"", "\"\"")}\"" }
+
+/// Writes a client's changes, all or none. Answers why not if a rule forbids one.
+fn Server.store(s: Server, b: Batch, who: Caller, mut sql: pg.Conn) -> Option<str> needs { std.sys.Net, std.sys.Poll } fails { Broken } {
+    let _ = sql.simple_query("BEGIN") catch { e => fail Broken { why: "$e" } }
+    let done = false
+    defer { if !done { let _ = sql.simple_query("ROLLBACK") catch { _ => [] } } }
+    for c in b.crud {
+        let (column, value) = s.mirror.rules.may_write(c.table, who.user, who.claims) ?? return .Some("writing to `${c.table}` isn't allowed")
+        let (t, owner) = (quoted(c.table), quoted(column))
+        if c.op == "DELETE" {
+            let _ = sql.exec("DELETE FROM $t WHERE id::text = $$1 AND $owner::text = $$2", [pg.Param.text(c.id), pg.Param.text(value)], 0, .None) catch { e => fail Broken { why: "$e" } }
+            continue
+        }
+        if c.op != "PUT" && c.op != "PATCH" { return .Some("`${c.op}` isn't PUT, PATCH or DELETE") }
+        let data = c.data.clone() ?? Map.new()
+        data.insert("id", .Str { value: c.id.clone() })
+        data.insert(column.clone(), .Str { value })
+        let (names, sets): (Vec<str>, Vec<str>) = ([], [])
+        for k in data.keys() { names.push(quoted(k)); if k != "id" { sets.push("${quoted(k)} = excluded.${quoted(k)}") } }
+        let list = std.text.join(names, ", ")
+        let json = std.json.encode(data)
+        let n = if c.op == "PUT" {
+            sql.exec("INSERT INTO $t ($list) SELECT $list FROM jsonb_populate_record(NULL::$t, $$1::text::jsonb) ON CONFLICT (id) DO UPDATE SET ${std.text.join(sets, ", ")} WHERE $t.$owner::text = $$2", [pg.Param.text(json), pg.Param.text(who_value(data, column))], 0, .None) catch { e => fail Broken { why: "$e" } }
+        } else {
+            let own: Vec<str> = []
+            for k in data.keys() { if k != "id" { own.push("${quoted(k)} = r.${quoted(k)}") } }
+            sql.exec("UPDATE $t SET ${std.text.join(own, ", ")} FROM jsonb_populate_record(NULL::$t, $$1::text::jsonb) r WHERE $t.id = r.id AND $t.$owner::text = $$2", [pg.Param.text(json), pg.Param.text(who_value(data, column))], 0, .None) catch { e => fail Broken { why: "$e" } }
+        }
+        if n == 0 && c.op == "PUT" { return .Some("`${c.table}` ${c.id} belongs to someone else") }
+    }
+    let _ = sql.simple_query("COMMIT") catch { e => fail Broken { why: "$e" } }
+    done = true
+    .None
+}
+fn who_value(data: Map<str, std.json.Value>, column: str) -> str { if data.get_cloned(column) is .Some(v) { scalar(v) ?? "" } else { "" } }
+
+/// Puts the next lines for client `i` in its buffer and sends what the socket takes.
+fn Server.push(mut s: Server, i: u64) needs { std.sys.Net, std.sys.Poll } {
+    if i >= s.clients.len() { return }
+    let c = std.mem.replace<Option<Client>>(mut s.clients[i], .None) ?? return
+    while !c.gone {
+        if c.session is .Some(_) && c.tx.len() - c.from < HIGH {
+            let session = std.mem.replace<Option<Session>>(mut c.session, .None) ?? break
+            s.fill(mut session, mut c.tx)
+            c.session = .Some(session)
+        }
+        if c.from == c.tx.len() { break }
+        let n = std.sys.Net.send_from(c.fd, c.tx, c.from) catch { e => { if !(e.kind is .WouldBlock) { c.gone = true }; break } }
+        c.from += n
+        if c.from == c.tx.len() { c.tx.clear(); c.from = 0 }
+    }
+    let idle = c.from == c.tx.len()
+    if c.gone || idle && c.last && c.session is .None {
+        std.sys.Poll.deregister_fd(mut s.poll, c.fd.borrow()) catch { _ => () }
+        shut(c)
+        s.free.push(i)
+        return
+    }
+    if c.writing == idle {
+        c.writing = !idle
+        let want = if idle { std.sys.Interest.of(.Readable) } else { std.sys.Interest.of(.Readable).with(.Writable) }
+        std.sys.Poll.modify_fd(mut s.poll, c.fd.borrow(), std.sys.Token { raw: i + 2 }, want) catch { _ => () }
+    }
+    s.put(i, c)
+}
+
+/// Adds lines until there's nothing to say or the buffer is full enough.
+fn Server.fill(s: Server, mut x: Session, mut out: std.bytes.Bytes) {
+    let b = s.mirror.buckets
+    while out.len() < HIGH {
+        if x.busy {
+            let sent = false
+            for k in 0..x.names.len() {
+                if x.at[k] is .Some(i) { if x.sent[k] < x.goal[k] { x.sent[k] = b.push_data(i, x.sent[k], x.goal[k], HIGH / 2, mut out); sent = true; break } }
+            }
+            if !sent { out.push_bytes("{\"checkpoint_complete\":{\"last_op_id\":\"${b.last_op()}\"}}\n"); x.busy = false }
+            continue
+        }
+        let fresh: Vec<u64> = []
+        for k in 0..x.names.len() {
+            if x.at[k] is .None { x.at[k] = b.find(x.names[k]) }
+            let n = if x.at[k] is .Some(i) { b.count(i) } else { 0 }
+            if n != x.goal[k] || !x.started { fresh.push(k); x.goal[k] = n }
+        }
+        let wrote = s.written.get_cloned(x.who) ?? 0
+        if fresh.is_empty() && x.started && wrote == x.wrote { return }
+        x.wrote = wrote
+        out.push_bytes(if x.started { "{\"checkpoint_diff\":{\"last_op_id\":\"${b.last_op()}\"" } else { "{\"checkpoint\":{\"last_op_id\":\"${b.last_op()}\"" })
+        if wrote > 0 { out.push_bytes(",\"write_checkpoint\":\"$wrote\"") }
+        out.push_bytes(if x.started { ",\"removed_buckets\":[],\"updated_buckets\":[" } else { ",\"streams\":[{\"name\":\"default\",\"is_default\":true,\"errors\":[]}],\"buckets\":[" })
+        for n in 0..fresh.len() {
+            if n > 0 { out.push_byte(44) }
+            let k = fresh[n]
+            if x.at[k] is .Some(i) { b.push_state(i, mut out) } else { sync.core.push_empty(x.names[k], mut out) }
+        }
+        out.push_bytes("]}}\n")
+        x.started = true
+        x.busy = true
+    }
+}
+
+/// Keeps quiet connections open, ends those whose token ran out, drops requests that never finish.
+fn Server.sweep(mut s: Server, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let time = seconds()
+    for i in 0..s.clients.len() {
+        let c = std.mem.replace<Option<Client>>(mut s.clients[i], .None) ?? continue
+        if std.mem.replace<Option<Session>>(mut c.session, .None) is .Some(found) {
+            let x = found
+            let left = x.expires - time
+            if left <= 0 { c.gone = true } else if c.from == c.tx.len() && now - x.told > KEEPALIVE { x.told = now; c.tx.push_bytes("{\"token_expires_in\":$left}\n") }
+            c.session = .Some(x)
+        } else if c.rx.len() > 0 && now - c.since > REQUEST_TIME { c.gone = true }
+        s.put(i, c)
+        s.push(i)
+    }
+}

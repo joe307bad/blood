@@ -100,6 +100,7 @@ pub extern service Kit {
     @objc("bottomAnchor") fn bottom(v: Obj) -> Obj
     @objc("leadingAnchor") fn leading(v: Obj) -> Obj
     @objc("trailingAnchor") fn trailing(v: Obj) -> Obj
+    @objc("centerYAnchor") fn middle(v: Obj) -> Obj
     @objc("widthAnchor") fn width(v: Obj) -> Obj
     @objc("constraintEqualToAnchor:constant:") fn pin(a: Obj, b: Obj, by: f64) -> Obj
     @objc("constraintEqualToConstant:") fn exactly(a: Obj, points: f64) -> Obj

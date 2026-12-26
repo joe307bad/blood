@@ -1,0 +1,180 @@
+/// A Postgres connection in replication mode. `pg` has the messages and SCRAM; this adds the
+/// `replication` startup setting and the streaming `COPY BOTH` state.
+namespace sync.service
+
+@derive(Eq, Show)
+pub struct Broken { pub why: str }
+
+pub struct Address { pub user: str, pub password: str, pub host: str, pub port: u16, pub database: str }
+
+/// `postgres://user:password@host:port/database`, with `%xx` escapes.
+pub fn Address.parse(uri: str) -> Address fails { Broken } {
+    let bad = Broken { why: "SYNC_DATABASE must be postgres://user:password@host:port/database" }
+    let rest: str = if uri.starts_with("postgres://") { uri[11..].clone() } else if uri.starts_with("postgresql://") { uri[13..].clone() } else { fail bad }
+    let raw: [u8] = rest
+    let (at, n): (u64, u64) = (std.bytes.find_byte(raw, 0, raw.len(), 64), raw.len())
+    if at >= n { fail bad }
+    let slash = std.bytes.find_byte(raw, at, n, 47)
+    let colon = std.bytes.find_byte(raw, 0, at, 58)
+    let port_at = std.bytes.find_byte(raw, at, slash, 58)
+    let port: u16 = if port_at < slash { std.num.parse_u16(rest[port_at + 1..slash]) catch { _ => fail bad } } else { 5432 }
+    let end = std.bytes.find_byte(raw, slash, n, 63)
+    if end < n && !rest[end..].contains("sslmode=disable") { fail Broken { why: "only sslmode=disable is supported: TLS to Postgres isn't written yet" } }
+    Address {
+        user: unescape(rest[..std.num.min(colon, at)], bad)?, password: if colon < at { unescape(rest[colon + 1..at], bad)? } else { "" }
+        host: rest[at + 1..port_at].clone(), port, database: if slash < n { rest[slash + 1..end].clone() } else { "postgres" }
+    }
+}
+
+fn unescape(t: str, bad: Broken) -> str fails { Broken } { std.text.from_utf8_lossy((std.enc.percent_decode_bytes(t) catch { _ => fail bad.clone() }).view_of()) }
+
+pub linear struct Replication { fd: std.os.Fd, rx: std.bytes.Bytes }
+
+/// What the server sent while streaming.
+pub enum Message { Change { change: sync.core.Change }, Alive { end: u64, reply: bool }, Nothing }
+
+fn Replication.write(r: Replication, out: Vec<u8>) needs { std.sys.Net } fails { Broken } {
+    std.sys.Net.send(r.fd, out.view_of()) catch { e => fail Broken { why: "postgres: $e" } }
+}
+
+/// The next whole message's tag and body if it has arrived.
+fn Replication.whole(r: Replication) -> Option<(u8, u64)> {
+    if r.rx.len() < 5 { return .None }
+    let size = std.bytes.load_u32_be(r.rx.view_of(), 1).to_u64()
+    if r.rx.len() < size + 1 { return .None }
+    .Some((r.rx.view_of()[0], size + 1))
+}
+
+fn Replication.wait(mut r: Replication) -> pg.BackendMsg needs { std.sys.Net } fails { Broken } {
+    loop {
+        if r.whole() is .Some(m) {
+            let msg = pg.decode_backend(m.0, r.rx.view_of()[5..m.1]) catch { e => fail Broken { why: "postgres: $e" } }
+            r.rx.consume(m.1)
+            if msg is .ErrorResponse(e) { fail Broken { why: "postgres: ${e.message}${if e.hint != "" { " (${e.hint})" } else { "" }}" } }
+            return msg
+        }
+        let n = std.sys.Net.recv_upto(r.fd, mut r.rx, 65536) catch { e => fail Broken { why: "postgres: $e" } }
+        if n == 0 { fail Broken { why: "postgres closed the connection" } }
+        continue
+    }
+}
+
+fn cstr(mut out: Vec<u8>, text: str) { let raw: [u8] = text; for b in raw { out.push(b) }; out.push(0) }
+
+pub fn Replication.open(a: Address, ip: std.sys.Ipv4Addr) -> Replication needs { std.sys.Net } fails { Broken } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.v4(ip, a.port), .Some(std.os.Timespec { sec: 10, nsec: 0 })) catch { e => fail Broken { why: "can't reach postgres at ${a.host}:${a.port}: $e" } }
+    Replication { fd, rx: std.bytes.Bytes.new() }
+}
+pub fn Replication.close(move r: Replication) needs { std.sys.Net } { let Replication { fd, .. } = move r; std.sys.Net.close_quiet(move fd) }
+
+/// Signs in, in replication mode. The caller closes the connection whether or not it works.
+pub fn Replication.login(mut r: Replication, a: Address) needs { std.sys.Net, std.sys.Random } fails { Broken } {
+    let body: Vec<u8> = []
+    for (k, v) in [("user", a.user.clone()), ("database", a.database.clone()), ("replication", "database"), ("application_name", "blood-sync"), ("client_encoding", "UTF8")] { cstr(mut body, k); cstr(mut body, v) }
+    body.push(0)
+    let out: Vec<u8> = []
+    out.push_u32_be((body.len() + 8).to_u32())
+    out.push_u32_be(196608)
+    for b in body { out.push(b) }
+    r.write(out)?
+    let scram: Option<pg.ScramClient> = .None
+    loop {
+        match r.wait()? {
+            .AuthSasl { .. } => {
+                let raw = std.sys.Random.bytes(18) catch { _ => fail Broken { why: "no random numbers" } }
+                let (client, first) = pg.ScramClient.client_first(std.enc.base64_str(raw.view_of(), .Standard)) catch { e => fail Broken { why: "$e" } }
+                let reply: Vec<u8> = []
+                pg.encode_sasl_initial_response("SCRAM-SHA-256", first, mut reply) catch { e => fail Broken { why: "$e" } }
+                scram = .Some(client)
+                r.write(reply)?
+            }
+            .AuthSaslContinue { data } => {
+                let client = std.mem.replace<Option<pg.ScramClient>>(mut scram, .None) ?? fail Broken { why: "postgres: unexpected SCRAM message" }
+                let last = client.handle_server_first(a.password, std.text.from_utf8_lossy(data.view_of())) catch { e => fail Broken { why: "$e" } }
+                scram = .Some(client)
+                let reply: Vec<u8> = []
+                pg.encode_sasl_response(last, mut reply) catch { e => fail Broken { why: "$e" } }
+                r.write(reply)?
+            }
+            .AuthSaslFinal { data } => {
+                let client = std.mem.replace<Option<pg.ScramClient>>(mut scram, .None) ?? fail Broken { why: "postgres: unexpected SCRAM message" }
+                client.verify_server_final(std.text.from_utf8_lossy(data.view_of())) catch { e => fail Broken { why: "$e" } }
+            }
+            .AuthOk => if scram is .Some(_) { fail Broken { why: "postgres skipped proving it knows the password" } }
+            .AuthCleartext => fail Broken { why: "postgres asked for the password in the clear; use scram-sha-256" }
+            .AuthMd5 { .. } => fail Broken { why: "postgres asked for md5; use scram-sha-256" }
+            .ReadyForQuery { .. } => return
+            _ => ()
+        }
+        continue
+    }
+}
+
+/// Runs a replication command that answers with one row.
+pub fn Replication.command(mut r: Replication, sql: str) -> Vec<str> needs { std.sys.Net } fails { Broken } {
+    let out: Vec<u8> = []
+    pg.encode_query(sql, mut out) catch { e => fail Broken { why: "$e" } }
+    r.write(out)?
+    let row: Vec<str> = []
+    loop {
+        match r.wait()? {
+            .DataRow { values } => for v in values { row.push(match v { .Some(b) => std.text.from_utf8_lossy(b.view_of()), .None => "" }) }
+            .ReadyForQuery { .. } => return row
+            _ => ()
+        }
+        continue
+    }
+}
+
+/// Starts streaming from `from`; reads don't wait from here on.
+pub fn Replication.start(mut r: Replication, slot: str, from: str, publication: str) needs { std.sys.Net } fails { Broken } {
+    let out: Vec<u8> = []
+    pg.encode_query("START_REPLICATION SLOT $slot LOGICAL $from (proto_version '1', publication_names '$publication')", mut out) catch { e => fail Broken { why: "$e" } }
+    r.write(out)?
+    // CopyBothResponse is the one message `pg` doesn't know.
+    loop { if r.wait()? is .Unknown { tag: 87 } { break }; continue }
+    std.sys.Net.set_nonblocking(r.fd, true) catch { e => fail Broken { why: "$e" } }
+}
+
+/// Takes in what has arrived. False when nothing had.
+pub fn Replication.fill(mut r: Replication) -> bool needs { std.sys.Net } fails { Broken } {
+    let n = std.sys.Net.recv_upto(r.fd, mut r.rx, 1048576) catch {
+        e => if e.kind is .WouldBlock { return false } else { fail Broken { why: "postgres: $e" } }
+    }
+    if n == 0 { fail Broken { why: "postgres closed the connection" } }
+    true
+}
+
+pub fn Replication.next(r: Replication, mut at: u64) -> Message fails { Broken } {
+    let raw = r.rx.view_of()
+    if raw.len() < at + 5 { return .Nothing }
+    let size = std.bytes.load_u32_be(raw, at + 1).to_u64()
+    if raw.len() < at + size + 1 { return .Nothing }
+    let (tag, body) = (raw[at], raw[at + 5..at + size + 1])
+    at += size + 1
+    if tag == 69 { fail Broken { why: "postgres stopped the replication stream" } }
+    if tag != 100 || body.len() == 0 { return .Change { change: .Other } }
+    if body[0] == 119 && body.len() > 25 { return .Change { change: sync.core.read_change(body[25..]) catch { e => fail Broken { why: "a change can't be read: $e" } } } }
+    if body[0] == 107 && body.len() == 18 { return .Alive { end: std.bytes.load_u64_be(body, 1), reply: body[17] == 1 } }
+    .Change { change: .Other }
+}
+
+/// Tells Postgres how far this service got, optionally asking it to answer at once.
+pub fn Replication.report(r: Replication, upto: u64, ask: bool) needs { std.sys.Net } fails { Broken } {
+    let out: Vec<u8> = [100]
+    out.push_u32_be(38)
+    out.push(114)
+    for _ in 0..3 { out.push_u64_be(upto) }
+    out.push_u64_be(0)
+    out.push(if ask { 1 } else { 0 })
+    r.write(out)?
+}
+
+/// `16/B374D848` as a number.
+pub fn position(text: str) -> u64 fails { Broken } {
+    let slash = std.text.find_byte_in(text, 0, text.len(), 47)
+    if slash >= text.len() { fail Broken { why: "bad log position `$text`" } }
+    let high = std.num.parse_u64_radix(text[..slash], 16) catch { _ => fail Broken { why: "bad log position `$text`" } }
+    let low = std.num.parse_u64_radix(text[slash + 1..], 16) catch { _ => fail Broken { why: "bad log position `$text`" } }
+    high << 32 | low
+}

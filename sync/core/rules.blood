@@ -24,7 +24,11 @@ pub struct Query { pub table: str, pub columns: Vec<str>, pub tests: Vec<Test> }
 pub struct Definition { pub name: str, pub params: Vec<Param>, pub data: Vec<Query> }
 
 @derive(Eq, Show)
-pub struct Rules { pub definitions: Vec<Definition> }
+pub struct Rules { pub definitions: Vec<Definition>, pub writes: Vec<Write> = [] }
+
+/// Who may write a table: only rows whose `column` is the caller's own value.
+@derive(Eq, Show)
+pub struct Write { pub table: str, pub column: str, pub source: Source }
 
 fn word(x: u8) -> bool { x >= 97 && x <= 122 || x >= 65 && x <= 90 || x >= 48 && x <= 57 || x == 95 || x == 46 }
 
@@ -63,26 +67,31 @@ fn Words.name(mut w: Words) -> str fails { BadRules } {
     t
 }
 
+fn Words.source(mut w: Words) -> Source fails { BadRules } {
+    let at = w.where.clone()
+    let from = w.name()?
+    match from {
+        "request.user_id" => { w.want("(")?; w.want(")")?; .UserId }
+        "token_parameters.user_id" => .UserId
+        "request.parameters" | "request.jwt" => {
+            w.want("(")?
+            w.want(")")?
+            w.want("->>")?
+            let t = w.take()
+            if t.len() < 3 || !t.starts_with("'") { fail BadRules { at, why: "expected a quoted name after ->>" } }
+            let name: str = t[1..t.len() - 1].clone()
+            if from == "request.jwt" { .Token { name } } else { .Client { name } }
+        }
+        _ => fail BadRules { at, why: "`$from` isn't supported here" }
+    }
+}
+
 fn read_params(sql: str, at: str) -> Vec<Param> fails { BadRules } {
     let w = Words { list: tokens(sql, at)?, at: 0, where: at.clone() }
     w.want("SELECT")?
     let out: Vec<Param> = []
     loop {
-        let from = w.name()?
-        let source: Source = match from {
-            "request.user_id" => { w.want("(")?; w.want(")")?; .UserId }
-            "token_parameters.user_id" => .UserId
-            "request.parameters" | "request.jwt" => {
-                w.want("(")?
-                w.want(")")?
-                w.want("->>")?
-                let t = w.take()
-                if t.len() < 3 || !t.starts_with("'") { fail BadRules { at: at.clone(), why: "expected a quoted name after ->>" } }
-                let name: str = t[1..t.len() - 1].clone()
-                if from == "request.jwt" { .Token { name } } else { .Client { name } }
-            }
-            _ => fail BadRules { at: at.clone(), why: "`$from` isn't supported in a parameter query" }
-        }
+        let source = w.source()?
         w.want("AS")?
         out.push(Param { name: w.name()?, source })
         if w.peek() != "," { break }
@@ -194,5 +203,29 @@ pub fn Rules.parse(text: str) -> Rules fails { BadRules } {
         out.push(Definition { name, params, data })
     }
     if out.is_empty() { fail BadRules { at: "sync rules", why: "needs at least one bucket definition" } }
-    Rules { definitions: out }
+    let writes: Vec<Write> = []
+    if doc.get(root, "writes") is .Some(list) {
+        for i in 0..doc.pair_count(list) {
+            let table = doc.as_str(doc.at(list, 2 * i) ?? break) ?? ""
+            let at = "writes.$table"
+            let w = Words { list: tokens(doc.as_str(doc.at(list, 2 * i + 1) ?? break) ?? "", at)?, at: 0, where: at.clone() }
+            let column = w.name()?
+            w.want("=")?
+            let source = w.source()?
+            // A client chooses its own parameters, so they can't say who it is.
+            if source is .Client { .. } { fail BadRules { at, why: "a client parameter can't decide who may write" } }
+            if w.peek() != "" { fail BadRules { at, why: "`${w.peek()}` isn't supported" } }
+            writes.push(Write { table, column, source })
+        }
+    }
+    Rules { definitions: out, writes }
+}
+
+/// The value `column` must have in every row this caller writes to `table`.
+pub fn Rules.may_write(r: Rules, table: str, user: str, claims: Map<str, str>) -> Option<(str, str)> {
+    for w in r.writes {
+        if w.table != table { continue }
+        match w.source { .UserId => return .Some((w.column.clone(), user.clone())), .Token { name } => if lookup(claims, name) is .Some(v) { return .Some((w.column.clone(), v)) }, .Client { .. } => () }
+    }
+    .None
 }

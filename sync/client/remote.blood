@@ -1,0 +1,114 @@
+namespace sync.client
+
+pub struct Service { pub url: str, pub token: str }
+
+@derive(Eq, Show)
+pub struct Report { pub sent: u64, pub shown: u64 }
+
+/// Plain HTTP is only for this machine and private networks named by the caller.
+fn open(s: Service, method: http.Method, path: str, body: str, idle: u64) -> http.HttpStream needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Error } {
+    let req = http.ClientRequest.new(method, "${s.url}$path").with_bearer(s.token) catch { _ => fail Error { why: "the token can't be sent" } }
+    if body != "" { req = req.with_json_body(body) }
+    req = req.with_timeout(http.ClientTimeout { total_ms: 0, idle_ms: idle })
+    let r = http.HttpStream.open(req, http.StreamConfig { allow_http: true, allow_private_ips: true, read_chunk_bytes: 262144 }) catch { e => fail Error { why: "${s.url}: $e" } }
+    if !r.is_ok() { let status = r.status(); let why = r.read_all_text() catch { _ => "" }; r.close(); fail Error { why: "${s.url}$path answered $status: $why" } }
+    r
+}
+
+fn call(s: Service, method: http.Method, path: str, body: str) -> str needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Error } {
+    let r = open(s, method, path, body, 30000)?
+    let t: Option<str> = try { .Some(r.read_all_text()?) } catch { _ => .None }
+    r.close()
+    t ?? fail Error { why: "${s.url}$path broke off" }
+}
+
+@derive(std.Json)
+struct Written { data: WrittenId }
+@derive(std.Json)
+struct WrittenId { write_checkpoint: str }
+
+/// Sends local changes, then follows the service until local tables show everything it has, and
+/// for `idle` more milliseconds after the last news.
+pub fn follow(mut db: bsqlite.Database, tables: Vec<Table>, s: Service, idle: u64) -> Report needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.sys.Fs, std.sys.Random } fails { Error } {
+    let report = Report { sent: 0, shown: 0 }
+    let client = meta(mut db, "client")?
+    if client == "" {
+        let raw = std.sys.Random.bytes(16) catch { _ => fail Error { why: "no random numbers" } }
+        client = std.enc.base64_str(raw.view_of(), .UrlNoPad)
+        set_meta(mut db, "client", client)?
+    }
+    loop {
+        let out = outgoing(mut db, tables)?
+        if out.upto == 0 { break }
+        if !out.crud.is_empty() { let _ = call(s, .Post, "/upload", std.json.encode(Batch { crud: out.crud.clone() }))? }
+        report.sent += out.crud.len()
+        // Remember to wait for these before forgetting them: a crash in between sends them twice,
+        // which changes nothing.
+        set_meta(mut db, "target", "?")?
+        sent(mut db, out.upto)?
+        continue
+    }
+    if meta(mut db, "target")? == "?" {
+        let answer = call(s, .Get, "/write-checkpoint2.json?client_id=$client", "")?
+        let w = std.json.decode<Written>(answer) catch { e => fail Error { why: "bad write checkpoint: ${e.format()}" } }
+        set_meta(mut db, "target", w.data.write_checkpoint)?
+    }
+    let request = sync.core.StreamRequest { buckets: buckets(mut db)?, client_id: client, raw_data: true }
+    let stream = open(s, .Post, "/sync/stream", std.json.encode(request), if idle > 0 { idle } else { 30000 })?
+    let done: Result<(), Error> = try { .Ok(read(mut db, tables, mut stream, idle, mut report)?) } catch { e => .Err(e) }
+    stream.close()
+    if done is .Err(e) { fail e }
+    report
+}
+
+/// Runs `work` in a transaction: all of it happens or none does.
+@inline
+fn in_one(mut db: bsqlite.Database, work: |mut bsqlite.Database| -> u64 from { work } fails E) -> u64 needs { std.sys.Fs } fails { Error, E } {
+    let _ = db.exec("BEGIN IMMEDIATE") catch { e => fail from_db(e) }
+    let done = false
+    defer { if !done { let _ = try { let _ = db.exec("ROLLBACK")?; true } catch { _ => false } } }
+    let n = work(mut db)?
+    let _ = db.exec("COMMIT") catch { e => fail from_db(e) }
+    done = true
+    n
+}
+
+fn read(mut db: bsqlite.Database, tables: Vec<Table>, mut stream: http.HttpStream, idle: u64, mut report: Report) needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let rx = std.bytes.Bytes.new()
+    let want: Map<str, u32> = Map.new()
+    let wrote: i64 = 0
+    let target = as_op(meta(mut db, "target")?)
+    let complete = false
+    loop {
+        let end = std.bytes.find_byte(rx.view_of(), 0, rx.len(), 10)
+        if end >= rx.len() {
+            let more = stream.next_chunk() catch { e => { if complete { return }; fail Error { why: "the stream broke off: $e" } } }
+            match more { .Some(c) => rx.push_bytes(c.view_of()), .None => { if complete { return }; fail Error { why: "the service ended the stream" } } }
+            continue
+        }
+        let line = std.json.decode_bytes<sync.core.Line>(rx.view_of()[..end]) catch { e => fail Error { why: "a line can't be read: ${e.format()}" } }
+        rx.consume(end + 1)
+        if line.checkpoint is .Some(c) {
+            want = Map.new()
+            for b in c.buckets { want.insert(b.bucket.clone(), (b.checksum & 0xffffffff).to_u32()) }
+            wrote = as_op(c.write_checkpoint.clone() ?? "0")
+        }
+        if line.checkpoint_diff is .Some(c) {
+            for b in c.updated_buckets { want.insert(b.bucket.clone(), (b.checksum & 0xffffffff).to_u32()) }
+            for b in c.removed_buckets { let _ = want.remove(b) }
+            if c.write_checkpoint is .Some(w) { wrote = as_op(w) }
+        }
+        if line.data is .Some(d) { let _ = in_one(mut db, |mut t: bsqlite.Database| -> u64 { receive(mut t, d)?; 0 })? }
+        if line.checkpoint_complete is .Some(_) {
+            let expect = want.clone()
+            let bad = in_one(mut db, |mut t: bsqlite.Database| -> u64 { verify(mut t, expect)? })?
+            // Until this device's own changes have come back, showing older rows would undo them.
+            if bad == 0 && wrote >= target {
+                report.shown += in_one(mut db, |mut t: bsqlite.Database| -> u64 { if waiting(mut t)? == 0 { complete = true; publish(mut t, tables)? } else { 0 } })?
+            }
+            if bad > 0 { fail Error { why: "$bad buckets didn't add up and will be fetched again" } }
+            if complete && idle == 0 { return }
+        }
+        continue
+    }
+}
