@@ -1,0 +1,50 @@
+name: ci
+on:
+  push: { branches: [main, mvp] }
+  pull_request: { branches: [main] }
+  workflow_dispatch:
+concurrency: { group: "ci-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }
+permissions: { contents: read }
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -q -t blood-toolchain toolchain
+      - name: Check, test and build
+        run: |
+          docker run --rm -v "$PWD:/src" -e HOME=/tmp blood-toolchain sh -euc '
+            git config --global --add safe.directory /src
+            blood check
+            blood test
+            mkdir -p target
+            blood build vessel.runc.main --target x86_64-unknown-linux-musl -o target/vessel-runc'
+
+  mac:
+    # Apple silicon with the macOS 26 SDK. Minutes here cost ten times Linux ones: keep it short.
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Blood release
+        run: |
+          v=0.0.23; f=blood-$v-macos-arm64.tar.gz
+          curl -fsSLO "https://github.com/anomalyco/blood/releases/download/v$v/$f"
+          echo "f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355  $f" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/blood" && tar -xzf "$f" -C "$RUNNER_TEMP/blood" && rm "$f"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Build
+        run: mkdir -p target && blood build plasma.probe.main -o target/plasma-probe
+      - name: Run and photograph
+        run: |
+          sw_vers; mkdir -p shots
+          target/plasma-probe 2> shots/probe.log & pid=$!
+          sleep 6
+          screencapture -x shots/probe.png || true
+          kill $pid && echo "still running after 6s: good" || echo "it had already exited"
+          cat shots/probe.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: mac-shots, path: shots }
