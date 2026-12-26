@@ -5,6 +5,7 @@ on:
   pull_request:
     paths: ["plasma/**", "garden/**", "catalog.toml", "workspace.blood", ".github/blood.sh", ".github/workflows/mac.yml"]
   workflow_dispatch:
+    inputs: { only: { description: "team: only the apps in a team", default: "" } }
 concurrency: { group: "mac-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }
 permissions: { contents: read }
 
@@ -21,12 +22,14 @@ jobs:
           . garden/names.sh; blood pkg fetch && mkdir -p target/bin target/shots
           blood build garden.mac.main -o target/garden-mac
           blood build garden.cli.main -o target/bin/garden
+          blood build sync.service.main -o target/bin/sync-service
           blood build plasma.window.main -o target/bin/plasma-window
           blood build garden.icon.main -o target/icon && target/icon target/icon.png
           sh plasma/mac/bundle.sh target/garden-mac "$APP_NAME" "$APP_ID" "$APP_VERSION" 1 .garden target target/icon.png $APP_FILES
           sh plasma/phone/bundle.sh garden.phone garden_main "$APP_NAME" "$APP_ID" "$APP_VERSION" 1 sim target/phone target/icon.png $APP_FILES
           echo "$PWD/target/bin" >> "$GITHUB_PATH"
       - name: Photograph the Mac app
+        if: inputs.only != 'team'
         run: |
           . garden/names.sh; garden import docs/records/*.json && garden status
           photograph() { plasma-window "$APP_NAME" open -n "target/$APP_NAME.app" --args --show "$2" || { sh plasma/why.sh; exit 1; }; sleep 3; screencapture -x "target/shots/garden-mac-$1.png"; pkill -x "$APP_NAME"; sleep 1; }
@@ -35,8 +38,13 @@ jobs:
           for app in sync vessel marrow; do photograph $app releases/$app; done
           photograph scenario vessel/isolate; photograph case vessel/isolate/mount
           photograph tickets tickets; photograph ticket tickets/first-version; photograph releases releases; photograph release releases/vessel
-      - name: Run every use case and judge the limits
+      - name: The apps in a team, with a real Sync
         if: always()
+        run: |
+          . garden/names.sh
+          sh garden/e2e/devices.sh "target/$APP_NAME.app" "target/phone/$APP_NAME.app" "$APP_ID" target/shots
+      - name: Run every use case and judge the limits
+        if: always() && inputs.only != 'team'
         run: |
           set +e
           GARDEN_INSTANCE=github-macos-26 garden run plasma --candidate "${GITHUB_SHA:0:7}" --json target/shots/plasma.json | tee target/shots/plasma.txt

@@ -28,7 +28,7 @@ jobs:
         run: |
           last=$(git tag -l 'v0.0.*' --sort=-v:refname | head -1); upload=yes
           if [ -n "$last" ]; then
-            git diff --name-only "$last" "$GITHUB_SHA" | grep -E '^(garden|plasma|docs/records|sync/(client|core|local))/|^catalog\.toml$|^package\.lock$|^workspace\.blood$|^\.github/(blood\.sh|workflows/main\.yml)$' || upload=no
+            git diff --name-only "$last" "$GITHUB_SHA" | grep -E '^(garden/(app|core|icon|mac|phone|records|team)|plasma/(core|mac|phone)|docs/records|sync/(client|core|local))/|^garden/names\.sh$|^catalog\.toml$|^package\.lock$|^\.github/blood\.sh$' || upload=no
           fi
           if [ $upload = yes ] && [ "$HAVE" != true ]; then upload=no; echo "::warning::Not uploading: a signing secret is missing. See plasma/README.md."; fi
           number=${last#v0.0.}; echo "upload=$upload" >> "$GITHUB_OUTPUT"; echo "number=$((${number:-0} + 1))" >> "$GITHUB_OUTPUT"; echo "last=$last" >> "$GITHUB_OUTPUT"
