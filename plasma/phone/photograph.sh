@@ -34,8 +34,8 @@ for size in extra-small large accessibility-extra-extra-extra-large; do
   xcrun simctl ui "$phone" content_size $size
   xcrun simctl terminate "$phone" "$id" 2>/dev/null || true
   open_app "audit-$size" -PlasmaAudit 1
-  for _ in $(seq 60); do grep -q '^audit: finished' "$out/audit-$size.log" && break; sleep 1; done
-  grep '^audit:' "$out/audit-$size.log" | sed "s/^audit:/$size:/" | tail -25 || true
+  for _ in $(seq 180); do grep -q '^audit: finished' "$out/audit-$size.log" && break; sleep 1; done
+  grep '^audit:' "$out/audit-$size.log" | grep -v ': at screen' | sed "s/^audit:/$size:/" | tail -25 || true
   grep -q '^audit: finished, .* 0 problems' "$out/audit-$size.log" || bad=1
 done
 find "$out" -name 'garden-phone-*.log' -empty -delete

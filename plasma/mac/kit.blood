@@ -125,6 +125,9 @@ pub extern service Kit {
     @objc("setAccessibilityElement:") fn set_is_spoken(v: Obj, yes: bool)
 
     @objc("setDocumentView:") fn set_document(s: Obj, v: Obj)
+    @objc("superview") fn clip_of(page: Obj) -> Obj
+    @objc("bounds") fn bounds(v: Obj) -> Rect
+    @objc("layoutSubtreeIfNeeded") fn lay_out(v: Obj)
     @objc("contentView") fn content_view(o: Obj) -> Obj
     @objc("setContentView:") fn set_content(o: Obj, v: Obj)
     @objc("setDrawsBackground:") fn set_draws(o: Obj, yes: bool)

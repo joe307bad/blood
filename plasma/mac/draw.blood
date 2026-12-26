@@ -58,12 +58,17 @@ fn stack(items: Vec<plasma.View>, vertical: bool, space: f64, inset: f64, mut p:
     Kit.set_alignment(s, if vertical { 5 } else { 10 })
     Kit.set_spacing(s, space)
     Kit.set_insets(s, Insets { top: inset, left: inset, bottom: inset, right: inset })
+    if vertical { add_parts(s, items, inset, mut p) } else { for i in items { Kit.add_arranged(s, draw(i, mut p)) } }
+    s
+}
+
+/// Puts `items` at the end of a vertical stack.
+fn add_parts(s: Obj, items: Vec<plasma.View>, inset: f64, mut p: Pressables) needs { Kit } {
     for i in items {
         let v = draw(i, mut p)
         Kit.add_arranged(s, v)
-        if vertical && fills(i) { Kit.set_active(Kit.pin(Kit.width(v), Kit.width(s), -2.0 * inset), true) }
+        if fills(i) { Kit.set_active(Kit.pin(Kit.width(v), Kit.width(s), -2.0 * inset), true) }
     }
-    s
 }
 
 pub fn draw(v: plasma.View, mut p: Pressables) -> Obj needs { Kit } {

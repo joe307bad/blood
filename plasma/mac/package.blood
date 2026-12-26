@@ -11,7 +11,7 @@ Package {
             "activateIgnoringOtherApps:", "addArrangedSubview:", "addButtonWithTitle:", "addItem:",
             "addItemWithTitle:action:keyEquivalent:", "addObject:", "addSplitViewItem:", "addSubview:",
             "addTableColumn:", "alloc", "bottomAnchor", "buttonWithTitle:target:action:", "center",
-            "constraintEqualToAnchor:constant:", "constraintEqualToConstant:", "contentView", "controlAccentColor",
+            "constraintEqualToAnchor:constant:", "constraintEqualToConstant:", "contentView", "bounds", "superview", "layoutSubtreeIfNeeded", "controlAccentColor",
             "count", "dateWithTimeIntervalSinceNow:", "dictionary", "distantFuture", "finishLaunching",
             "imageViewWithImage:", "imageWithSystemSymbolName:accessibilityDescription:", "indexSetWithIndex:",
             "init", "initWithContentRect:styleMask:backing:defer:", "initWithFrame:", "initWithIdentifier:",

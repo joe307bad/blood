@@ -5,7 +5,7 @@ namespace plasma.mac
 pub fn app_folder() -> str needs { Kit } { Kit.utf8(Kit.resources(Kit.bundle(class(c"NSBundle")))).to_str() ?? "." }
 
 /// `tools` describes the toolbar as it is now, so it is only built again when it would differ.
-struct Window { window: Obj, delegate: Obj, table: Obj, page: Obj, queue: Obj, split: Obj, side: Obj, tabs: Option<Obj>, has_side: bool, tools: str, fixed: u64 }
+struct Window { window: Obj, delegate: Obj, table: Obj, page: Obj, queue: Obj, split: Obj, side: Obj, tabs: Option<Obj>, has_side: bool, tools: str, fixed: u64, built: u64 }
 
 const TAB: i64 = 1000000
 
@@ -105,7 +105,7 @@ fn open_window(p: Pressables) -> Window needs { Kit } {
     Kit.set_active(Kit.pin(Kit.width(page), Kit.width(clip), 0.0), true)
 
     Kit.set_toolbar_style(w, 3)
-    Window { window: w, delegate, table, page, queue: p.queue, split, side, tabs: .None, has_side: true, tools: "", fixed: 0 }
+    Window { window: w, delegate, table, page, queue: p.queue, split, side, tabs: .None, has_side: true, tools: "", fixed: 0, built: 0 }
 }
 
 /// Everything that decides what the toolbar holds.
@@ -174,11 +174,29 @@ fn tool(b: plasma.Button, main: bool, names: Obj, items: Obj, mut p: Pressables)
     i
 }
 
-fn show_page(w: Window, s: plasma.Screen, old: Option<Obj>, mut p: Pressables) -> Obj needs { Kit } {
+/// How many parts of a page are built at once, and how near its end one has to be for more.
+const PART: u64 = 8
+const NEAR: f64 = 300.0
+
+/// Builds the next parts of a long page when the person gets near the end of what is there. What
+/// nobody scrolls to costs neither time nor memory.
+fn extend(mut w: Window, s: plasma.Screen, body: Obj, mut p: Pressables) needs { Kit } {
+    while w.built < s.body.len() {
+        Kit.lay_out(w.page)
+        let seen = Kit.bounds(Kit.clip_of(w.page))
+        if seen.y + seen.height + NEAR < Kit.bounds(w.page).height { return }
+        let end = std.num.min(w.built + PART, s.body.len())
+        add_parts(body, s.body.slice(w.built, end), 20.0, mut p)
+        w.built = end
+    }
+}
+
+fn show_page(mut w: Window, s: plasma.Screen, old: Option<Obj>, mut p: Pressables) -> Obj needs { Kit } {
     if old is .Some(o) { Kit.remove_view(o) }
     Kit.set_title(w.window, str_of(s.title))
     Kit.set_subtitle(w.window, str_of(s.subtitle))
-    let body = stack(s.body, true, 16.0, 20.0, mut p)
+    w.built = std.num.min(PART, s.body.len())
+    let body = stack(s.body.slice(0, w.built), true, 16.0, 20.0, mut p)
     Kit.set_auto(body, false)
     Kit.add_view(w.page, body)
     for pair in [(Kit.top(body), Kit.top(w.page)), (Kit.leading(body), Kit.leading(w.page)), (Kit.trailing(body), Kit.trailing(w.page)), (Kit.bottom(body), Kit.bottom(w.page))] { Kit.set_active(Kit.pin(pair.0, pair.1, 0.0), true) }
@@ -206,8 +224,8 @@ pub fn opened_link() -> Option<str> needs { Kit } {
 }
 
 /// Runs a Mac app: `draw` turns its state into a screen, `on` changes the state when something is
-/// pressed. `link` is what `on` hears when a
-/// link to the app was opened. Returns when the window is closed.
+/// pressed. `link` is what `on` hears when a link to the app was opened. Returns when the window
+/// is closed.
 pub fn run<S>(name: str, move state: S, draw: |S| -> plasma.Screen, on: |mut S, move plasma.Msg| -> (), link: Option<plasma.Msg> = .None) needs { Kit } {
     define_classes()
     let app = Kit.app(class(c"NSApplication"))
@@ -217,7 +235,7 @@ pub fn run<S>(name: str, move state: S, draw: |S| -> plasma.Screen, on: |mut S, 
     let p = Pressables { queue: make(c"NSMutableArray"), buttons: [] }
     let w = open_window(p)
     arrange(mut w, s, mut p)
-    let body = show_page(w, s, .None, mut p)
+    let body = show_page(mut w, s, .None, mut p)
     Kit.set_delegate(app, w.delegate)
     Kit.finish_launching(app)
     Kit.center(w.window)
@@ -262,9 +280,10 @@ pub fn run<S>(name: str, move state: S, draw: |S| -> plasma.Screen, on: |mut S, 
                 s = next
                 at = s.selected
                 arrange(mut w, s, mut p)
-                body = show_page(w, s, .Some(body), mut p)
+                body = show_page(mut w, s, .Some(body), mut p)
             } else if w.tabs is .Some(g) { Kit.set_tab(g, s.tab.to_i64()) }
         }
+        extend(mut w, s, body, mut p)
         Kit.pool_pop(pool)
     }
 }
