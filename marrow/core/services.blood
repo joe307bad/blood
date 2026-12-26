@@ -23,6 +23,12 @@ pub struct Service {
     pub caps: Vec<str> = []
     /// Host folders it may use, as `/host:/inside` or `/host:/inside:ro`.
     pub mounts: Vec<str> = []
+    /// Settings, as `NAME=value`.
+    pub env: Vec<str> = []
+    /// A file on the machine with more of them, one in each line, read at every start.
+    pub secrets: str = ""
+    /// How long it gets to end by itself.
+    pub stop_ms: u64 = 5000
     /// Shares the machine's processes, devices and full rights: the console, and nothing else.
     pub trusted: bool = false
     /// The device its input and output go to; otherwise a log file.
@@ -54,7 +60,7 @@ pub fn parse(text: str) -> Vec<Service> fails { BadServices } {
     for s in doc.get_array("service") ?? [] {
         let name = s.get_str("name") ?? ""
         let at = "service $name"
-        only(s, ["name", "image", "run", "after", "keep", "caps", "mounts", "trusted", "tty"], at)?
+        only(s, ["name", "image", "run", "after", "keep", "caps", "mounts", "env", "secrets", "stop", "trusted", "tty"], at)?
         let plain = name != ""
         for i in 0..name.len() { let b = name.byte(i); if !(b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 45) { plain = false } }
         if !plain { fail BadServices { at, why: "a name is lower-case letters, digits and dashes" } }
@@ -62,7 +68,12 @@ pub fn parse(text: str) -> Vec<Service> fails { BadServices } {
         let run = texts(s, "run", at)?
         if run.is_empty() { fail BadServices { at, why: "needs `run`" } }
         let keep = match s.get_str("keep") ?? "always" { "always" => Keep.Always, "once" => Keep.Once, _ => fail BadServices { at, why: "`keep` is always or once" } }
+        let stop = s.get_int("stop") ?? 5
+        if stop < 1 || stop > 300 { fail BadServices { at, why: "`stop` is 1 to 300 seconds" } }
+        let env = texts(s, "env", at)?
+        for e in env { if !e.contains("=") { fail BadServices { at, why: "`env` holds NAME=value" } } }
         all.push(Service {
+            env, secrets: s.get_str("secrets") ?? "", stop_ms: stop.to_u64() * 1000
             image: s.get_str("image") ?? name.clone(), run, keep, after: texts(s, "after", at)?, caps: texts(s, "caps", at)?
             mounts: texts(s, "mounts", at)?, trusted: s.get_bool("trusted") ?? false, tty: s.get_str("tty") ?? "", name
         })

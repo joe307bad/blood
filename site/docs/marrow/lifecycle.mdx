@@ -13,6 +13,10 @@ description: "From the kernel's first program to a running machine, and back."
 
 A service gets a fresh writable layer over its read-only image. Its container is the [runtime's](/docs/runtime/), with only the capabilities it names.
 
+## In a container
+
+When `/etc/services.toml` is there from the start, Marrow knows that it isn't on a machine of its own. It mounts no disks, leaves the clock and network alone, and sends every service's output to its own. `/var` is whatever the system outside put there. [Garden's hub](/docs/garden/team/) runs this way.
+
 ## The supervisor
 
 `marrow.core` decides what happens, and `marrow.init` does it. The deciding half is a pure function: events and the time go in, actions come out. That makes it possible to test any history.
@@ -25,4 +29,4 @@ A service that ends is started again after a pause. The pause doubles while it k
 
 ## Stopping
 
-`poweroff` and `reboot` work as usual. Every service is asked to end, and has 5 seconds. Then those that remain are ended by force, disks are written, and the machine stops.
+`poweroff` and `reboot` work as usual. Every service is asked to end, and has 5 seconds, or what its `stop` says. Then those that remain are ended by force, disks are written, and the machine stops.

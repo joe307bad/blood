@@ -34,6 +34,9 @@ mounts = ["/run/net:/run/net:ro"]
 | `keep` | `always` starts it again whenever it ends. `once` runs it to its end | `always` |
 | `caps` | Capabilities it needs | none |
 | `mounts` | Host folders, as `/host:/inside` or `/host:/inside:ro` | none |
+| `env` | Settings, as `NAME=value` | none |
+| `secrets` | A file on the machine with more of them, one in each line | none |
+| `stop` | Seconds it gets to end by itself | `5` |
 | `tty` | The terminal it talks to, such as `console` | a log file |
 | `trusted` | Shares the machine's processes, devices and full rights | `false` |
 
@@ -53,4 +56,4 @@ The whole file is refused for an unknown key, a name used twice, a service that 
 2. Add it to `services.toml`.
 3. Build the image again.
 
-Its output is in `/run/log/NAME.log`.
+Its output is in `/run/log/NAME.log`. A folder under `/var` that a service names is made if it isn't there.

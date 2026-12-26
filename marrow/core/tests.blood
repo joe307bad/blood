@@ -93,5 +93,18 @@ test "whatever happens, PID 1 keeps its promises" (seed: u64, mut t: std.Tape) {
     // A shutdown always finishes once the programs are gone.
     let _ = s.leave(now)
     for i in 0..n { if running[i] { s.ended(i, 0, now) } }
-    if !left { assert s.step(now + GRACE_MS) == [.Leave] }
+    if !left { assert s.step(now + 5000) == [.Leave] }
+}
+
+test "each service has its own time to end" {
+    let all = parse("[[service]]\nname = \"quick\"\nrun = [\"/q\"]\nstop = 1\n[[service]]\nname = \"slow\"\nrun = [\"/s\"]\nstop = 30\nenv = [\"A=b\"]\n") ?? []
+    let s = Supervisor.new(all)
+    let _ = s.step(0)
+    let _ = s.leave(100)
+    assert s.next_time() == .Some(1100)
+    assert s.step(1100) == [.Kill { service: 0 }]
+    s.ended(0, 137, 1101)
+    assert s.next_time() == .Some(30100) && s.step(1102) == []
+    s.ended(1, 0, 9000)
+    assert s.step(9000) == [.Leave]
 }

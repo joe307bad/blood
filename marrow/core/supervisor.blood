@@ -25,9 +25,6 @@ const FIRST_REST_MS: u64 = 100
 const LONGEST_REST_MS: u64 = 30000
 /// Running this long counts as healthy, and forgets earlier failures.
 const HEALTHY_MS: u64 = 10000
-/// How long services get to end by themselves.
-pub const GRACE_MS: u64 = 5000
-
 pub struct Supervisor {
     services: Vec<Service>
     phases: Vec<Phase>
@@ -35,13 +32,14 @@ pub struct Supervisor {
     failures: Vec<u64>
     /// When the shutdown began.
     leaving: Option<u64> = .None
-    killed: bool = false
+    /// Those that didn't end in the time they had.
+    killed: Vec<bool> = []
     left: bool = false
 }
 
 pub fn Supervisor.new(services: Vec<Service>) -> Supervisor {
     let s = Supervisor { services: services.clone(), phases: [], ready: [], failures: [] }
-    for _ in services { s.phases.push(.Waiting); s.ready.push(false); s.failures.push(0) }
+    for _ in services { s.phases.push(.Waiting); s.ready.push(false); s.failures.push(0); s.killed.push(false) }
     s
 }
 
@@ -60,9 +58,8 @@ pub fn Supervisor.step(mut s: Supervisor, now: u64) -> Vec<Action> {
         let running = false
         for i in 0..s.phases.len() { if s.phases[i] is .Running { .. } {
             running = true
-            if !s.killed && now >= since + GRACE_MS { out.push(.Kill { service: i }) }
+            if !s.killed[i] && now >= since + s.services[i].stop_ms { s.killed[i] = true; out.push(.Kill { service: i }) }
         } }
-        if now >= since + GRACE_MS { s.killed = true }
         if !running && !s.left { s.left = true; out.push(.Leave) }
         return out
     }
@@ -104,8 +101,13 @@ pub fn Supervisor.leave(mut s: Supervisor, now: u64) -> Vec<Action> {
 
 /// When `step` next has something to do by itself.
 pub fn Supervisor.next_time(s: Supervisor) -> Option<u64> {
-    if s.leaving is .Some(since) { return if s.killed { .None } else { .Some(since + GRACE_MS) } }
     let soonest: Option<u64> = .None
+    if s.leaving is .Some(since) {
+        for i in 0..s.phases.len() {
+            if s.phases[i] is .Running { .. } { if !s.killed[i] { let at = since + s.services[i].stop_ms; soonest = .Some(std.num.min(soonest ?? at, at)) } }
+        }
+        return soonest
+    }
     for p in s.phases { if p is .Resting { at } { soonest = .Some(std.num.min(soonest ?? at, at)) } }
     soonest
 }

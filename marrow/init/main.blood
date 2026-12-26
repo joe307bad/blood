@@ -5,8 +5,12 @@ const LEAVE_AGAIN: u32 = 0x1234567
 
 fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
 
-/// To the kernel's log, so it is on the console and in order with the kernel's own lines.
-fn say(text: str) needs { sys.Kernel } { sys.write_control("/dev/kmsg", "<5>marrow: $text\n") ?? () }
+/// Where output goes inside another system's container: what that system reads, kept open here.
+const OUTSIDE: str = "/proc/self/fd/9"
+
+/// To the kernel's log, so it is on the console and in order with the kernel's own lines; inside a
+/// container to that container's output, as the kernel isn't ours.
+fn say(text: str) needs { sys.Kernel } { if sys.exists(OUTSIDE) { sys.write_control(OUTSIDE, "marrow: $text\n") ?? () } else { sys.write_control("/dev/kmsg", "<5>marrow: $text\n") ?? () } }
 
 /// Points standard input, output and error at `path`, for the container about to start.
 fn aim(input: str, output: str) needs { sys.Kernel } fails { runtime.Error } {
@@ -26,10 +30,12 @@ fn console() -> str needs { sys.Kernel } {
 
 /// The container for a service: Docker's defaults with only the capabilities it names, or, for a
 /// trusted one, the machine as it is.
-fn config(s: marrow.core.Service, root: str) -> oci.Config {
+fn config(s: marrow.core.Service, root: str, secrets: str) -> oci.Config {
     let c = oci.Config.standard(s.name, root)
     let caps: Vec<str> = if s.trusted { oci.all_capabilities() } else { s.caps.clone() }
     let env: Vec<str> = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "TERM=linux"]
+    for e in s.env { env.push(e.clone()) }
+    for line in secrets.split("\n") { if line.contains("=") { env.push(line.trim()) } }
     c.process = .Some(oci.Process { args: s.run.clone(), env, no_new_privileges: !s.trusted, capabilities: .Some(oci.Capabilities { bounding: caps.clone(), effective: caps.clone(), permitted: caps }) })
     c.hostname = ""
     let l = c.linux ?? oci.Linux {}
@@ -63,11 +69,17 @@ fn start(s: marrow.core.Service, tty: str) -> runtime.Container needs { sys.Kern
     if (sys.list_dir(root) ?? []).is_empty() {
         sys.Kernel.mount("overlay", root, "overlay", 0, "lowerdir=/services/${s.image},upperdir=$dir/upper,workdir=$dir/work") catch { e => fail runtime.Error { step: "mount", subject: root, reason: "error ${e.code}" } }
     }
+    // A new disk is empty, and what a service keeps there needs a place.
+    for m in s.mounts {
+        let from = m[..m.find(":") ?? m.len()].clone()
+        if from.starts_with("/var/") { sys.mkdir_all(from, 0o755) catch { e => fail runtime.Error { step: "create", subject: from.clone(), reason: "error ${e.code}" } } }
+    }
     let on_tty = s.tty != ""
-    let out = if s.tty == "console" { tty.clone() } else if on_tty { s.tty.clone() } else { "/run/log/${s.name}.log" }
+    let out = if s.tty == "console" { tty.clone() } else if on_tty { s.tty.clone() } else if sys.exists(OUTSIDE) { OUTSIDE } else { "/run/log/${s.name}.log" }
     aim(if on_tty { out } else { "/dev/null" }, out)?
     defer { aim("/dev/null", "/dev/null") ?? () }
-    let c = config(s, root)
+    let secrets = if s.secrets == "" { "" } else { std.text.from_utf8_lossy(sys.read_file(s.secrets) catch { e => fail runtime.Error { step: "read", subject: s.secrets.clone(), reason: "error ${e.code}" } }) }
+    let c = config(s, root, secrets)
     let text = std.bytes.Bytes.new()
     text.push_str(std.json.encode(c))
     runtime.launch(c, runtime.Launch { id: s.name.clone(), bundle: dir, root: "/run/vessel-system", now_ms: std.sys.Clock.wall().ns.to_u64() / 1_000_000, own_tty: on_tty, config: text })?
@@ -143,9 +155,11 @@ fn run(services: Vec<marrow.core.Service>, signals: i32) -> u32 needs { sys.Kern
 }
 
 fn boot() -> u32 needs { sys.Kernel, std.sys.Clock } fails { Stop } {
-    if sys.exists("/etc/services.toml") == false { enter_system()? }
-    make_places()?
-    sys.Kernel.reboot(0) ?? ()
+    // The services are there already when something else started this: a container, not a machine.
+    let inside = sys.exists("/etc/services.toml")
+    if inside { sys.Kernel.dup_to(2, 9) catch { e => fail at("keep the output", e) } } else { enter_system()? }
+    make_places(inside)?
+    if !inside { sys.Kernel.reboot(0) ?? () }
     sys.Kernel.set_hostname("marrow") ?? ()
     let lo = sys.Kernel.socket(2, 2, 0) catch { e => fail at("open a socket", e) }
     let up = std.bytes.Bytes.with_capacity(40)
@@ -165,6 +179,8 @@ pub fn main() -> u8 {
         if sys.Kernel.getpid() != 1 { std.sys.Stdio.eprintln("marrow-init runs as the first program of a machine"); return 2 }
         let how = try { boot()? } catch { e => { say("can't start: ${e.why}"); std.sys.Stdio.eprintln("marrow: can't start: ${e.why}"); LEAVE_OFF } }
         sys.Kernel.sync()
+        // Ending is enough to leave a container.
+        if sys.exists(OUTSIDE) { return if how == LEAVE_AGAIN { 0 } else { 1 } }
         sys.Kernel.umount("/var", sys.MNT_DETACH) ?? ()
         sys.Kernel.sync()
         sys.Kernel.reboot(how) ?? ()

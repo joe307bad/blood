@@ -557,6 +557,21 @@ name = "It reads a cloud-config"
 id = "week"
 name = "A home server runs on it for a week without help"
 
+[[app.scenario]]
+id = "hub"
+name = "It carries Garden's hub"
+about = "Sync, its Postgres and the backups are services of Marrow, in containers of Vessel's runtime."
+
+[[app.scenario.case]]
+id = "beside"
+name = "It runs in a container, beside other systems, and loses nothing"
+run = "sh garden/e2e/marrow.sh"
+expect_output = "marrow: ok"
+
+[[app.scenario.case]]
+id = "worker"
+name = "The worker that runs a team's tests is a service too"
+
 [[app]]
 id = "garden"
 name = "Garden"
@@ -724,7 +739,7 @@ pr = "https://github.com/joe307bad/blood/pull/1"
 gate = "pr-shots"
 passed = true
 why = "found on the pull request"
-at = "2026-12-26T14:28:38.679591116Z"
+at = "2026-12-26T16:36:26.311016557Z"
 pr = "https://github.com/joe307bad/blood/pull/1"
 
 [[ticket]]
@@ -838,3 +853,10 @@ name = "A week as a home server"
 about = "Needed before Marrow can run a home server. The last test, after the other tickets and Vessel's: real services on a spare machine."
 criteria = ["The home server's Compose files run on it", "No restart, leak or manual fix in seven days", "It uses less memory than BurmillaOS with the same services"]
 cases = ["marrow/own/week"]
+
+[[ticket]]
+id = "marrow-hub"
+name = "Garden's hub runs on Marrow and Vessel"
+about = "Our own infrastructure on our own system. Docker only holds the outermost container."
+criteria = ["Devices keep their links when the hub moves over", "A restart, a crash and a power cut lose nothing", "A week beside the old hub without a manual fix", "It uses no more memory than the old hub", "The worker moves too, once Vessel can do what its tests need"]
+cases = ["marrow/hub/beside", "marrow/hub/worker"]

@@ -33,15 +33,25 @@ pub fn enter_system() needs { sys.Kernel, std.sys.Clock } fails { Stop } {
 }
 
 /// The folders that can be written: `/run` in memory, `/var` on the second disk if there is one.
-pub fn make_places() needs { sys.Kernel } fails { Stop } {
+///
+/// Inside another system's container, `/var` is whatever that system put there, and this program
+/// first leaves the topmost control group: the kernel gives limits only to groups below one that
+/// holds no program itself.
+pub fn make_places(inside: bool) needs { sys.Kernel } fails { Stop } {
+    // Containers start in mount namespaces of their own; nothing they mount may come back here.
+    mount("", "/", "", sys.MS_REC | sys.MS_PRIVATE, "")?
+    // The system outside shows its own view there, which can only be read.
+    if inside { sys.Kernel.umount("/sys/fs/cgroup", sys.MNT_DETACH) ?? () }
     mount("cgroup", "/sys/fs/cgroup", "cgroup2", sys.MS_NOSUID | sys.MS_NODEV | sys.MS_NOEXEC, "nsdelegate")?
+    if inside {
+        sys.mkdir_all("/sys/fs/cgroup/init", 0o755) catch { e => fail at("make a control group", e) }
+        sys.write_control("/sys/fs/cgroup/init/cgroup.procs", "1") catch { e => fail at("enter a control group", e) }
+    }
     mount("run", "/run", "tmpfs", sys.MS_NOSUID | sys.MS_NODEV, "mode=755")?
     for d in ["/dev/pts", "/dev/shm", "/run/net", "/run/log", "/run/marrow"] { sys.mkdir_all(d, 0o755) catch { e => fail at("create $d", e) } }
     mount("pts", "/dev/pts", "devpts", sys.MS_NOSUID | sys.MS_NOEXEC, "mode=620,gid=5,ptmxmode=666")?
     mount("shm", "/dev/shm", "tmpfs", sys.MS_NOSUID | sys.MS_NODEV, "mode=1777")?
-    let kept = sys.exists("/dev/vdb") && try { mount("/dev/vdb", "/var", "ext4", sys.MS_NOATIME, "")?; true } catch { _ => false }
-    if !kept { mount("var", "/var", "tmpfs", sys.MS_NODEV, "mode=755")? }
+    let kept = !inside && sys.exists("/dev/vdb") && try { mount("/dev/vdb", "/var", "ext4", sys.MS_NOATIME, "")?; true } catch { _ => false }
+    if !kept && !inside { mount("var", "/var", "tmpfs", sys.MS_NODEV, "mode=755")? }
     for d in ["/var/lib/vessel", "/var/lib/marrow"] { sys.mkdir_all(d, 0o755) catch { e => fail at("create $d", e) } }
-    // Containers start in mount namespaces of their own; nothing they mount may come back here.
-    mount("", "/", "", sys.MS_REC | sys.MS_PRIVATE, "")?
 }
