@@ -143,7 +143,11 @@ fn make_config(id: str, o: Options, image: store.Image, rootfs: str) -> oci.Conf
         for f in ["/etc/resolv.conf", "/etc/hosts"] { if sys.exists(f) { c.mounts.push(oci.bind(f, f, true)) } }
     }
     let r = oci.Resources {}
-    if o.memory != "" { r.memory = .Some(oci.Memory { limit: .Some(bytes_of(o.memory)?) }) }
+    if o.memory != "" {
+        // Memory and swap together, so a program at its limit can't carry on in swap.
+        let most = bytes_of(o.memory)?
+        r.memory = .Some(oci.Memory { limit: .Some(most), swap: .Some(most) })
+    }
     if o.pids != "" { r.pids = .Some(oci.Pids { limit: .Some(bytes_of(o.pids)?) }) }
     l.resources = .Some(r)
     c.linux = .Some(l)

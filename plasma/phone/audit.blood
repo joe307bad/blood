@@ -1,0 +1,47 @@
+/// The guidelines that depend on layout, checked on the real views once they're laid out: nothing
+/// clipped at any text size, controls big enough to tap, and a name for VoiceOver on each.
+namespace plasma.phone
+
+struct Audit { texts: u64 = 0, controls: u64 = 0, problems: Vec<str> = [] }
+
+const SMALLEST_TAP: f64 = 44.0
+
+fn told(o: Option<Obj>) -> str needs { Kit } { match o { .Some(s) => (Kit.utf8(s).to_str() ?? "").clone(), .None => "" } }
+
+fn inspect(v: Obj, width: f64, mut a: Audit) needs { Kit } {
+    if Kit.is_hidden(v) { return }
+    let box = Kit.bounds(v)
+    if box.width > width + 0.5 { a.problems.push("a view is ${box.width.to_i64()} points wide on a screen of ${width.to_i64()}") }
+    if Kit.is_kind(v, class(c"UILabel")) {
+        a.texts += 1
+        let text = told(Kit.text(v))
+        let needs_size = Kit.fits(v, Size { width: box.width, height: 100000.0 })
+        if text != "" && (needs_size.height > box.height + 1.0 || needs_size.width > box.width + 1.0) { a.problems.push("\"$text\" is cut off") }
+        return
+    }
+    if Kit.is_kind(v, class(c"UIControl")) && !Kit.is_kind(v, class(c"UIProgressView")) {
+        a.controls += 1
+        let name = told(Kit.spoken(v))
+        if box.width < SMALLEST_TAP || box.height < SMALLEST_TAP { a.problems.push("\"$name\" is ${box.width.to_i64()} by ${box.height.to_i64()} points, too small to tap") }
+        if name == "" { a.problems.push("a control has no name for VoiceOver") }
+        return
+    }
+    let inside = Kit.subviews(v)
+    for i in 0..Kit.count(inside) { inspect(Kit.at(inside, i), width, mut a) }
+}
+
+/// Audits the screen on top, when launched with `-PlasmaAudit 1`, and answers a line to print.
+/// The bar and its buttons are laid out by UIKit itself and aren't measured.
+pub fn audit(this: Obj) -> Option<str> needs { Kit } {
+    if Kit.get(Kit.defaults(class(c"NSUserDefaults")), str_of("PlasmaAudit")) is .None { return .None }
+    let nav = Kit.attached(this, Kit.sel(c"plasmaNavigation")) ?? return .None
+    let w = Kit.attached(this, Kit.sel(c"plasmaWindow")) ?? return .None
+    Kit.lay_out(w)
+    let page = Kit.view(Kit.top_controller(nav))
+    Kit.lay_out(page)
+    let a = Audit {}
+    inspect(page, Kit.bounds(page).width, mut a)
+    let out = "audit: ${a.texts} texts, ${a.controls} controls, ${a.problems.len()} problems"
+    for p in a.problems { out.push("\naudit: $p") }
+    .Some(out)
+}

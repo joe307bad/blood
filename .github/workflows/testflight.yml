@@ -23,7 +23,7 @@ jobs:
         run: |
           blood pkg fetch && mkdir -p target
           blood build garden.icon.main -o target/icon && target/icon target/icon.png
-          sh plasma/phone/bundle.sh garden.phone garden_main Garden "$BUNDLE_ID" 0.1.0 "$GITHUB_RUN_NUMBER" device target target/icon.png docs/records/vessel.json docs/records/plasma.json
+          sh plasma/phone/bundle.sh garden.phone garden_main Garden "$BUNDLE_ID" 0.1.0 "$GITHUB_RUN_NUMBER" device target target/icon.png docs/records/*.json
       - name: Sign and upload
         env: { ASC_KEY_P8: "${{ secrets.ASC_KEY_P8 }}" }
         run: |

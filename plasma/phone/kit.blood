@@ -4,6 +4,7 @@ namespace plasma.phone
 @derive(Copy) @repr(transparent) pub struct Obj { priv raw: u64 }
 @derive(Copy) @repr(transparent) pub struct Sel { priv raw: u64 }
 @derive(Copy) @repr(C) pub struct Rect { x: f64, y: f64, width: f64, height: f64 }
+@derive(Copy) @repr(C) pub struct Size { width: f64, height: f64 }
 @derive(Copy) @repr(C) pub struct Insets { top: f64, leading: f64, bottom: f64, trailing: f64 }
 
 /// Blood counts iOS as part of the Mac family here; only iPhone builds link this.
@@ -129,6 +130,14 @@ pub extern service Kit {
     @objc("buttonWithConfiguration:primaryAction:") fn button(c: Obj, look: Obj, action: Option<Obj>) -> Obj
     @objc("addTarget:action:forControlEvents:") fn on_press(b: Obj, target: Obj, action: Sel, events: u64)
 
+    @objc("layoutIfNeeded") fn lay_out(v: Obj)
+    @objc("subviews") fn subviews(v: Obj) -> Obj
+    @objc("bounds") fn bounds(v: Obj) -> Rect
+    @objc("sizeThatFits:") fn fits(v: Obj, move s: Size) -> Size
+    @objc("isKindOfClass:") fn is_kind(o: Obj, c: Obj) -> bool
+    @objc("isHidden") fn is_hidden(v: Obj) -> bool
+    @objc("text") fn text(l: Obj) -> Option<Obj>
+    @objc("accessibilityLabel") fn spoken(v: Obj) -> Option<Obj>
     @objc("setAccessibilityLabel:") fn set_spoken(v: Obj, text: Option<Obj>)
     @objc("setIsAccessibilityElement:") fn set_is_spoken(v: Obj, yes: bool)
     @objc("setAccessibilityTraits:") fn set_traits(v: Obj, traits: u64)

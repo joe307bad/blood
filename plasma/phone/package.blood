@@ -31,7 +31,8 @@ Package {
             "systemGreenColor", "systemGroupedBackgroundColor", "systemImageNamed:", "systemOrangeColor",
             "systemRedColor", "tag", "tintColor", "topAnchor",
             "topViewController", "trailingAnchor", "unsignedLongLongValue", "view",
-            "widthAnchor",
+            "widthAnchor", "accessibilityLabel", "bounds", "isHidden", "isKindOfClass:",
+            "layoutIfNeeded", "sizeThatFits:", "subviews", "text",
         ]
     }
     deps: [Dep { name: "plasma" }]

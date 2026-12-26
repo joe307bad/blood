@@ -22,6 +22,19 @@ shot garden-phone-places
 shot garden-phone-light -PlasmaOpen 1
 xcrun simctl ui "$phone" appearance dark; shot garden-phone-dark -PlasmaOpen 1
 xcrun simctl ui "$phone" appearance light; xcrun simctl ui "$phone" content_size accessibility-extra-large; shot garden-phone-large-text -PlasmaOpen 1
+# The guidelines that depend on layout, at the smallest, usual and largest text, on every screen.
+bad=0
+for size in extra-small large accessibility-extra-extra-extra-large; do
+  xcrun simctl ui "$phone" content_size $size
+  for place in places 0 1 2; do
+    set -- -PlasmaAudit 1; [ $place = places ] || set -- "$@" -PlasmaOpen $place
+    xcrun simctl terminate "$phone" "$id" 2>/dev/null || true
+    open_app "audit-$size-$place" "$@"; sleep 2
+    grep '^audit:' "$out/audit-$size-$place.log" | sed "s/^/$size, $place: /" || true
+    grep -q '^audit: .* 0 problems' "$out/audit-$size-$place.log" || bad=1
+  done
+done
 find "$out" -name 'garden-phone-*.log' -empty -delete
 for f in "$HOME"/Library/Logs/DiagnosticReports/Garden*; do [ -f "$f" ] && cp "$f" "$out/" && head -c 6000 "$f"; done
 xcrun simctl spawn "$phone" launchctl list | grep -q "$id" || { echo "the app isn't running"; exit 1; }
+[ $bad = 0 ] || { echo "the layout breaks a guideline"; exit 1; }
