@@ -149,47 +149,55 @@ pub fn launch(c: oci.Config, o: Launch) -> Container needs { sys.Kernel } fails 
     let needs_go = flags & sys.CLONE_NEWUSER != 0 || hooks.prestart.len() + hooks.create_runtime.len() > 0
     let report = sys.Kernel.pipe() catch { e => fail at("pipe", "", e) }
     defer sys.Kernel.close(report.0)
-    let go: (i32, i32) = if needs_go { sys.Kernel.pipe() catch { e => { sys.Kernel.close(report.1); fail at("pipe", "", e) } } } else { (-1, -1) }
-    let wires = Wires { report: report.1, go: go.0, own_tty: o.own_tty }
+    // The child's ends: closed here once it has them, or on the way out if it never does.
+    let theirs: Vec<i32> = [report.1]
+    defer close_all(mut theirs)
+    let ours: Vec<i32> = []
+    defer close_all(mut ours)
+    let wires = Wires { report: report.1, own_tty: o.own_tty }
+    if needs_go {
+        let go = sys.Kernel.pipe() catch { e => fail at("pipe", "", e) }
+        theirs.push(go.0)
+        ours.push(go.1)
+        wires.go = go.0
+    }
     if o.hold {
         let fifo = "$dir/exec.fifo"
-        sys.Kernel.mknod(sys.AT_FDCWD, fifo, sys.S_IFIFO | 0o622, 0) catch { e => { sys.Kernel.close(report.1); fail at("create", fifo, e) } }
+        sys.Kernel.mknod(sys.AT_FDCWD, fifo, sys.S_IFIFO | 0o622, 0) catch { e => fail at("create", fifo, e) }
         // mknod's mode passes through the umask, and a user namespace's root is nobody special here.
-        sys.Kernel.chmod(sys.AT_FDCWD, fifo, 0o622) catch { e => { sys.Kernel.close(report.1); fail at("chmod", fifo, e) } }
-        wires.gate = sys.Kernel.open(sys.AT_FDCWD, fifo, sys.O_PATH | sys.O_CLOEXEC, 0) catch { e => { sys.Kernel.close(report.1); fail at("open", fifo, e) } }
+        sys.Kernel.chmod(sys.AT_FDCWD, fifo, 0o622) catch { e => fail at("chmod", fifo, e) }
+        wires.gate = sys.Kernel.open(sys.AT_FDCWD, fifo, sys.O_PATH | sys.O_CLOEXEC, 0) catch { e => fail at("open", fifo, e) }
+        theirs.push(wires.gate)
     }
-    if p.terminal { wires.console = sys.Kernel.connect_unix(o.console_socket) catch { e => { sys.Kernel.close(report.1); fail at("connect", o.console_socket, e) } } }
+    if p.terminal {
+        wires.console = sys.Kernel.connect_unix(o.console_socket) catch { e => fail at("connect", o.console_socket, e) }
+        theirs.push(wires.console)
+    }
 
     // A pid namespace to join applies to children, so it's joined here.
     for n in l.namespaces {
         if n.kind != "pid" || n.path == "" { continue }
-        let fd = sys.Kernel.open(sys.AT_FDCWD, n.path, sys.O_RDONLY | sys.O_CLOEXEC, 0) catch { e => { sys.Kernel.close(report.1); fail at("open namespace", n.path, e) } }
-        sys.Kernel.setns(fd, sys.CLONE_NEWPID) catch { e => { sys.Kernel.close(report.1); fail at("join namespace", n.path, e) } }
-        sys.Kernel.close(fd)
+        let fd = sys.Kernel.open(sys.AT_FDCWD, n.path, sys.O_RDONLY | sys.O_CLOEXEC, 0) catch { e => fail at("open namespace", n.path, e) }
+        defer sys.Kernel.close(fd)
+        sys.Kernel.setns(fd, sys.CLONE_NEWPID) catch { e => fail at("join namespace", n.path, e) }
     }
-    let pid = sys.Kernel.clone(flags & ~sys.CLONE_NEWCGROUP, group) catch { e => { sys.Kernel.close(report.1); fail at("clone", "", e) } }
+    let pid = sys.Kernel.clone(flags & ~sys.CLONE_NEWCGROUP, group) catch { e => fail at("clone", "", e) }
     if pid == 0 {
         let inside = if flags & sys.CLONE_NEWPID != 0 { 1 } else { sys.Kernel.getpid() }
         let e: Error = try { child(c, l, p, own, o.bundle, flags, wires, state_text(c.oci_version, o.id, "created", inside, o.bundle, c.annotations))?; bad("exec", "", "returned") } catch { e => e }
         sys.write_all(wires.report, e.text()) ?? ()
         sys.Kernel.exit(1)
     }
-    sys.Kernel.close(report.1)
-    if wires.gate >= 0 { sys.Kernel.close(wires.gate) }
-    if wires.console >= 0 { sys.Kernel.close(wires.console) }
+    close_all(mut theirs)
     errdefer reap(pid)
 
     if needs_go {
-        sys.Kernel.close(go.0)
-        let ready: Result<(), Error> = try {
-            if flags & sys.CLONE_NEWUSER != 0 { write_id_maps(pid, l)? }
-            let state = state_text(c.oci_version, o.id, "created", pid, o.bundle, c.annotations)
-            run_hooks(hooks.prestart, state)?
-            run_hooks(hooks.create_runtime, state)?
-        }
-        if ready.is_ok() { let _ = sys.Kernel.write(go.1, [READY]) ?? 0 }
-        sys.Kernel.close(go.1)
-        ready?
+        if flags & sys.CLONE_NEWUSER != 0 { write_id_maps(pid, l)? }
+        let state = state_text(c.oci_version, o.id, "created", pid, o.bundle, c.annotations)
+        run_hooks(hooks.prestart, state)?
+        run_hooks(hooks.create_runtime, state)?
+        let _ = sys.Kernel.write(ours[0], [READY]) ?? 0
+        close_all(mut ours)
     }
 
     // End of file means `exec` closed the pipe; one READY byte means it's waiting for `start`.
@@ -208,6 +216,11 @@ pub fn launch(c: oci.Config, o: Launch) -> Container needs { sys.Kernel } fails 
     sys.write_file("$dir/config.json", o.config, 0o600) catch { e => fail at("write", "$dir/config.json", e) }
     if o.pid_file != "" { sys.write_file(o.pid_file, "$pid", 0o644) catch { e => fail at("write", o.pid_file, e) } }
     Container { pid, dir, cgroup }
+}
+
+fn close_all(mut fds: Vec<i32>) needs { sys.Kernel } {
+    for fd in fds { sys.Kernel.close(fd) }
+    fds.clear()
 }
 
 fn reap(pid: i32) needs { sys.Kernel } {
@@ -330,7 +343,7 @@ pub fn exec(root: str, id: str, p: oci.Process, console_socket: str) -> i32 need
     let own = Privileges.resolve(p, l.seccomp)?
     let joined: Vec<i32> = []
     let bits: Vec<u64> = []
-    defer close_all(joined)
+    defer close_all(mut joined)
     // The user namespace first: it grants the right to enter the rest.
     for kind in ["user", "ipc", "uts", "network", "pid", "cgroup", "mount"] {
         for n in l.namespaces {
@@ -366,7 +379,6 @@ pub fn exec(root: str, id: str, p: oci.Process, console_socket: str) -> i32 need
     pid
 }
 
-fn close_all(fds: Vec<i32>) needs { sys.Kernel } { for fd in fds { sys.Kernel.close(fd) } }
 
 fn exec_child(p: oci.Process, own: Privileges, joined: Vec<i32>, bits: Vec<u64>, console: i32) needs { sys.Kernel } fails { Error } {
     sys.Kernel.unblock_signals() catch { e => fail at("signals", "", e) }

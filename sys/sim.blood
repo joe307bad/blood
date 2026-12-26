@@ -1,0 +1,316 @@
+/// The simulated kernel: files, descriptors, processes and cgroups in memory, so the runtime runs
+/// on any machine, and any one call can be made to fail.
+namespace sys
+
+priv struct SimFile { dir: bool, data: std.bytes.Bytes, kind: u32 }
+priv struct SimFd { path: str, at: u64, listed: bool = false }
+priv struct SimProcess { alive: bool, cgroup: str, code: i32 = 0, signal: i32 = 0, reaped: bool = false }
+
+priv struct Sim {
+    files: Map<str, SimFile>
+    fds: Map<i32, SimFd>
+    next_fd: i32 = 10
+    processes: Map<i32, SimProcess>
+    next_pid: i32 = 100
+    /// `clone` answers as in the new process.
+    as_child: bool = false
+    /// What a new process writes to the first pipe.
+    report: std.bytes.Bytes
+    calls: Vec<str>
+    /// The call that fails, counted from 1, and with what.
+    fail_at: u64 = 0
+    fail_code: i32 = 5
+    failed: str = ""
+}
+
+/// A simulated machine a test sets up, hands to `Kernel.Sim` and looks at afterwards.
+pub struct Machine { priv sim: std.sync.Shared<std.sync.Mutex<Sim>> }
+
+fn cgroup_files() -> [str; 9] { ["cgroup.procs", "cgroup.kill", "cgroup.freeze", "cgroup.subtree_control", "memory.max", "memory.swap.max", "pids.max", "cpu.max", "cpu.weight"] }
+
+pub fn Machine.new() -> Machine {
+    let s = Sim { files: Map.new(), fds: Map.new(), processes: Map.new(), report: std.bytes.Bytes.new(), calls: [] }
+    let m = Machine { sim: std.sync.Shared.new_mutex<Sim>(move s) }
+    for d in ["/", "/run", "/proc", "/proc/self", "/proc/self/fd", "/sys", "/sys/fs", "/sys/fs/cgroup", "/dev"] { m.add_dir(d) }
+    for f in ["/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/sys/fs/cgroup/cgroup.subtree_control"] { m.add_file(f, "") }
+    m
+}
+
+/// The end of the simulation.
+pub fn Machine.close(move m: Machine) { let Machine { sim } = move m; std.sync.Shared.release_mutex<Sim>(move sim) }
+
+fn in_sim<R: ?Discard>(m: Machine, f: |mut Sim| -> R from { f }) -> R { std.sync.Shared.with_mutex<Sim, R>(m.sim, f) }
+
+pub fn Machine.add_dir(m: Machine, path: str) { in_sim<()>(m, |mut s: Sim| { s.files.insert(path.clone(), SimFile { dir: true, data: std.bytes.Bytes.new(), kind: S_IFDIR }) }) }
+pub fn Machine.add_file(m: Machine, path: str, text: str) {
+    in_sim<()>(m, |mut s: Sim| { let b = std.bytes.Bytes.new(); b.push_str(text); s.files.insert(path.clone(), SimFile { dir: false, data: b, kind: S_IFREG }) })
+}
+/// The next `clone` answers as in the child (`0`) instead of the parent.
+pub fn Machine.be_child(m: Machine) { in_sim<()>(m, |mut s: Sim| { s.as_child = true }) }
+/// What the child is heard saying on the runtime's report pipe: nothing means its `exec` worked.
+pub fn Machine.child_says(m: Machine, text: [u8]) { in_sim<()>(m, |mut s: Sim| { s.report = std.bytes.Bytes.new(); s.report.push_bytes(text) }) }
+/// Makes the `n`th call from now fail with `code`; `0` for none.
+pub fn Machine.fail_call(m: Machine, n: u64, code: i32) { in_sim<()>(m, |mut s: Sim| { s.fail_at = if n == 0 { 0 } else { s.calls.len() + n }; s.fail_code = code; s.failed = "" }) }
+
+/// The call that was made to fail, or nothing if it was never reached.
+pub fn Machine.failed(m: Machine) -> str { in_sim<str>(m, |mut s: Sim| -> str { s.failed.clone() }) }
+pub fn Machine.calls(m: Machine) -> Vec<str> { in_sim<Vec<str>>(m, |mut s: Sim| -> Vec<str> { s.calls.clone() }) }
+pub fn Machine.has(m: Machine, path: str) -> bool { in_sim<bool>(m, |mut s: Sim| -> bool { s.files.contains(path) }) }
+/// The programs started by `exec`.
+pub fn Machine.started(m: Machine) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in m.calls() { if c.starts_with("exec ") { out.push(c[5..].clone()) } }
+    out
+}
+/// Whatever is still held: open descriptors, living or unreaped processes, cgroups, and files
+/// under `/run`.
+pub fn Machine.left(m: Machine) -> Vec<str> {
+    let out = in_sim<Vec<str>>(m, |mut s: Sim| -> Vec<str> {
+        let out: Vec<str> = []
+        for fd in s.fds.keys() { out.push("open ${(s.fds.get_cloned(fd) ?? SimFd { path: "", at: 0 }).path}") }
+        for pid in s.processes.keys() { if s.processes.get_cloned(pid) is .Some(p) { if !p.reaped { out.push("process $pid") } } }
+        for path in s.files.keys() { if path.starts_with("/run/") || path.starts_with("/sys/fs/cgroup/") && path != "/sys/fs/cgroup/cgroup.subtree_control" { out.push(path.clone()) } }
+        out
+    })
+    out.sort()
+    out
+}
+
+priv fn errno(code: i32) -> std.os.Errno { std.os.Errno { code } }
+
+/// Counts a call and answers whether it is the one to fail.
+priv fn trips(mut s: Sim, call: str) -> bool {
+    s.calls.push(call.clone())
+    if s.calls.len() != s.fail_at { return false }
+    s.failed = call.clone()
+    true
+}
+
+/// The whole path of `path` seen from `at`, through `/proc/self/fd/N`.
+priv fn whole(s: Sim, at: i32, path: str) -> str {
+    let base = if at == AT_FDCWD { "" } else { (s.fds.get_cloned(at) ?? SimFd { path: "", at: 0 }).path }
+    let p = if path.starts_with("/") && at == AT_FDCWD || base == "" { path.clone() } else if path == "/" || path == "" { base } else if path.starts_with("/") { "$base$path" } else { "$base/$path" }
+    if p.starts_with("/proc/self/fd/") {
+        let n: Option<i32> = try { .Some(std.num.parse_i32(p["/proc/self/fd/".len()..])?) } catch { _ => .None }
+        if n is .Some(fd) { if s.fds.get_cloned(fd) is .Some(f) { return f.path.clone() } }
+    }
+    if p.len() > 1 && p.ends_with("/") { p[..p.len() - 1].clone() } else { p }
+}
+
+priv fn folder(path: str) -> str { let d = std.path.parent(path) ?? "/"; if d == "" { "/" } else { d.clone() } }
+
+priv fn make(mut s: Sim, path: str, dir: bool, kind: u32) -> i32 {
+    if s.files.contains(path) { return EEXIST }
+    if !(s.files.contains(folder(path))) { return ENOENT }
+    s.files.insert(path.clone(), SimFile { dir, data: std.bytes.Bytes.new(), kind })
+    if dir && path.starts_with("/sys/fs/cgroup/") { for f in cgroup_files() { s.files.insert("$path/$f", SimFile { dir: false, data: std.bytes.Bytes.new(), kind: S_IFREG }) } }
+    0
+}
+
+priv fn hold(mut s: Sim, path: str) -> i32 { let fd = s.next_fd; s.next_fd += 1; s.fds.insert(fd, SimFd { path: path.clone(), at: 0 }); fd }
+
+priv fn open_file(mut s: Sim, path: str, flags: u64) -> Result<i32, i32> {
+    if path.starts_with("/proc/") && path.ends_with("/stat") {
+        let pid = try { std.num.parse_i32(path[6..path.len() - 5])? } catch { _ => 0 }
+        let alive = if s.processes.get_cloned(pid) is .Some(p) { p.alive } else { false }
+        return if alive { .Ok(hold(mut s, path)) } else { .Err(ENOENT) }
+    }
+    if !s.files.contains(path) {
+        if flags & O_CREAT == 0 { return .Err(ENOENT) }
+        let code = make(mut s, path, false, S_IFREG)
+        if code != 0 { return .Err(code) }
+    } else if flags & O_CREAT != 0 && flags & O_EXCL != 0 { return .Err(EEXIST) }
+    if flags & O_TRUNC != 0 { s.files.insert(path.clone(), SimFile { dir: false, data: std.bytes.Bytes.new(), kind: S_IFREG }) }
+    .Ok(hold(mut s, path))
+}
+
+/// The text of files the kernel makes up as they're read.
+priv fn content(s: Sim, path: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    if path == "pipe" { return s.report.clone() }
+    if path.starts_with("/proc/") && path.ends_with("/stat") { out.push_str("1 (sim) S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 7 0 0"); return out }
+    if s.files.get_cloned(path) is .Some(f) { return f.data.clone() }
+    out
+}
+
+priv fn end(mut s: Sim, pid: i32, signal: i32) {
+    if s.processes.get_cloned(pid) is .Some(p) { if p.alive { let q = p.clone(); q.alive = false; q.signal = signal; s.processes.insert(pid, q) } }
+}
+
+priv fn remove(mut s: Sim, path: str, flags: u64) -> i32 {
+    let .Some(f) = s.files.get_cloned(path) else { return ENOENT }
+    if flags & AT_REMOVEDIR == 0 { if f.dir { return EISDIR }; let _ = s.files.remove(path); return 0 }
+    if !f.dir { return ENOTDIR }
+    let group = path.starts_with("/sys/fs/cgroup/")
+    if group { for pid in s.processes.keys() { if s.processes.get_cloned(pid) is .Some(p) { if p.alive && p.cgroup == path { return EBUSY } } } }
+    let inside: Vec<str> = []
+    for other in s.files.keys() { if other.starts_with("$path/") { inside.push(other.clone()) } }
+    for other in inside { if !group { return ENOTEMPTY }; if (s.files.get_cloned(other) ?? f.clone()).dir { return EBUSY } }
+    for other in inside { let _ = s.files.remove(other) }
+    let _ = s.files.remove(path)
+    0
+}
+
+/// Runs `f` unless this is the call to fail; a result that isn't `0` is an errno.
+priv fn act(m: Machine, call: str, f: |mut Sim| -> i32 from { f }) fails { std.os.Errno } {
+    let code = in_sim<i32>(m, |mut s: Sim| -> i32 { if trips(mut s, call) { s.fail_code } else { f(mut s) } })
+    if code != 0 { fail errno(code) }
+}
+
+/// The same for calls that answer a descriptor or a pid.
+priv fn give(m: Machine, call: str, f: |mut Sim| -> Result<i32, i32> from { f }) -> i32 fails { std.os.Errno } {
+    match in_sim<Result<i32, i32>>(m, |mut s: Sim| -> Result<i32, i32> { if trips(mut s, call) { .Err(s.fail_code) } else { f(mut s) } }) { .Ok(v) => v, .Err(code) => fail errno(code) }
+}
+
+priv fn fine(m: Machine, call: str) fails { std.os.Errno } { act(m, call, |mut _s: Sim| -> i32 { 0 })? }
+
+pub layer Kernel.Sim(m: Machine): Kernel {
+    fn clone(_flags: u64, cgroup: i32) -> i32 fails { std.os.Errno } {
+        give(m, "clone", |mut s: Sim| -> Result<i32, i32> {
+            if s.as_child { return .Ok(0) }
+            let pid = s.next_pid
+            s.next_pid += 1
+            s.processes.insert(pid, SimProcess { alive: true, cgroup: (s.fds.get_cloned(cgroup) ?? SimFd { path: "", at: 0 }).path })
+            .Ok(pid)
+        })?
+    }
+    fn exec(path: str, _argv: Vec<str>, _env: Vec<str>) fails { std.os.Errno } { fine(m, "exec $path")? }
+    fn exit(_code: i32) {}
+    fn wait(pid: i32, block: bool) -> Waited fails { std.os.Errno } {
+        fine(m, "wait")?
+        in_sim<Waited>(m, |mut s: Sim| -> Waited {
+            for id in s.processes.keys() {
+                if pid != -1 && pid != id { continue }
+                if s.processes.get_cloned(id) is .Some(p) {
+                    // A blocked wait lasts until the process ends, so it ends.
+                    if p.reaped || p.alive && !block { continue }
+                    let q = p.clone()
+                    q.alive = false
+                    q.reaped = true
+                    s.processes.insert(id, q.clone())
+                    return if q.signal != 0 { .Killed { pid: id, signal: q.signal } } else { .Exited { pid: id, code: q.code } }
+                }
+            }
+            .StillRunning
+        })
+    }
+    fn kill(pid: i32, signal: i32) fails { std.os.Errno } { act(m, "kill", |mut s: Sim| -> i32 { if !s.processes.contains(pid) { return ESRCH }; if signal == SIGKILL { end(mut s, pid, signal) }; 0 })? }
+    fn getpid() -> i32 { 42 }
+
+    fn mount(_source: str, target: str, kind: str, _flags: u64, _data: str) fails { std.os.Errno } {
+        act(m, "mount", |mut s: Sim| -> i32 {
+            let to = whole(s, AT_FDCWD, target)
+            if to != "." && !s.files.contains(to) { return ENOENT }
+            0
+        })?
+        let _ = kind
+    }
+    fn umount(_target: str, _flags: u64) fails { std.os.Errno } { fine(m, "umount")? }
+    fn mount_setattr(_fd: i32, _path: str, _recursive: bool, _set: u64, _clear: u64) fails { std.os.Errno } { fine(m, "mount_setattr")? }
+    fn pivot_root(_new_root: str, _put_old: str) fails { std.os.Errno } { fine(m, "pivot_root")? }
+    fn chroot(_path: str) fails { std.os.Errno } { fine(m, "chroot")? }
+    fn chdir(_path: str) fails { std.os.Errno } { fine(m, "chdir")? }
+    fn fchdir(_fd: i32) fails { std.os.Errno } { fine(m, "fchdir")? }
+
+    fn open(at_fd: i32, path: str, flags: u64, _mode: u32) -> i32 fails { std.os.Errno } { give(m, "open $path", |mut s: Sim| -> Result<i32, i32> { let p = whole(s, at_fd, path); open_file(mut s, p, flags) })? }
+    fn open_in(root: i32, path: str, flags: u64, _mode: u32, _resolve: u64) -> i32 fails { std.os.Errno } { give(m, "open_in $path", |mut s: Sim| -> Result<i32, i32> { let p = whole(s, root, path); open_file(mut s, p, flags) })? }
+    fn close(fd: i32) { in_sim<()>(m, |mut s: Sim| { let _ = s.fds.remove(fd) }) }
+    fn read(fd: i32, mut into: std.bytes.Bytes, max: u64) -> u64 fails { std.os.Errno } {
+        fine(m, "read")?
+        let got = in_sim<std.bytes.Bytes>(m, |mut s: Sim| -> std.bytes.Bytes {
+            let out = std.bytes.Bytes.new()
+            let .Some(f) = s.fds.get_cloned(fd) else { return out }
+            let all = content(s, f.path)
+            let from = std.num.min(f.at, all.len())
+            let to = std.num.min(all.len(), from + max)
+            out.push_bytes(all.view_of()[from..to])
+            s.fds.insert(fd, SimFd { path: f.path.clone(), at: to })
+            out
+        })
+        into.push_bytes(got)
+        got.len()
+    }
+    fn read_dir(fd: i32, mut into: std.bytes.Bytes) -> u64 fails { std.os.Errno } {
+        fine(m, "read_dir")?
+        let names = in_sim<Vec<str>>(m, |mut s: Sim| -> Vec<str> {
+            let out: Vec<str> = []
+            let .Some(f) = s.fds.get_cloned(fd) else { return out }
+            if f.listed { return out }
+            s.fds.insert(fd, SimFd { path: f.path.clone(), at: 0, listed: true })
+            for p in s.files.keys() { if p != "/" && folder(p) == f.path { let parts = p.split("/"); out.push(parts.pop() ?? "") } }
+            out
+        })
+        let before = into.len()
+        for n in names { into.push_u64_le(1); into.push_u64_le(0); into.push_u16_le((20 + n.len()).to_u16()); into.push_byte(0); into.push_str(n); into.push_byte(0) }
+        into.len() - before
+    }
+    fn write(fd: i32, data: [u8]) -> u64 fails { std.os.Errno } {
+        fine(m, "write")?
+        in_sim<()>(m, |mut s: Sim| {
+            let .Some(f) = s.fds.get_cloned(fd) else { return }
+            if f.path.ends_with("/cgroup.kill") {
+                let group = folder(f.path)
+                for pid in s.processes.keys() { if s.processes.get_cloned(pid) is .Some(p) { if p.cgroup == group { end(mut s, pid, SIGKILL); if s.processes.get_cloned(pid) is .Some(q) { let r = q.clone(); r.reaped = true; s.processes.insert(pid, r) } } } }
+            }
+            if s.files.get_cloned(f.path) is .Some(have) { let now = have.clone(); now.data.push_bytes(data); s.files.insert(f.path.clone(), now) }
+        })
+        data.len()
+    }
+    fn dup_to(_from: i32, _to: i32) fails { std.os.Errno } { fine(m, "dup_to")? }
+    fn close_from(_first: i32, _cloexec: bool) fails { std.os.Errno } { fine(m, "close_from")? }
+    fn mkdir(at_fd: i32, path: str, _mode: u32) fails { std.os.Errno } { act(m, "mkdir $path", |mut s: Sim| -> i32 { let p = whole(s, at_fd, path); make(mut s, p, true, S_IFDIR) })? }
+    fn unlink(at_fd: i32, path: str, flags: u64) fails { std.os.Errno } { act(m, "unlink $path", |mut s: Sim| -> i32 { let p = whole(s, at_fd, path); remove(mut s, p, flags) })? }
+    fn mknod(at_fd: i32, path: str, mode: u32, _dev: u64) fails { std.os.Errno } { act(m, "mknod $path", |mut s: Sim| -> i32 { let p = whole(s, at_fd, path); make(mut s, p, false, mode & S_IFMT) })? }
+    fn symlink(_target: str, at_fd: i32, path: str) fails { std.os.Errno } { act(m, "symlink $path", |mut s: Sim| -> i32 { let p = whole(s, at_fd, path); make(mut s, p, false, S_IFLNK) })? }
+    fn hardlink(_from_at: i32, _from: str, to_at: i32, to: str) fails { std.os.Errno } { act(m, "hardlink $to", |mut s: Sim| -> i32 { let p = whole(s, to_at, to); make(mut s, p, false, S_IFREG) })? }
+    fn rename(from: str, to: str) fails { std.os.Errno } {
+        act(m, "rename $from", |mut s: Sim| -> i32 { let .Some(f) = s.files.get_cloned(from) else { return ENOENT }; s.files.insert(to.clone(), f.clone()); let _ = s.files.remove(from); 0 })?
+    }
+    fn readlink(_at_fd: i32, _path: str) -> str fails { std.os.Errno } { fail errno(EINVAL) }
+    fn chmod(at_fd: i32, path: str, _mode: u32) fails { std.os.Errno } { act(m, "chmod $path", |mut s: Sim| -> i32 { if s.files.contains(whole(s, at_fd, path)) { 0 } else { ENOENT } })? }
+    fn fchmod(_fd: i32, _mode: u32) fails { std.os.Errno } { fine(m, "fchmod")? }
+    fn chown(_at_fd: i32, _path: str, _uid: u32, _gid: u32, _flags: u64) fails { std.os.Errno } { fine(m, "chown")? }
+    fn set_xattr(_fd: i32, _name: str, _value: [u8]) fails { std.os.Errno } { fine(m, "set_xattr")? }
+    fn set_mtime(_at_fd: i32, _path: str, _seconds: i64) fails { std.os.Errno } { fine(m, "set_mtime")? }
+    fn stat(at_fd: i32, path: str, _flags: u64) -> FileStat fails { std.os.Errno } {
+        let kind = give(m, "stat $path", |mut s: Sim| -> Result<i32, i32> { if s.files.get_cloned(whole(s, at_fd, path)) is .Some(f) { .Ok(f.kind.to_i32()) } else { .Err(ENOENT) } })?
+        FileStat { mode: kind.to_u32() | 0o755, uid: 0, gid: 0, size: 0, rdev: 0, mtime: 0, dev: 1, ino: 1 }
+    }
+    fn umask(_mode: u32) -> u32 { 0o22 }
+
+    fn unshare(_flags: u64) fails { std.os.Errno } { fine(m, "unshare")? }
+    fn setns(_fd: i32, _kind: u64) fails { std.os.Errno } { fine(m, "setns")? }
+    fn set_hostname(_name: str) fails { std.os.Errno } { fine(m, "set_hostname")? }
+    fn set_domainname(_name: str) fails { std.os.Errno } { fine(m, "set_domainname")? }
+    fn setsid() fails { std.os.Errno } { fine(m, "setsid")? }
+
+    fn prctl(op: u64, _a: u64, _b: u64) -> i32 fails { std.os.Errno } { fine(m, "prctl $op")?; 0 }
+    fn capset(_effective: u64, _permitted: u64, _inheritable: u64) fails { std.os.Errno } { fine(m, "capset")? }
+    fn set_user(_uid: u32, _gid: u32, _groups: Vec<u32>) fails { std.os.Errno } { fine(m, "set_user")? }
+    fn set_rlimit(_resource: u64, _soft: u64, _hard: u64) fails { std.os.Errno } { fine(m, "set_rlimit")? }
+
+    fn seccomp(_program: [u8], _flags: u64) fails { std.os.Errno } { fine(m, "seccomp")? }
+    fn attach_device_filter(_cgroup: i32, _program: [u8]) fails { std.os.Errno } { fine(m, "attach_device_filter")? }
+
+    fn pipe() -> (i32, i32) fails { std.os.Errno } {
+        let from = give(m, "pipe", |mut s: Sim| -> Result<i32, i32> { let a = hold(mut s, "pipe"); let _ = hold(mut s, "pipe end"); .Ok(a) })?
+        (from, from + 1)
+    }
+    fn socketpair() -> (i32, i32) fails { std.os.Errno } { let a = give(m, "socketpair", |mut s: Sim| -> Result<i32, i32> { let a = hold(mut s, "socket"); let _ = hold(mut s, "socket"); .Ok(a) })?; (a, a + 1) }
+    fn socket(_domain: u64, _kind: u64, _protocol: u64) -> i32 fails { std.os.Errno } { give(m, "socket", |mut s: Sim| -> Result<i32, i32> { .Ok(hold(mut s, "socket")) })? }
+    fn bind(_socket: i32, _address: [u8]) fails { std.os.Errno } { fine(m, "bind")? }
+    fn connect(_socket: i32, _address: [u8]) fails { std.os.Errno } { fine(m, "connect")? }
+    fn set_option(_socket: i32, _level: u64, _name: u64, _value: [u8]) fails { std.os.Errno } { fine(m, "set_option")? }
+    fn connect_unix(_path: str) -> i32 fails { std.os.Errno } { give(m, "connect_unix", |mut s: Sim| -> Result<i32, i32> { .Ok(hold(mut s, "socket")) })? }
+    fn send_fd(_socket: i32, _fd: i32, _name: str) fails { std.os.Errno } { fine(m, "send_fd")? }
+    fn recv_fd(_socket: i32) -> i32 fails { std.os.Errno } { fail errno(EINVAL) }
+    fn signal_fd(_signals: Vec<i32>) -> i32 fails { std.os.Errno } { give(m, "signal_fd", |mut s: Sim| -> Result<i32, i32> { .Ok(hold(mut s, "signals")) })? }
+    fn unblock_signals() fails { std.os.Errno } { fine(m, "unblock_signals")? }
+    fn poll(mut _fds: Vec<PollFd>, _timeout_ms: i32) -> u64 fails { std.os.Errno } { fine(m, "poll")?; 0 }
+    fn ioctl(_fd: i32, _request: u64, _arg: u64) -> i32 fails { std.os.Errno } { fine(m, "ioctl")?; 0 }
+    fn ioctl_buf(_fd: i32, _request: u64, mut _buf: std.bytes.Bytes) fails { std.os.Errno } { fine(m, "ioctl_buf")? }
+    fn set_clock(_seconds: i64, _nanos: i64) fails { std.os.Errno } { fine(m, "set_clock")? }
+    fn sync() {}
+    fn reboot(_command: u32) fails { std.os.Errno } { fine(m, "reboot")? }
+    fn load_module(_fd: i32, _params: str) fails { std.os.Errno } { fine(m, "load_module")? }
+}

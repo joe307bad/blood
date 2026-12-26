@@ -26,7 +26,7 @@ fn remove_tree(path: str) needs { sys.Kernel } {
         let code = try { sys.Kernel.unlink(sys.AT_FDCWD, path, sys.AT_REMOVEDIR)?; 0 } catch { std.os.Errno { code } => code }
         if code == 0 || code == sys.ENOENT { return }
         // Busy: a process or a nested cgroup is still there.
-        if tries == 0 { sys.write_control("$path/cgroup.kill", "1") ?? () }
+        sys.write_control("$path/cgroup.kill", "1") ?? ()
         for child in nested(path) { remove_tree(child) }
         let none: Vec<sys.PollFd> = []
         let _ = sys.Kernel.poll(mut none, if tries < 20 { 1 } else { 10 }) ?? 0

@@ -4,7 +4,7 @@ namespace runtime
 fn run_hooks(hooks: Vec<oci.Hook>, state: str) needs { sys.Kernel } fails { Error } {
     for h in hooks {
         let ends = sys.Kernel.pipe() catch { e => fail at("hook", h.path, e) }
-        let pid = sys.Kernel.clone(0, -1) catch { e => fail at("hook", h.path, e) }
+        let pid = sys.Kernel.clone(0, -1) catch { e => { sys.Kernel.close(ends.0); sys.Kernel.close(ends.1); fail at("hook", h.path, e) } }
         if pid == 0 {
             sys.Kernel.dup_to(ends.0, 0) ?? ()
             sys.Kernel.close_from(3, false) ?? ()
@@ -15,7 +15,7 @@ fn run_hooks(hooks: Vec<oci.Hook>, state: str) needs { sys.Kernel } fails { Erro
         // A hook that never reads its input is fine.
         sys.write_all(ends.1, state) ?? ()
         sys.Kernel.close(ends.1)
-        let ended = wait_up_to(pid, (h.timeout ?? 0) * 1000) catch { e => fail at("hook", h.path, e) }
+        let ended = wait_up_to(pid, (h.timeout ?? 0) * 1000) catch { e => { reap(pid); fail at("hook", h.path, e) } }
         match ended {
             .Exited { code, .. } if code == 0 => {}
             .Exited { code, .. } => fail bad("hook", h.path, "exited with status $code")
