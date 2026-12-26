@@ -7,7 +7,7 @@ const MAX_CLIENTS: u64 = 20000
 const KEEPALIVE: u64 = 20_000_000_000
 const REQUEST_TIME: u64 = 15_000_000_000
 
-pub struct Settings { pub key: jwt.VerifyingKey, pub audience: Option<str>, pub port: u16 }
+pub struct Settings { pub key: jwt.VerifyingKey, pub audience: Option<str>, pub port: u16, pub host: Option<std.sys.Ipv4Addr> = .None, pub page: str = "" }
 
 /// What a client is being sent: for each bucket, how far it has got and how far this checkpoint goes.
 struct Session {
@@ -191,6 +191,10 @@ fn answer(mut c: Client, status: u64, body: str) {
     let word = match status { 200 => "OK", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 413 => "Content Too Large", 422 => "Unprocessable Content", _ => "Error" }
     c.tx.push_bytes("HTTP/1.1 $status $word\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n$body")
 }
+/// The page people see who open the service's address. It is the same for everyone and holds no secret.
+fn page(mut c: Client, body: str) {
+    c.tx.push_bytes("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nContent-Length: ${body.len()}\r\n\r\n$body")
+}
 fn refuse(mut c: Client, status: u64, why: str) { answer(mut c, status, "{\"error\":${std.json.encode(why)}}") }
 
 struct Caller { user: str, claims: Map<str, str>, expires: i64 }
@@ -219,6 +223,7 @@ fn Server.serve(mut s: Server, mut c: Client, req: http.WireRequest, mut sql: pg
     let target = std.text.from_utf8_lossy(raw[req.head.target.off.to_u64()..req.head.target.off.to_u64() + req.head.target.len.to_u64()])
     let path: str = target[..req.head.path_len.to_u64()].clone()
     let query: str = if path.len() < target.len() { target[path.len() + 1..].clone() } else { "" }
+    if path == "/" && s.settings.page != "" { page(mut c, s.settings.page); return }
     if path == "/probes/liveness" { answer(mut c, 200, "{\"ready\":true}"); return }
     let who = s.caller(raw, req.head) ?? { refuse(mut c, 401, "a valid token is needed"); return }
     let body: Vec<u8> = raw[req.body.off.to_u64()..req.body.off.to_u64() + req.body.len.to_u64()].to_vec()

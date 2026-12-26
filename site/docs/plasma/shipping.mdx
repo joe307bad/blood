@@ -49,4 +49,6 @@ gh secret set ASC_KEY_P8 < ~/Downloads/AuthKey_XXXXXXXXXX.p8
 
 ## Versions
 
-The version people see is in `garden/app/name.blood`. Every upload gets a higher build number from the pipeline's run number, so repeating a run works too.
+Versions are `0.0.N`, where N is also the build number. Each merge to `main` that changes the apps since the last release adds one, and makes a GitHub release `v0.0.N` with the Mac app and the changes since the one before.
+
+The Mac app there is signed with a Developer ID and notarized if the API key may do that. If not, the release says how to open it.

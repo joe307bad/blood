@@ -118,6 +118,12 @@ fn forget(mut db: bsqlite.Database, bucket: str) needs { std.sys.Fs } fails { Er
     let _ = run(mut db, "DELETE FROM ps_buckets WHERE name = ?", [text(bucket)])?
 }
 
+/// Starts over with another service: forgets what the old one sent, and queues every row for the new.
+pub fn restart(mut db: bsqlite.Database, tables: Vec<Table>) needs { std.sys.Fs } fails { Error } {
+    for t in ["ps_buckets", "ps_oplog", "ps_changed", "ps_crud", "ps_meta"] { let _ = run(mut db, "DELETE FROM $t", [])? }
+    for t in tables { let _ = run(mut db, "INSERT INTO ps_crud (op, kind, row) SELECT 'PUT', ?, id FROM ${quoted(t.name)}", [text(t.name)])? }
+}
+
 /// Buckets whose contents don't add up to what the service says; they're forgotten, to be fetched
 /// again.
 pub fn verify(mut db: bsqlite.Database, listed: Map<str, u32>) -> u64 needs { std.sys.Fs } fails { Error } {

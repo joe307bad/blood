@@ -32,7 +32,7 @@ Garden produced every number and refuses a release when a limit doesn't clearly 
 
 The names are only names: `sh tools/rename.sh sync relay` [changes one everywhere](garden/README.md#changing-names).
 
-Not done: Bank, a first [TestFlight upload](plasma/README.md#testflight), and the limits each README lists. The plan below is the original one, and differs where building taught us better. Most of all, **Plasma has no Swift**: Blood calls AppKit and UIKit itself.
+Not done: Bank, and the limits each README lists. The plan below is the original one, and differs where building taught us better. Most of all, **Plasma has no Swift**: Blood calls AppKit and UIKit itself.
 
 Why the names: **plasma** is the clear, translucent part of blood, like Liquid Glass. A **garden** is many different plants tended into one healthy whole, as good software is many parts tested and tuned together. A **vessel** carries blood, the way a container carries a process. **Marrow** is where blood is made: the base of the system that everything else grows from. A blood **bank** stores blood until it's needed, the way a registry stores images.
 

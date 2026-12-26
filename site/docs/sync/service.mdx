@@ -30,6 +30,8 @@ sync-service
 | `SYNC_KEY` | The secret that tokens are signed with | required |
 | `SYNC_AUDIENCE` | The `aud` a token must have | not checked |
 | `SYNC_PORT` | The port to listen on | `8080` |
+| `SYNC_HOST` | The one address to listen on | all of them |
+| `SYNC_PAGE` | An HTML file to show at `/` | nothing is there |
 
 It copies the tables as of one moment, then follows changes from exactly that moment. When it is ready it says how many rows it read. `GET /probes/liveness` answers without a token.
 
@@ -40,6 +42,8 @@ The connection to Postgres isn't encrypted, and the service offers no TLS of its
 </Note>
 
 ## Tokens
+
+For a few devices you can make them by hand: `sync-service token NAME DAYS team=home` prints one, with `team` as an extra claim.
 
 Clients send a JWT signed with HS256, as `Authorization: Bearer ...`. Your own backend makes them.
 

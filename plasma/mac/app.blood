@@ -197,9 +197,18 @@ fn agreed(c: plasma.Confirmation) -> bool needs { Kit } {
     Kit.ask(a) == 1000
 }
 
+/// The link that was opened last, once. An app that asks `run` to tell it reads it here.
+pub fn opened_link() -> Option<str> needs { Kit } {
+    let app = Kit.app(class(c"NSApplication"))
+    let text = (Kit.utf8(Kit.attached(app, Kit.sel(c"plasmaLink")) ?? return .None).to_str() ?? "").clone()
+    Kit.attach(app, Kit.sel(c"plasmaLink"), .None, 1)
+    .Some(text)
+}
+
 /// Runs a Mac app: `draw` turns its state into a screen, `on` changes the state when something is
-/// pressed. Returns when the window is closed.
-pub fn run<S>(name: str, move state: S, draw: |S| -> plasma.Screen, on: |mut S, move plasma.Msg| -> ()) needs { Kit } {
+/// pressed. `link` is what `on` hears when a
+/// link to the app was opened. Returns when the window is closed.
+pub fn run<S>(name: str, move state: S, draw: |S| -> plasma.Screen, on: |mut S, move plasma.Msg| -> (), link: Option<plasma.Msg> = .None) needs { Kit } {
     define_classes()
     let app = Kit.app(class(c"NSApplication"))
     let _ = Kit.set_policy(app, 0)
@@ -209,6 +218,7 @@ pub fn run<S>(name: str, move state: S, draw: |S| -> plasma.Screen, on: |mut S, 
     let w = open_window(p)
     arrange(mut w, s, mut p)
     let body = show_page(w, s, .None, mut p)
+    Kit.set_delegate(app, w.delegate)
     Kit.finish_launching(app)
     Kit.center(w.window)
     Kit.show(w.window, .None)
@@ -225,6 +235,7 @@ pub fn run<S>(name: str, move state: S, draw: |S| -> plasma.Screen, on: |mut S, 
             changed = true
         }
         Kit.update_windows(app)
+        if link is .Some(m) { if Kit.attached(app, Kit.sel(c"plasmaLink")) is .Some(_) { on(mut state, m); changed = true } }
         let row = Kit.selected_row(w.table)
         if row >= 0 && row.to_u64() != at && row.to_u64() < s.places.len() {
             at = row.to_u64()

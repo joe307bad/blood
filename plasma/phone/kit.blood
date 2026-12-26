@@ -29,6 +29,7 @@ pub extern service Kit {
     @c_symbol("plasma_phone_ready") fn ready_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, Option<Obj>) -> bool>
     @c_symbol("plasma_phone_rows") fn rows_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, i64) -> i64>
     fn add_tab(c: Obj, s: Sel, f: std.ffi.CFn<fn(Obj, Sel, Obj, Obj)>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("plasma_phone_awake") fn awake_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj)>
     @c_symbol("plasma_phone_tab") fn tab_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, Obj)>
     @c_symbol("plasma_phone_row") fn row_cb() -> std.ffi.CFn<fn(Obj, Sel, Obj, Obj) -> Obj>
 
@@ -57,6 +58,11 @@ pub extern service Kit {
     @objc("pushViewController:animated:") fn go(n: Obj, c: Obj, animated: bool)
     @objc("popToRootViewControllerAnimated:") fn pop_all(n: Obj, animated: bool) -> Option<Obj>
     @objc("topViewController") fn top_controller(n: Obj) -> Obj
+    @objc("performSelector:withObject:afterDelay:") fn later(o: Obj, s: Sel, with: Obj, seconds: f64)
+    @objc("URLContexts") fn contexts(options: Obj) -> Obj
+    @objc("allObjects") fn everything(set: Obj) -> Obj
+    @objc("URL") fn url(context: Obj) -> Obj
+    @objc("absoluteString") fn address(u: Obj) -> Obj
     @objc("setViewControllers:") fn set_roots(t: Obj, all: Obj)
     @objc("viewControllers") fn roots(t: Obj) -> Obj
     @objc("setSelectedIndex:") fn set_tab(t: Obj, i: u64)
@@ -82,6 +88,8 @@ pub extern service Kit {
     @objc("bottomAnchor") fn bottom(v: Obj) -> Obj
     @objc("leadingAnchor") fn leading(v: Obj) -> Obj
     @objc("trailingAnchor") fn trailing(v: Obj) -> Obj
+    @objc("centerYAnchor") fn middle(v: Obj) -> Obj
+    @objc("imageWithTintColor:renderingMode:") fn tinted(i: Obj, c: Obj, mode: i64) -> Obj
     @objc("widthAnchor") fn width(v: Obj) -> Obj
     @objc("constraintEqualToAnchor:constant:") fn pin(a: Obj, b: Obj, by: f64) -> Obj
     @objc("setActive:") fn set_active(c: Obj, yes: bool)

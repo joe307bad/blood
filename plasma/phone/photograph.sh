@@ -40,5 +40,5 @@ for size in extra-small large accessibility-extra-extra-extra-large; do
 done
 find "$out" -name 'garden-phone-*.log' -empty -delete
 for f in "$HOME"/Library/Logs/DiagnosticReports/Garden*; do [ -f "$f" ] && cp "$f" "$out/" && head -c 6000 "$f"; done
-xcrun simctl spawn "$phone" launchctl list | grep -q "$id" || { echo "the app isn't running"; exit 1; }
+xcrun simctl spawn "$phone" launchctl list | grep "$id" >/dev/null || { echo "the app isn't running"; exit 1; }
 [ $bad = 0 ] || { echo "the layout breaks a guideline"; exit 1; }

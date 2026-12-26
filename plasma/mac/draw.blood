@@ -116,6 +116,8 @@ pub fn draw(v: plasma.View, mut p: Pressables) -> Obj needs { Kit } {
             let b = plasma.Button.new(if title == "" { "More" } else { title }, message)
             let name = Kit.button(class(c"NSButton"), str_of(b.title()), .None, .None)
             Kit.set_bordered(name, false)
+            // Without a colour of its own, a title without a border looks disabled.
+            Kit.set_tint(name, color(.Label))
             Kit.set_font(name, font(.Body))
             Kit.set_resist(name, 400.0, 0)
             Kit.set_break(name, 4)

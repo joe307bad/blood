@@ -28,6 +28,7 @@ cat > "$app/Contents/Info.plist" <<P
 <key>CFBundleIdentifier</key><string>$id</string><key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string><key>CFBundleVersion</key><string>$build</string>
 <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array><key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>$id</string><key>CFBundleURLSchemes</key><array><string>${id##*.}</string></array></dict></array>
 <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 <key>NSHighResolutionCapable</key><true/><key>ITSAppUsesNonExemptEncryption</key><false/>
 <key>DTPlatformName</key><string>macosx</string><key>DTPlatformVersion</key><string>$sdk</string><key>DTPlatformBuild</key><string>$sdk_build</string>

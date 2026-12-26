@@ -40,7 +40,7 @@ These apps do more than Garden does. The comparison shows that Plasma adds littl
 
 ## TestFlight
 
-Every merge to `main` that changes the apps uploads Garden for iPhone and Garden for Mac, for internal testers ([`main.yml`](../.github/workflows/main.yml)). The checks must pass first, and a small Linux job decides whether there is anything to upload, so no Mac time is spent finding out. It needs, once:
+Every merge to `main` that changes the apps makes a [release](https://github.com/joe307bad/blood/releases), `v0.0.N` with the Mac app, and uploads build N of Garden for iPhone and Garden for Mac, for internal testers ([`main.yml`](../.github/workflows/main.yml)). The checks must pass first, and a small Linux job decides whether there is anything to upload, so no Mac time is spent finding out. It needs, once:
 
 1. An app record in App Store Connect with **both the iOS and the macOS platform**. If its bundle ID isn't `com.joebad.garden`, set yours as the repository variable `GARDEN_BUNDLE_ID`.
 2. An App Store Connect API key. Apple's cloud signing for distribution most likely needs the **Admin** role.
@@ -114,5 +114,4 @@ Tone of writing, icon design and whether a flow makes sense can't be automated. 
 - Blood is pre-alpha and Apple's APIs change every year.
 - Linking an app needs a Mac with Xcode 26. `plasma.core` and type-checking everything run anywhere.
 - A press that destroys something stays disabled on iPhone, because that renderer can't ask for confirmation yet.
-- On iPhone, Garden shows the measurements it was built with. It doesn't sync yet.
 - Passing these checks isn't the same as passing App Store review.

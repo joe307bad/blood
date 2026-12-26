@@ -38,6 +38,7 @@ Package {
             "setContentCompressionResistancePriority:forOrientation:", "setLineBreakMode:", "mainBundle", "resourcePath", "UTF8String",
             "insertSplitViewItem:atIndex:", "removeSplitViewItem:", "setDistribution:", "groupWithItemIdentifier:titles:selectionMode:labels:target:action:",
             "setSelectedIndex:", "selectedIndex", "setNavigational:",
+            "absoluteString",
             "updateWindows", "widthAnchor", "wrappingLabelWithString:",
         ]
         macos: Link { frameworks: ["AppKit"] }

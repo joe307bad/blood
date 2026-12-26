@@ -108,7 +108,7 @@ about = "From a push to an app on a device."
 [[app.scenario.case]]
 id = "phone-build"
 name = "It builds for a real iPhone"
-run = "sh plasma/phone/bundle.sh garden.phone garden_main Garden com.joebad.garden 0.2.0 1 device target/device target/icon.png catalog.toml"
+run = "sh plasma/phone/bundle.sh garden.phone garden_main Garden com.joebad.garden 0.0.0 1 device target/device target/icon.png catalog.toml"
 
 [[app.scenario.case]]
 id = "testflight-phone"
@@ -389,6 +389,10 @@ name = "It can be paused and resumed"
 id = "volumes"
 name = "Named volumes outlive containers"
 
+[[app.scenario.case]]
+id = "restart"
+name = "One that dies is started again, also after the machine restarts"
+
 [[app.scenario]]
 id = "images"
 name = "Get images"
@@ -417,6 +421,10 @@ name = "An image can be built"
 id = "push"
 name = "An image can be pushed"
 
+[[app.scenario.case]]
+id = "login"
+name = "A private registry can be used"
+
 [[app.scenario]]
 id = "fit"
 name = "Fit in with other tools"
@@ -432,6 +440,26 @@ name = "Containers have a network of their own"
 [[app.scenario.case]]
 id = "dockerd"
 name = "Docker can use it as its runtime"
+
+[[app.scenario.case]]
+id = "compose"
+name = "A Compose file starts and stops a group of services"
+
+[[app.scenario]]
+id = "network"
+name = "Reach a container"
+
+[[app.scenario.case]]
+id = "ports"
+name = "A port of the machine leads to a container"
+
+[[app.scenario.case]]
+id = "names"
+name = "Containers find each other by name"
+
+[[app.scenario.case]]
+id = "outside"
+name = "A container on its own network reaches the internet"
 
 [[app]]
 id = "marrow"
@@ -525,6 +553,10 @@ name = "It can be reached over SSH"
 id = "cloud-config"
 name = "It reads a cloud-config"
 
+[[app.scenario.case]]
+id = "week"
+name = "A home server runs on it for a week without help"
+
 [[app]]
 id = "garden"
 name = "Garden"
@@ -601,12 +633,26 @@ run = "sh garden/e2e/check.sh rename"
 
 [[app.scenario.case]]
 id = "team"
-name = "A team's Gardens share their runs"
+name = "A team's Gardens share their runs, and a stranger sees nothing"
+run = "sh garden/e2e/hub.sh share"
+expect_output = "share: ok"
 
 [[app.scenario.case]]
 id = "source"
 name = "A renamed application's code still builds"
 run = "sh tools/rename.sh --check"
+
+[[app.scenario.case]]
+id = "offline"
+name = "Nothing is lost while the hub is away or restarts"
+run = "sh garden/e2e/hub.sh offline"
+expect_output = "offline: ok"
+
+[[app.scenario.case]]
+id = "early"
+name = "The hub comes back after its machine restarts"
+run = "sh garden/e2e/hub.sh early"
+expect_output = "early: ok"
 
 [[app.scenario]]
 id = "apps"
@@ -634,6 +680,12 @@ name = "A phone hears when something breaks"
 id = "ask"
 name = "Tests asked for in the app are run once"
 run = "sh garden/e2e/check.sh ask"
+
+[[app.scenario.case]]
+id = "ask-far"
+name = "A test asked for on one device runs on another"
+run = "sh garden/e2e/hub.sh ask"
+expect_output = "ask: ok"
 
 [[app.scenario]]
 id = "tickets"
@@ -672,7 +724,7 @@ pr = "https://github.com/joe307bad/blood/pull/1"
 gate = "pr-shots"
 passed = true
 why = "found on the pull request"
-at = "2026-12-26T13:44:54.619348374Z"
+at = "2026-12-26T14:28:38.679591116Z"
 pr = "https://github.com/joe307bad/blood/pull/1"
 
 [[ticket]]
@@ -688,3 +740,101 @@ name = "Merges reach TestFlight"
 about = "Both apps are uploaded when something is merged to main."
 criteria = ["A merge that changes an app uploads it", "A pull request uploads nothing"]
 cases = ["plasma/ship/phone-build", "plasma/ship/testflight-phone", "plasma/ship/testflight-mac"]
+
+[[ticket]]
+id = "one-team"
+name = "Every device shows the same Garden"
+about = "Runs, tickets and catalogues are shared through Sync, from a hub in containers on the home server."
+criteria = ["A device joins by opening a link and agreeing", "A test asked for on a phone runs on a machine that has the project", "Nothing is lost while the hub is away", "Another team's key shows nothing"]
+cases = ["garden/remember/team", "garden/remember/offline", "garden/remember/early", "garden/apps/ask-far", "garden/apps/phone", "garden/apps/mac"]
+
+[[ticket]]
+id = "vessel-network"
+name = "Containers have a network"
+about = "Needed before Vessel can replace Docker on one machine. Today a container has the host's network or none, so two that use the same port can't run together."
+criteria = ["Each container has an address of its own by default", "-p publishes a port on every address or on one", "Containers on one network find each other by name", "Removing the last container leaves no interfaces or firewall rules", "Requests through a published port are no slower than Docker's"]
+cases = ["vessel/fit/bridge", "vessel/network/ports", "vessel/network/names", "vessel/network/outside"]
+
+[[ticket]]
+id = "vessel-services"
+name = "Services keep running"
+about = "Needed before Vessel can replace Docker on one machine. There is no daemon, so something small has to watch what should stay up."
+criteria = ["--restart works as in Docker, also after the machine restarts", "Logs can be read and followed, and can't fill the disk", "Named volumes are listed, kept and removed on purpose only", "An idle service costs less memory than under Docker"]
+cases = ["vessel/manage/restart", "vessel/manage/logs", "vessel/manage/volumes"]
+
+[[ticket]]
+id = "vessel-registries"
+name = "Any image can be pulled"
+about = "Needed before Vessel can replace Docker on one machine. Many newer images are compressed with zstd, and work images are private."
+criteria = ["zstd layers unpack byte for byte like Docker's", "A login works for Docker Hub, GitHub and a private registry", "Credentials are readable by their owner only", "Pulls stay faster than Docker's"]
+cases = ["vessel/images/zstd", "vessel/images/login"]
+
+[[ticket]]
+id = "vessel-trust"
+name = "The sandbox can be trusted"
+about = "Needed before Vessel can replace Docker on one machine. What isn't tested against the standard can't be called safe."
+criteria = ["Every runtime test of the OCI suite that applies passes, and the others are listed with a reason", "System calls outside Docker's default list are refused", "A processor limit holds within 5%"]
+cases = ["vessel/fit/conformance", "vessel/isolate/allow-list", "vessel/limit/cpu"]
+
+[[ticket]]
+id = "vessel-everyday"
+name = "It fits daily use"
+about = "Needed before Vessel can replace Docker on one machine. A shell in a container, and the Compose files people already have."
+criteria = ["A shell in a terminal resizes, and Ctrl-C works", "up, down, ps and logs work on the home server's own Compose files", "What a Compose file asks that Vessel can't do is an error, never ignored"]
+cases = ["vessel/run/terminal", "vessel/fit/compose"]
+
+[[ticket]]
+id = "vessel-build"
+name = "Later: images are built and pushed"
+about = "Vessel is useful without this. Until then another tool can build them."
+criteria = ["A Dockerfile builds the same files as with BuildKit", "Unchanged steps aren't run again", "A pushed image runs under Docker"]
+cases = ["vessel/images/build", "vessel/images/push"]
+
+[[ticket]]
+id = "vessel-reach"
+name = "Later: no root, pausing, and under Docker"
+about = "Vessel is useful without this. "
+criteria = ["An ordinary user can run a container", "A paused container uses no processor time", "dockerd runs containers with Vessel as its runtime"]
+cases = ["vessel/isolate/rootless", "vessel/manage/pause", "vessel/fit/dockerd"]
+
+[[ticket]]
+id = "marrow-keeps"
+name = "Restarts lose nothing"
+about = "Needed before Marrow can run a home server. The first thing anybody does with a server is restart it."
+criteria = ["Containers, images and volumes are there after a restart", "Services get time to stop, in the reverse order of starting", "Cutting the power during a write leaves a system that starts"]
+cases = ["marrow/containers/kept", "marrow/services/stop"]
+
+[[ticket]]
+id = "marrow-hardware"
+name = "It installs on a real machine"
+about = "Needed before Marrow can run a home server. Now it only starts in a virtual machine with disks at fixed names."
+criteria = ["Disks are found by label, on SATA, NVMe and USB", "It starts with UEFI", "Network cards and disks of common PCs work", "The installer names the disk and asks before erasing it"]
+cases = ["marrow/boot/hardware", "marrow/own/install"]
+
+[[ticket]]
+id = "marrow-access"
+name = "It is set up and reached from afar"
+about = "Needed before Marrow can run a home server. It has no way in but its console."
+criteria = ["SSH accepts keys only, never passwords", "A cloud-config sets keys, host name, a fixed address and files", "A bad cloud-config still leaves a machine that can be reached"]
+cases = ["marrow/own/ssh", "marrow/own/cloud-config"]
+
+[[ticket]]
+id = "marrow-services"
+name = "Services are added and kept apart"
+about = "Needed before Marrow can run a home server. Adding one means building a new image now."
+criteria = ["A service is one file, read without a restart", "A service sees only the folders and devices it is given", "One that keeps dying is tried less and less often"]
+cases = ["marrow/services/configure", "marrow/services/contained"]
+
+[[ticket]]
+id = "marrow-upgrade"
+name = "Upgrades can't break it"
+about = "Needed before Marrow can run a home server. A server that can't be updated safely can't stay on a network."
+criteria = ["The new system is written beside the old one", "If it doesn't come up, the old one starts by itself", "Only a signed system is accepted"]
+cases = ["marrow/own/upgrade"]
+
+[[ticket]]
+id = "marrow-week"
+name = "A week as a home server"
+about = "Needed before Marrow can run a home server. The last test, after the other tickets and Vessel's: real services on a spare machine."
+criteria = ["The home server's Compose files run on it", "No restart, leak or manual fix in seven days", "It uses less memory than BurmillaOS with the same services"]
+cases = ["marrow/own/week"]
