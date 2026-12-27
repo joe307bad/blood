@@ -5,7 +5,7 @@ Building native Apple apps and rethinking containers from the ground up in [Bloo
 | Order | Code name | What it is | Folder |
 |---|---|---|---|
 | 1 | **Plasma** | A Blood package for native iOS and macOS apps with Liquid Glass, where Apple's Human Interface Guidelines are enforced by the compiler | [`plasma/`](plasma/README.md) |
-| 2 | **Garden** | Our software factory: a native Mac and iOS app, built with Plasma, that verifies the end-to-end behavior and performance of whatever we're building against guardrails we set | [`garden/`](garden/README.md) |
+| 2 | **Garden** | Our software factory: a native Mac and iOS app, built with Plasma, that holds plans, gates and evidence while agents build and test, with a video and screenshots of every Robot test | [`garden/`](garden/README.md) |
 | 3 | **Sync** | A Blood port of PowerSync: offline-first sync between local SQLite databases and a shared Postgres. Garden uses it to sync a team of instances | [`sync/`](sync/README.md) |
 | 4 | **Vessel** | Docker, rewritten in Blood | [`vessel/`](vessel/README.md) |
 | 5 | **Marrow** | BurmillaOS, rewritten in Blood with a focus on performance | [`marrow/`](marrow/README.md) |
@@ -28,9 +28,9 @@ A first version of steps 1 to 5 exists, all in Blood. Medians, less is better; e
 
 Garden produced every number and refuses a release when a limit doesn't clearly hold. Its gates run in [`bench.yml`](.github/workflows/bench.yml) and [`mac.yml`](.github/workflows/mac.yml). The documentation and the story with pictures are in [`site/`](site): `cd site && npm install && npm run dev`.
 
-**What we're working on** is in [`catalog.toml`](catalog.toml), which Garden shows: getting Plasma production ready.
+**What we're working on** is planned in Garden by agents, over MCP: getting Plasma production ready.
 
-**What must work** for each step to be finished is in [`checks.toml`](checks.toml): applications, their scenarios and the use cases of each, with a test for every one that has been built. `garden status --catalog checks.toml` says how far each is. None is feature complete yet, and the list says what is missing. Agents drive all of it [over MCP](garden/README.md#for-agents).
+**What must work** for each step to be finished is in [`checks.toml`](checks.toml): applications, their scenarios and the use cases of each, with a test for every one that has been built. `checks checks.toml` ([`tools/checks`](tools/checks)) runs them and says how far each is. None is feature complete yet, and the list says what is missing. Agents drive all of it [over MCP](garden/README.md#for-agents).
 
 The names are only names: `sh tools/rename.sh sync relay` [changes one everywhere](garden/README.md#changing-names).
 
