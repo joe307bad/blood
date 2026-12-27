@@ -100,6 +100,7 @@ pub extern service Kit {
     @objc("setDisplayMode:") fn set_display(t: Obj, mode: u64)
     @objc("setBordered:") fn set_bordered(o: Obj, yes: bool)
     @objc("setStyle:") fn set_style(o: Obj, style: i64)
+    @objc("respondsToSelector:") fn responds(o: Obj, s: Sel) -> bool
 
     @objc("initWithFrame:") fn init_view(v: Obj, move r: Rect) -> Obj
     @objc("addSubview:") fn add_view(v: Obj, child: Obj)

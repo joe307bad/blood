@@ -37,7 +37,7 @@ Package {
             "centerYAnchor", "systemGreenColor", "systemOrangeColor", "systemRedColor", "tag", "topAnchor", "trailingAnchor",
             "setContentCompressionResistancePriority:forOrientation:", "setLineBreakMode:", "mainBundle", "resourcePath", "UTF8String",
             "insertSplitViewItem:atIndex:", "removeSplitViewItem:", "setDistribution:", "groupWithItemIdentifier:titles:selectionMode:labels:target:action:",
-            "setSelectedIndex:", "selectedIndex", "setNavigational:",
+            "setSelectedIndex:", "selectedIndex", "setNavigational:", "respondsToSelector:",
             "attributedStringWithAttachment:", "initWithAttributedString:", "initWithString:attributes:", "appendAttributedString:",
             "setAttributedStringValue:", "configurationWithHierarchicalColor:", "imageWithSymbolConfiguration:",
             "setPlaceholderString:", "setStringValue:", "stringValue",

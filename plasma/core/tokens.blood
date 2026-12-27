@@ -17,7 +17,7 @@ pub fn Space.points(s: Space) -> f64 { match s { .Tight => 4.0, .Snug => 8.0, .R
 
 /// The SF Symbols Plasma knows. A misspelt name doesn't compile.
 @derive(Copy, Eq, Show)
-pub enum Symbol { Play, Refresh, Trash, Seal, SealFill, Warning, Failed, Speedometer, List, Desktop, Clock, Container, Cube, Server, Check, Cycle, Drop, Leaf, Circle, Dashed, Forward, Back, Ticket, Checklist, People }
+pub enum Symbol { Play, Refresh, Trash, Seal, SealFill, Warning, Failed, Speedometer, List, Desktop, Clock, Container, Cube, Server, Check, Cycle, Drop, Leaf, Circle, Dashed, Forward, Back, Ticket, Checklist, People, Stethoscope }
 
 pub fn Symbol.name(s: Symbol) -> str {
     match s {
@@ -27,6 +27,6 @@ pub fn Symbol.name(s: Symbol) -> str {
         .Container => "shippingbox", .Cube => "cube", .Server => "server.rack", .Check => "checkmark.circle.fill"
         .Cycle => "arrow.triangle.2.circlepath", .Drop => "drop.fill", .Leaf => "leaf.fill"
         .Circle => "circle", .Dashed => "circle.dashed", .Forward => "chevron.forward", .Back => "chevron.backward"
-        .Ticket => "ticket", .Checklist => "checklist", .People => "person.2"
+        .Ticket => "ticket", .Checklist => "checklist", .People => "person.2", .Stethoscope => "stethoscope"
     }
 }

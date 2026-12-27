@@ -175,8 +175,9 @@ fn tool(b: plasma.Button, main: bool, names: Obj, items: Obj, mut p: Pressables)
     Kit.set_tip(i, str_of(b.title()))
     if b.symbol() is .Some(s) { Kit.set_image(i, symbol(s, b.title())) } else { Kit.set_title(i, str_of(b.title())) }
     Kit.set_bordered(i, true)
-    // The prominent style: tinted glass, for the screen's one main action.
-    if main { Kit.set_style(i, 1) }
+    // The prominent style: tinted glass, for the screen's one main action. Before macOS 26 a
+    // toolbar item has no style, and the button stays plain.
+    if main && Kit.responds(i, Kit.sel(c"setStyle:")) { Kit.set_style(i, 1) }
     wire(i, b, mut p)
     Kit.push(names, name)
     Kit.put(items, i, name)
@@ -276,6 +277,12 @@ pub fn run<S>(name: str, move state: S, draw: |S| -> plasma.Screen, on: |mut S, 
             at = row.to_u64()
             on(mut state, s.places[at].message)
             changed = true
+        }
+        // Which view the switch shows, read from the switch itself: before macOS 26 a press sends
+        // the segment, which has no tag, instead of the group.
+        if w.tabs is .Some(g) {
+            let t = Kit.tab(g)
+            if t >= 0 && t.to_u64() < s.tabs.len() && t.to_u64() != s.tab { on(mut state, s.tabs[t.to_u64()].message); changed = true }
         }
         for i in 0..Kit.count(w.queue) {
             let tag = Kit.tag(Kit.at(w.queue, i))
