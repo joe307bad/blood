@@ -22,6 +22,7 @@ fn start() needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.
         login: if issuer == "" { .None } else { .Some(Login { keys_at: std.os.env("SYNC_LOGIN_KEYS") ?? "$issuer/protocol/openid-connect/certs", client: std.os.env("SYNC_LOGIN_CLIENT") ?? "", own: std.os.env("SYNC_LOGIN_OWN") ?? "", issuer }) }
         key: jwt.VerifyingKey.hs256(secret.view_of()) catch { e => fail Broken { why: "SYNC_KEY: $e" } }
         audience: if audience == "" { .None } else { .Some(audience) }
+        files: std.os.env("SYNC_FILES") ?? ""
         page: match std.os.env("SYNC_PAGE") ?? "" { "" => "", file => std.sys.Fs.read_text(file) catch { _ => fail Broken { why: "can't read $file" } } }
         port: std.num.parse_u16(std.os.env("SYNC_PORT") ?? "8080") catch { _ => fail Broken { why: "SYNC_PORT must be a port number" } }
         host: match std.os.env("SYNC_HOST") ?? "" { "" => .None, h => .Some(std.sys.Ipv4Addr.parse(h) catch { _ => fail Broken { why: "SYNC_HOST must be an IPv4 address" } }) }
