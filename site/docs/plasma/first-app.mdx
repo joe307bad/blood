@@ -6,9 +6,18 @@ description: "A small Mac app with a main action and a delete button that has to
 
 An app is three things: a **model**, a function that **draws** it as a screen, and a function that **changes** it when something is pressed.
 
+## Get Plasma
+
+You need a Mac with Apple silicon, macOS 26 and Xcode 26. Plasma isn't a package you can download yet, so an app lives in a copy of its repository. Install [Blood](https://github.com/anomalyco/blood/releases) 0.0.23, then:
+
+```sh
+git clone https://github.com/joe307bad/blood && cd blood
+blood pkg fetch
+```
+
 ## The package
 
-Make a folder with a `package.blood`, and add the folder to `members` in `workspace.blood`:
+Make a folder called `tea` with a `package.blood`, and add `"tea"` to `members` in `workspace.blood`:
 
 ```blood
 Package {

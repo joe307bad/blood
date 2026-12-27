@@ -1,0 +1,22 @@
+# Serves the built docs. Fly.io handles HTTPS in front of it.
+{
+	admin off
+	auto_https off
+}
+:8080 {
+	root * /site
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	# These have a hash of their content in their name.
+	header /assets/* Cache-Control "public, max-age=31536000, immutable"
+	file_server
+	handle_errors {
+		rewrite * /404.html
+		file_server
+	}
+}

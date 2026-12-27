@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "node build.mjs dev",
     "build": "node build.mjs",
+    "plasma": "ONLY=plasma SITE_URL=https://plasma.joebad.com node build.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

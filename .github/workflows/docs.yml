@@ -1,0 +1,25 @@
+# Plasma's docs, live at https://plasma.joebad.com: built and sent to Fly.io when they change on main.
+name: docs
+on:
+  push:
+    branches: [main]
+    paths: ["site/docs/plasma/**", "site/src/**", "site/fly/**", "site/build.mjs", "site/package-lock.json", "plasma/**.blood", ".github/workflows/docs.yml"]
+  workflow_dispatch:
+concurrency: { group: docs, cancel-in-progress: false }
+permissions: { contents: read }
+
+jobs:
+  plasma:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: site/package-lock.json }
+      - run: npm ci --prefix site && npm run plasma --prefix site
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
+      - name: Send it to Fly.io
+        env: { FLY_API_TOKEN: "${{ secrets.FLY_API_TOKEN }}" }
+        run: |
+          [ -n "$FLY_API_TOKEN" ] || { echo "::error::The secret FLY_API_TOKEN is missing: fly tokens create deploy -a plasma-joebad"; exit 1; }
+          flyctl deploy . --config site/fly/plasma.toml --dockerfile site/fly/Dockerfile --ignorefile site/fly/Dockerfile.dockerignore --remote-only --ha=false
