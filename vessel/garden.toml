@@ -1,5 +1,5 @@
 # How Garden verifies Vessel. Run it with `sh vessel/bench.sh`.
-# What must work is in catalog.toml; this is how fast and small it must be.
+# What must work is in checks.toml; this is how fast and small it must be.
 
 # The same bundle, runtime against runtime: create, start, run /bin/true, wait, delete.
 [[benchmark]]

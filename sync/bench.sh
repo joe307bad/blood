@@ -1,6 +1,6 @@
 #!/bin/sh
 # Verifies Sync against the official PowerSync service, on a network of their own.
-# usage: sh sync/bench.sh [PATH in catalog.toml] [garden options]. SRC is this folder as Docker sees it. Needs
+# usage: sh sync/bench.sh [PATH in checks.toml] [garden options]. SRC is this folder as Docker sees it. Needs
 # target/{sync-service,sync-load,garden}. KEEP=1 leaves the servers up.
 set -eu
 [ $# -gt 0 ] || set -- sync
@@ -27,6 +27,6 @@ client() { docker run --rm --network $net --cpus 2 -m 2g --pid container:sync-be
   -e SYNC_KEY=$key -e SYNC_DATABASE_HOST=sync-bench-pg -e SYNC_DATABASE_PASSWORD=bench -e GARDEN_INSTANCE="${GARDEN_INSTANCE:-unnamed}" alpine:3.22 "$@"; }
 n=0; until [ "$(client sync-load verify sync-bench-official:8080 red 2>/dev/null)" = 100000 ]; do n=$((n+1)); [ $n -lt 60 ] || { docker logs sync-bench-official | tail -20; exit 1; }; sleep 2; done
 docker logs sync-bench-blood
-code=0; client garden run "$@" --here --candidate "$(git rev-parse --short HEAD)" --json target/records/sync.json || code=$?
+code=0; client garden run "$@" --catalog checks.toml --here --candidate "$(git rev-parse --short HEAD)" --json target/records/sync.json || code=$?
 client chmod a+r target/records/sync.json
 docker logs --tail 3 sync-bench-blood; exit $code

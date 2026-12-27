@@ -28,7 +28,9 @@ A first version of steps 1 to 5 exists, all in Blood. Medians, less is better; e
 
 Garden produced every number and refuses a release when a limit doesn't clearly hold. Its gates run in [`bench.yml`](.github/workflows/bench.yml) and [`mac.yml`](.github/workflows/mac.yml). The documentation and the story with pictures are in [`site/`](site): `cd site && npm install && npm run dev`.
 
-**What must work** for each step to be finished is in [`catalog.toml`](catalog.toml): applications, their scenarios and the use cases of each, with a test for every one that has been built. `garden status` says how far each is. None is feature complete yet, and the list says what is missing. Agents drive all of it [over MCP](garden/README.md#for-agents).
+**What we're working on** is in [`catalog.toml`](catalog.toml), which Garden shows: getting Plasma production ready.
+
+**What must work** for each step to be finished is in [`checks.toml`](checks.toml): applications, their scenarios and the use cases of each, with a test for every one that has been built. `garden status --catalog checks.toml` says how far each is. None is feature complete yet, and the list says what is missing. Agents drive all of it [over MCP](garden/README.md#for-agents).
 
 The names are only names: `sh tools/rename.sh sync relay` [changes one everywhere](garden/README.md#changing-names).
 

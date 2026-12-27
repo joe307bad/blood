@@ -1,6 +1,6 @@
 # How Garden verifies Marrow against BurmillaOS: same kernel, same virtual machine, same console.
 # Run it with `sh marrow/bench.sh`.
-# What must work is in catalog.toml; this is how fast and small it must be.
+# What must work is in checks.toml; this is how fast and small it must be.
 
 # From power-on until a shell on the console answers.
 [[benchmark]]

@@ -27,4 +27,4 @@ jobs:
           sudo chown -R "$USER" target
           mkdir -p "$RUNNER_TEMP/bin"; printf '#!/bin/sh\nexec docker run --rm -v "%s:/src" -w "/src${PWD#%s}" -e HOME=/tmp/home -v blood-home:/tmp/home blood-toolchain blood "$@"\n' "$PWD" "$PWD" > "$RUNNER_TEMP/bin/blood"; chmod +x "$RUNNER_TEMP/bin/blood"
           export PATH="$PWD/target:$RUNNER_TEMP/bin:$PATH"
-          blood pkg fetch; GARDEN_INSTANCE=github-ubuntu-24.04 garden run garden
+          blood pkg fetch; GARDEN_INSTANCE=github-ubuntu-24.04 garden run garden --catalog checks.toml

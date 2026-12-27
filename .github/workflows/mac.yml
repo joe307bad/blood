@@ -3,7 +3,7 @@
 name: mac
 on:
   pull_request:
-    paths: ["plasma/**", "garden/**", "catalog.toml", "workspace.blood", ".github/blood.sh", ".github/workflows/mac.yml"]
+    paths: ["plasma/**", "garden/**", "catalog.toml", "checks.toml", "workspace.blood", ".github/blood.sh", ".github/workflows/mac.yml"]
   workflow_dispatch:
     inputs: { only: { description: "team: only the apps in a team, and where the Mac app's memory goes", default: "" } }
 concurrency: { group: "mac-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }
@@ -19,6 +19,7 @@ jobs:
         run: sh .github/blood.sh
       - name: Build
         run: |
+          cp checks.toml catalog.toml # every test and photograph here is of the full list
           . garden/names.sh; blood pkg fetch && mkdir -p target/bin target/shots
           blood build garden.mac.main -o target/garden-mac
           blood build garden.cli.main -o target/bin/garden

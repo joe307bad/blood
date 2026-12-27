@@ -1,6 +1,6 @@
 #!/bin/sh
 # Verifies Marrow against BurmillaOS in virtual machines. Wants /dev/kvm; without it everything is
-# emulated and slow. usage: sh marrow/bench.sh [PATH in catalog.toml] [garden options]. SRC is this folder as Docker
+# emulated and slow. usage: sh marrow/bench.sh [PATH in checks.toml] [garden options]. SRC is this folder as Docker
 # sees it. Needs target/{marrow-init,marrow-net,marrow-watch,vessel,garden}.
 set -eu
 [ $# -gt 0 ] || set -- marrow
@@ -26,6 +26,6 @@ if ! [ -e target/marrow-state/burmilla.img ]; then
   KEEP=1 tools sh marrow/image/machine.sh burmilla after 'docker ps' 20000 'sudo sync; echo installed'
 fi
 code=0
-tools garden run "$@" --here --candidate "$(git rev-parse --short HEAD)" --json target/records/marrow.json || code=$?
+tools garden run "$@" --catalog checks.toml --here --candidate "$(git rev-parse --short HEAD)" --json target/records/marrow.json || code=$?
 tools chmod a+r target/records/marrow.json
 exit $code

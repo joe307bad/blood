@@ -1,6 +1,6 @@
 import { parse } from 'smol-toml'
 import { highlight } from './highlight.js'
-import file from '../../catalog.toml?raw'
+import file from '../../checks.toml?raw'
 
 const catalog = parse(file).app
 const runs = Object.values(import.meta.glob('../../docs/records/*-cases.json', { eager: true, import: 'default' }))
@@ -13,7 +13,7 @@ function state(app, scenario, c) {
   return passed === undefined ? 'untested' : passed ? 'passes' : 'fails'
 }
 
-/// Every application's scenarios and use cases, from the catalogue and the newest recorded runs.
+/// Every application's scenarios and use cases, from checks.toml and the newest recorded runs.
 export function Finished() {
   return catalog.map((app) => {
     const scenarios = app.scenario.map((s) => ({ ...s, cases: (s.case ?? []).map((c) => ({ ...c, state: state(app, s, c) })) }))

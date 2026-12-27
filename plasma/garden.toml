@@ -1,6 +1,6 @@
 # How Garden verifies Plasma, on a Mac with macOS 26 or newer. `garden` and `plasma-window` must be
 # on PATH, and target/Garden.app built (see .github/workflows/ci.yml).
-# What must work is in catalog.toml; this is how fast and small it must be.
+# What must work is in checks.toml; this is how fast and small it must be.
 
 # From `open` to a window on screen, against apps Apple ships.
 [[benchmark]]

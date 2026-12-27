@@ -1,5 +1,5 @@
 # How Garden verifies Sync against the official PowerSync service. Run it with `sh sync/bench.sh`.
-# What must work is in catalog.toml; this is how fast and small it must be.
+# What must work is in checks.toml; this is how fast and small it must be.
 
 # A new device: 100,000 rows.
 [[benchmark]]
