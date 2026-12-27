@@ -1,0 +1,10 @@
+/// `checks`: runs the use cases in checks.toml and an application's benchmarks, and judges its
+/// guardrails. CI and the bench scripts use it, so that nothing that works breaks. Garden itself
+/// runs nothing.
+Package {
+    name: "checks"
+    src: "."
+    entry: "checks.main"
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    deps: [Dep { name: "toml", source: .Blood }]
+}

@@ -1,5 +1,5 @@
-# The tests that CI and the bench scripts run, so nothing that works breaks. Garden shows catalog.toml, not this.
-# Written by `garden mcp`. Edits by hand are fine; comments aren't kept.
+# The tests that CI and the bench scripts run with `checks` (tools/checks), so nothing that works
+# breaks. Edited by hand; Garden itself doesn't read it.
 
 [[app]]
 id = "plasma"

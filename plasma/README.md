@@ -27,7 +27,7 @@ App packages hold no FFI, so they can't reach AppKit or UIKit around Plasma.
 | Every rule refuses a program that breaks it (11 of them), and a correct one compiles | `sh plasma/refusals/check.sh` | anywhere |
 | Wording at run time: short, title-case button names and so on, on every Garden screen | `blood test` | anywhere |
 | Layout: nothing clipped, controls at least 44 points, a VoiceOver name on each, on every screen of the app at the smallest, usual and largest text | `sh plasma/phone/photograph.sh APP ID OUT` | a Mac, on a simulated iPhone |
-| Launch time and memory against Apple's apps | `garden run plasma` | a Mac |
+| Launch time and memory against Apple's apps | `checks plasma` (tools/checks) | a Mac |
 
 Medians on GitHub's macOS 26 runner ([record](../docs/records/plasma.json)):
 

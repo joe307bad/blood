@@ -2,7 +2,7 @@
 name: bench
 on:
   pull_request:
-    paths: ["marrow/**", "sync/**", "vessel/**", "runtime/**", "sys/**", "oci/**", "layer/**", "distribution/**", "store/**", "garden/core/**", ".github/workflows/bench.yml"]
+    paths: ["marrow/**", "sync/**", "vessel/**", "runtime/**", "sys/**", "oci/**", "layer/**", "distribution/**", "store/**", "tools/checks/**", ".github/workflows/bench.yml"]
   workflow_dispatch:
     inputs: { products: { description: "Products to measure, as a JSON list", default: '["vessel","sync","marrow"]' } }
 concurrency: { group: "bench-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }
@@ -22,9 +22,9 @@ jobs:
           if [ -n "$ASKED" ]; then echo "products=$ASKED" >> "$GITHUB_OUTPUT"; exit; fi
           changed=$(git diff --name-only "$BASE...HEAD"); list=
           touches() { echo "$changed" | grep -qE "^($1)/|^\.github/workflows/bench\.yml$"; }
-          if touches 'vessel|runtime|sys|oci|layer|distribution|store|garden/core'; then list='"vessel",'; fi
-          if touches 'sync|garden/core'; then list="$list\"sync\","; fi
-          if touches 'marrow|vessel|runtime|sys|oci|garden/core'; then list="$list\"marrow\","; fi
+          if touches 'vessel|runtime|sys|oci|layer|distribution|store|tools/checks'; then list='"vessel",'; fi
+          if touches 'sync|tools/checks'; then list="$list\"sync\","; fi
+          if touches 'marrow|vessel|runtime|sys|oci|tools/checks'; then list="$list\"marrow\","; fi
           echo "products=[${list%,}]" >> "$GITHUB_OUTPUT"
 
   gate:
@@ -44,12 +44,12 @@ jobs:
             git config --global --add safe.directory /src
             blood pkg fetch
             mkdir -p target
-            for p in garden.cli:garden vessel.cli:vessel vessel.runc:vessel-runc sync.service:sync-service sync.load:sync-load marrow.init:marrow-init marrow.net:marrow-net marrow.watch:marrow-watch; do
+            for p in checks:checks vessel.cli:vessel vessel.runc:vessel-runc sync.service:sync-service sync.load:sync-load marrow.init:marrow-init marrow.net:marrow-net marrow.watch:marrow-watch; do
               blood build "${p%:*}.main" --target x86_64-unknown-linux-musl -o "target/${p#*:}"
             done'
           sudo chown -R "$USER" target
       - name: Verify against the rivals
-        env: { GARDEN_INSTANCE: github-ubuntu-24.04 }
+        env: { CHECKS_INSTANCE: github-ubuntu-24.04 }
         run: |
           [ ! -e /dev/kvm ] || sudo chmod 666 /dev/kvm
           CPUS=$(nproc) sh ${{ matrix.product }}/bench.sh

@@ -3,7 +3,7 @@
 name: mac
 on:
   pull_request:
-    paths: ["plasma/**", "garden/**", "catalog.toml", "checks.toml", "workspace.blood", ".github/blood.sh", ".github/workflows/mac.yml"]
+    paths: ["plasma/**", "garden/**", "tools/checks/**", "catalog.toml", "checks.toml", "workspace.blood", ".github/blood.sh", ".github/workflows/mac.yml"]
   workflow_dispatch:
     inputs: { only: { description: "team: only the apps in a team, and where the Mac app's memory goes", default: "" } }
 concurrency: { group: "mac-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }
@@ -23,6 +23,7 @@ jobs:
           . garden/names.sh; blood pkg fetch && mkdir -p target/bin target/shots
           blood build garden.mac.main -o target/garden-mac
           blood build garden.cli.main -o target/bin/garden
+          blood build checks.main -o target/bin/checks
           blood build sync.service.main -o target/bin/sync-service
           blood build plasma.window.main -o target/bin/plasma-window
           blood build garden.icon.main -o target/icon && target/icon target/icon.png
@@ -58,7 +59,7 @@ jobs:
         if: always() && inputs.only != 'team'
         run: |
           set +e
-          GARDEN_INSTANCE=github-macos-26 garden run plasma --candidate "${GITHUB_SHA:0:7}" --json target/shots/plasma.json | tee target/shots/plasma.txt
+          CHECKS_INSTANCE=github-macos-26 checks plasma --candidate "${GITHUB_SHA:0:7}" --json target/shots/plasma.json | tee target/shots/plasma.txt
           # A limit can be unsure on a shared Mac, and that is only shown. A use case may not fail.
           ! grep '^  FAIL ' target/shots/plasma.txt
       - if: always()

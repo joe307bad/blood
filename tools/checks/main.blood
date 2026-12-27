@@ -1,0 +1,218 @@
+namespace checks
+
+const USAGE: str = """
+usage: checks PATH [options]   runs the tests at PATH, and a whole application's benchmarks
+PATH is app, app/scenario or app/scenario/case, as in checks.toml.
+       --no-benchmarks  --only BENCHMARK  --samples N  --candidate NAME  --json FILE
+       --with-needs     first the applications it is built on
+       --here           don't use the application's runner; for the runner itself
+       --list FILE      instead of checks.toml in this folder
+Exits 0 only if everything it ran passed and, for a whole application, every guardrail holds.
+$$CHECKS_INSTANCE names this machine in the record; otherwise its host name does.
+"""
+
+/// How one command went.
+struct Ran { ms: f64, code: i64, output: str, error: str }
+
+const LIMIT_NS: u64 = 600_000_000_000
+const RUNNER_NS: u64 = 7200_000_000_000
+
+fn words(line: str) -> Vec<str> { let out: Vec<str> = []; for w in line.split(" ") { if w != "" { out.push(w.clone()) } }; out }
+fn last_line(text: str) -> str { let last: str = ""; for l in text.split("\n") { if l.trim() != "" { last = l.trim().clone() } }; last }
+fn option(argv: Vec<str>, name: str, usual: str) -> str {
+    for i in 0..argv.len() { if argv[i] == name && i + 1 < argv.len() { return argv[i + 1].clone() } }
+    usual.clone()
+}
+fn has(argv: Vec<str>, name: str) -> bool { for a in argv { if a == name { return true } }; false }
+fn field(text: str, key: str) -> str {
+    for l in text.split("\n") { if l.starts_with(key) { let at = l.find(":") ?? return ""; return l[at + 1..].trim().clone() } }
+    ""
+}
+
+/// Anything a shell would treat specially runs under one; plain commands run directly, so a
+/// shell's own start time isn't added to what is measured.
+fn needs_shell(line: str) -> bool {
+    let raw: [u8] = line
+    for b in raw { for s in b"\"'$`|&;<>()*?\\~\n" { if b == s { return true } } }
+    false
+}
+
+fn run(line: str, dir: str = "", limit_ns: u64 = LIMIT_NS) -> Ran needs { std.sys.Process, std.sys.Clock } {
+    let cmd = if needs_shell(line) { let c = std.sys.command("/bin/sh"); c.args.push("-c"); c.args.push(line.clone()); c } else {
+        let w = words(line)
+        if w.is_empty() { return Ran { ms: 0.0, code: 0, output: "", error: "" } }
+        let c = std.sys.command(w[0])
+        c.args = w.slice(1, w.len())
+        c
+    }
+    cmd.timeout_ns = limit_ns
+    cmd.cwd = dir.clone()
+    let from = std.sys.Clock.now()
+    let done = std.sys.Process.run_status(cmd) catch { e => return Ran { ms: 0.0, code: -1, output: "", error: "$e" } }
+    let ms = (std.sys.Clock.now() - from).to_f64() / 1000000.0
+    let code: i64 = match done.status { .Code { code } => code.to_i64(), .Signal { number } => 128 + number.to_i64(), .Unknown => -1 }
+    Ran { ms, code, output: done.stdout, error: done.stderr }
+}
+
+fn check(s: Case, at: str, dir: str) -> CaseResult needs { std.sys.Process, std.sys.Clock } {
+    let r = run(s.run, dir)
+    let why = if r.code != s.expect_code { "exit code ${r.code}, expected ${s.expect_code}: ${last_line(r.error)}" } else if s.expect_output != "" && !r.output.contains(s.expect_output) { "its output lacks \"${s.expect_output}\"" } else { "" }
+    CaseResult { name: s.name.clone(), at: at.clone(), passed: why == "", why, ms: r.ms }
+}
+
+/// Runs every contender in shuffled rounds. Warm-up rounds are run and thrown away.
+fn measure(b: Benchmark, samples: u64, seed: u64, dir: str) -> Measured needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let all: Vec<Samples> = []
+    for c in b.contenders { all.push(Samples { name: c.name.clone() }) }
+    let order = schedule(b.contenders.len(), b.warmup + samples, seed)
+    for i in 0..order.len() {
+        let who = order[i]
+        if b.contenders[who].before != "" {
+            let r = run(b.contenders[who].before, dir)
+            if r.code > 1 { std.sys.Stdio.eprintln("${b.name}: preparing ${b.contenders[who].name} failed: ${last_line(r.error)}") }
+        }
+        if b.settle_ms > 0 { std.sys.Clock.sleep(std.time.millis(b.settle_ms.to_i64())) }
+        let r = run(b.contenders[who].run, dir)
+        if i < b.warmup * b.contenders.len() { continue }
+        let value: Option<f64> = if r.code != 0 { .None } else {
+            match b.metric { .Wall => .Some(r.ms), .Printed => try { .Some(std.num.parse_f64(last_line(r.output))?) } catch { _ => .None } }
+        }
+        match value {
+            .Some(v) => all[who].values.push(v)
+            .None => {
+                all[who].failures += 1
+                if all[who].failures == 1 { std.sys.Stdio.eprintln("${b.name}: ${b.contenders[who].name} failed (${r.code}): ${last_line(r.error)}") }
+            }
+        }
+    }
+    Measured { benchmark: b.name.clone(), unit: b.unit.clone(), contenders: all }
+}
+
+fn instance() -> str needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let given = std.os.env("CHECKS_INSTANCE") ?? ""
+    if given != "" { return given }
+    let host = last_line(run("uname -n").output)
+    if host.ends_with(".local") { host[..host.len() - 6].clone() } else if host == "" { "unnamed" } else { host }
+}
+
+fn place() -> Place needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let mac = last_line(run("uname -s").output) == "Darwin"
+    let machine = if mac { last_line(run("sysctl -n machdep.cpu.brand_string").output) } else { field(run("cat /proc/cpuinfo").output, "model name") }
+    let cores = last_line(run(if mac { "sysctl -n hw.logicalcpu" } else { "nproc" }).output)
+    let memory: u64 = if mac { (std.num.parse_u64(last_line(run("sysctl -n hw.memsize").output)) ?? 0) / 1048576 } else {
+        let kb = words(field(run("cat /proc/meminfo").output, "MemTotal"))
+        if kb.is_empty() { 0 } else { (std.num.parse_u64(kb[0]) ?? 0) / 1024 }
+    }
+    let load = words(last_line(run(if mac { "sysctl -n vm.loadavg" } else { "cat /proc/loadavg" }).output))
+    Place {
+        instance: instance(), machine, os: last_line(run("uname -sr").output), cores: std.num.parse_u64(cores) ?? 0, memory_mb: memory
+        load: if load.is_empty() { "" } else if load[0] == "{" && load.len() > 1 { load[1].clone() } else { load[0].clone() }
+    }
+}
+
+struct Options { benchmarks: bool = true, only: str = "", samples: u64 = 0, candidate: str = "", here: bool = false }
+
+fn passed(r: Record) -> bool {
+    for c in r.scenarios { if !c.passed { return false } }
+    for g in r.guardrails { if g.verdict != "holds" { return false } }
+    true
+}
+
+fn one(l: List, dir: str, at: Spot, how: Options) -> Record needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Invalid } {
+    let a = l.apps[at.app]
+    let system = if last_line(run("uname -s").output) == "Darwin" { "mac" } else { "linux" }
+    if a.on != "" && a.on != system { fail Invalid { at: a.id.clone(), why: "its tests need ${a.on}, and this is $system" } }
+    if a.runner != "" && !how.here { return away(l, dir, at, how)? }
+
+    let commit = last_line(run("git rev-parse --short HEAD", dir).output)
+    let started = std.sys.Clock.wall()
+    let r = Record {
+        id: "", product: a.id.clone(), candidate: if how.candidate != "" { how.candidate.clone() } else if commit == "" { "working-copy" } else { commit }
+        started: std.time.format_rfc3339(started), ready: false, place: place()
+    }
+    let failed: u64 = 0
+    if how.only == "" {
+        for i in 0..a.scenarios.len() {
+            if at.scenario is .Some(s) { if s != i { continue } }
+            let s = a.scenarios[i]
+            for j in 0..s.cases.len() {
+                if at.case is .Some(k) { if k != j { continue } }
+                if s.cases[j].run == "" { continue }
+                let done = check(s.cases[j], "${a.id}/${s.id}/${s.cases[j].id}", dir)
+                if !done.passed { failed += 1 }
+                r.scenarios.push(done)
+            }
+        }
+    }
+    let whole = at.scenario is .None
+    let judged: Vec<Judged> = []
+    if whole && how.benchmarks && a.bench != "" {
+        let text = std.sys.Fs.read_text("$dir/${a.bench}") catch { _ => fail Invalid { at: a.bench.clone(), why: "can't be read" } }
+        let limits = Limits.parse(a.id, text)?
+        for b in limits.benchmarks {
+            if how.only != "" && how.only != b.name { continue }
+            let m = measure(b, if how.samples > 0 { how.samples } else { b.samples }, started.ns.to_u64(), dir)
+            let shown: Vec<ContenderResult> = []
+            for i in 0..m.contenders.len() { shown.push(summarize(m.contenders[i], b.contenders[i].run)) }
+            r.benchmarks.push(BenchmarkResult { name: b.name.clone(), unit: b.unit.clone(), contenders: shown })
+            for g in limits.guardrails { if g.benchmark == b.name { judged.push(judge(g, m)) } }
+        }
+    }
+    if r.scenarios.is_empty() && r.benchmarks.is_empty() { fail Invalid { at: a.id.clone(), why: "there is nothing to run here: no use case has a test" } }
+    for j in judged { r.guardrails.push(GuardrailResult { what: j.what.clone(), verdict: j.verdict.text(), why: j.why.clone() }) }
+    // A partial run can't clear a release.
+    r.ready = whole && how.only == "" && (how.benchmarks || a.bench == "") && ready(failed, judged)
+    let sum = std.crypto.Sha256.new()
+    sum.update(std.json.encode(r))
+    r.id = std.enc.hex_32(sum.finish())
+    r
+}
+
+/// Has the application's runner do it. A runner prepares a place, runs `checks --here` there with
+/// the arguments it was given, and leaves the record in target/records/ID.json.
+fn away(l: List, dir: str, at: Spot, how: Options) -> Record needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Invalid } {
+    let a = l.apps[at.app]
+    let path = a.id.clone()
+    if at.scenario is .Some(s) { path.push("/${a.scenarios[s].id}"); if at.case is .Some(k) { path.push("/${a.scenarios[s].cases[k].id}") } }
+    let line = "${a.runner} $path"
+    if !how.benchmarks { line.push(" --no-benchmarks") }
+    if how.samples > 0 { line.push(" --samples ${how.samples}") }
+    let file = "$dir/target/records/${a.id}.json"
+    std.sys.Fs.remove(file) ?? ()
+    let r = run(line, dir, RUNNER_NS)
+    let text = std.sys.Fs.read_text(file) catch { _ => fail Invalid { at: a.id.clone(), why: "`$line` left no record; it ended with ${r.code}: ${last_line(r.output)} ${last_line(r.error)}" } }
+    std.json.decode<Record>(text) catch { e => fail Invalid { at: file, why: e.format() } }
+}
+
+fn complain(why: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("checks: $why"); 2 }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let argv = std.os.args()
+        if argv.is_empty() || argv[0].starts_with("-") { std.sys.Stdio.eprintln(USAGE); return 2 }
+        let file = option(argv, "--list", "checks.toml")
+        let dir = std.path.parent(file) ?? "."
+        let dir = if dir == "" { "." } else { dir }
+        let text = std.sys.Fs.read_text(file) catch { _ => return complain("can't read $file") }
+        let l = List.parse(text) catch { e => return complain(e.text()) }
+        let at = l.find(argv[0]) catch { e => return complain(e.text()) }
+        let how = Options {
+            benchmarks: !has(argv, "--no-benchmarks"), only: option(argv, "--only", ""), samples: std.num.parse_u64(option(argv, "--samples", "0")) ?? 0
+            candidate: option(argv, "--candidate", ""), here: has(argv, "--here")
+        }
+        let spots: Vec<Spot> = []
+        if has(argv, "--with-needs") { for i in l.order(at.app) catch { e => return complain(e.text()) } { if i != at.app { spots.push(Spot { app: i }) } } }
+        spots.push(at)
+        let good = true
+        let last: Option<Record> = .None
+        for s in spots {
+            let r = one(l, dir, s, how) catch { e => return complain(e.text()) }
+            std.sys.Stdio.write_out(r.text()) ?? ()
+            if !passed(r) { good = false }
+            last = .Some(r)
+        }
+        let out = option(argv, "--json", "")
+        if out != "" { if last is .Some(r) { std.sys.write_text(out, std.json.encode(r)) catch { e => return complain("$e") } } }
+        if good { 0 } else { 1 }
+    }
+}
