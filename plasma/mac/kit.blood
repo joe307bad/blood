@@ -112,6 +112,12 @@ pub extern service Kit {
     @objc("trailingAnchor") fn trailing(v: Obj) -> Obj
     @objc("centerYAnchor") fn middle(v: Obj) -> Obj
     @objc("widthAnchor") fn width(v: Obj) -> Obj
+    @objc("heightAnchor") fn height(v: Obj) -> Obj
+    @objc("initWithContentsOfFile:") fn init_file(o: Obj, path: Obj) -> Option<Obj>
+    @objc("setImageScaling:") fn set_scaling(v: Obj, how: u64)
+    @objc("fileURLWithPath:") fn file_url(c: Obj, path: Obj) -> Obj
+    @objc("playerWithURL:") fn player(c: Obj, url: Obj) -> Obj
+    @objc("setPlayer:") fn set_player(v: Obj, p: Obj)
     @objc("constraintEqualToAnchor:constant:") fn pin(a: Obj, b: Obj, by: f64) -> Obj
     @objc("constraintEqualToConstant:") fn exactly(a: Obj, points: f64) -> Obj
     @objc("setActive:") fn set_active(c: Obj, yes: bool)

@@ -5,6 +5,9 @@ namespace plasma.mac
 struct Pressables { queue: Obj, buttons: Vec<Press> }
 struct Press { message: plasma.Msg, confirm: Option<plasma.Confirmation> }
 
+/// How tall a picture or a video is drawn: enough to read a screenshot, and room for more below.
+const MEDIA_HEIGHT: f64 = 320.0
+
 fn color(c: plasma.Color) -> Obj needs { Kit } {
     let k = class(c"NSColor")
     match c { .Label => Kit.color_label(k), .Secondary => Kit.color_secondary(k), .Accent => Kit.color_accent(k), .Good => Kit.color_green(k), .Caution => Kit.color_orange(k), .Bad => Kit.color_red(k) }
@@ -50,7 +53,7 @@ fn press(b: plasma.Button, mut p: Pressables) -> Obj needs { Kit } {
 }
 
 /// How a view sits in a column: as wide as the column, or as wide as it needs.
-fn fills(v: plasma.View) -> bool { match v { .Group { .. } | .Meter { .. } | .Divider | .Row { .. } | .Column { .. } | .Text { .. } | .Link { .. } | .Field { .. } | .Steps { .. } => true, _ => false } }
+fn fills(v: plasma.View) -> bool { match v { .Group { .. } | .Meter { .. } | .Divider | .Row { .. } | .Column { .. } | .Text { .. } | .Link { .. } | .Field { .. } | .Steps { .. } | .Picture { .. } | .Video { .. } => true, _ => false } }
 
 fn stack(items: Vec<plasma.View>, vertical: bool, space: f64, inset: f64, mut p: Pressables) -> Obj needs { Kit } {
     let s = make(c"NSStackView")
@@ -178,6 +181,28 @@ pub fn draw(v: plasma.View, mut p: Pressables) -> Obj needs { Kit } {
                 Kit.add_arranged(row, name)
             }
             row
+        }
+        .Picture { file, spoken } => {
+            let said: str = match spoken { .Says { text } => text.clone(), .Decorative => "" }
+            let image: Option<Obj> = if file == "" { .None } else { Kit.init_file(Kit.alloc(class(c"NSImage")), str_of(file)) }
+            let i = image ?? return words(if said == "" { "A picture that isn't here yet" } else { "$said, which isn't here yet" }, .Callout, .Secondary, true)
+            let view = Kit.image_view(class(c"NSImageView"), i)
+            // Smaller to fit, never bigger, and never wider than the column.
+            Kit.set_scaling(view, 0)
+            Kit.set_spoken(view, .Some(str_of(said)))
+            Kit.set_resist(view, 1.0, 0)
+            Kit.set_resist(view, 1.0, 1)
+            Kit.set_active(Kit.exactly(Kit.height(view), MEDIA_HEIGHT), true)
+            view
+        }
+        .Video { file, spoken } => {
+            let said: str = match spoken { .Says { text } => text.clone(), .Decorative => "" }
+            if file == "" { return words(if said == "" { "A video that isn't here yet" } else { "$said, which isn't here yet" }, .Callout, .Secondary, true) }
+            let view = make(c"AVPlayerView")
+            Kit.set_player(view, Kit.player(class(c"AVPlayer"), Kit.file_url(class(c"NSURL"), str_of(file))))
+            Kit.set_spoken(view, .Some(str_of(said)))
+            Kit.set_active(Kit.exactly(Kit.height(view), MEDIA_HEIGHT), true)
+            view
         }
         .Divider => { let box = make(c"NSBox"); Kit.set_box_type(box, 2); box }
         .Gap => { let g = make(c"NSView"); Kit.set_hug(g, 1.0, 0); g }

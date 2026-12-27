@@ -64,6 +64,11 @@ pub enum View {
     Link { title: str, note: str, symbol: Symbol, color: Color, spoken: Spoken, message: Msg }
     /// Stages something goes through, side by side where there is room.
     Steps { items: Vec<Step> }
+    /// A picture from a file on this device, such as a screenshot or a mockup, scaled to fit.
+    /// `spoken` says what it shows. Without a file yet, it says that in words.
+    Picture { file: str, spoken: Spoken }
+    /// A video from a file on this device, with the system's own controls. It plays when pressed.
+    Video { file: str, spoken: Spoken }
     Divider
     /// Takes the room left over in a row.
     Gap

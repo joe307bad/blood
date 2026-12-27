@@ -150,6 +150,8 @@ pub extern service Kit {
     @objc("setProgressTintColor:") fn set_progress_color(p: Obj, c: Obj)
     @objc("constraintEqualToConstant:") fn exactly(a: Obj, points: f64) -> Obj
     @objc("heightAnchor") fn height(v: Obj) -> Obj
+    @objc("imageWithContentsOfFile:") fn image_file(c: Obj, path: Obj) -> Option<Obj>
+    @objc("setContentMode:") fn set_content_mode(v: Obj, mode: i64)
 
     @objc("glassButtonConfiguration") fn glass(c: Obj) -> Obj
     @objc("plainButtonConfiguration") fn plain(c: Obj) -> Obj

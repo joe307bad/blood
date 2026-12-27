@@ -44,8 +44,9 @@ Package {
             "sharedWorkspace", "URLWithString:", "openURL:",
             "absoluteString", "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:", "postEvent:atStart:",
             "updateWindows", "widthAnchor", "wrappingLabelWithString:",
+            "heightAnchor", "initWithContentsOfFile:", "setImageScaling:", "fileURLWithPath:", "playerWithURL:", "setPlayer:",
         ]
-        macos: Link { frameworks: ["AppKit"] }
+        macos: Link { frameworks: ["AppKit", "AVKit", "AVFoundation"] }
     }
     deps: [Dep { name: "plasma" }]
 }

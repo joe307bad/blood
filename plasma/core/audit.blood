@@ -27,6 +27,12 @@ fn button(b: Button, mut out: Vec<Finding>) {
     if b.title.ends_with(".") { out.push(Finding { rule: "button titles have no full stop", about: b.title.clone() }) }
 }
 
+/// A picture or a video that VoiceOver can't describe is no use to somebody who can't see it.
+fn shown(s: Spoken, mut out: Vec<Finding>) {
+    let said: str = match s { .Says { text } => text.clone(), .Decorative => "" }
+    if said == "" { out.push(Finding { rule: "pictures and videos say what they show", about: "Picture" }) }
+}
+
 fn view(v: View, depth: u64, mut out: Vec<Finding>) {
     if depth > 6 { out.push(Finding { rule: "screens stay shallow", about: "more than 6 levels" }); return }
     match v {
@@ -52,6 +58,8 @@ fn view(v: View, depth: u64, mut out: Vec<Finding>) {
             if items.is_empty() || items.len() > 8 { out.push(Finding { rule: "one to eight steps", about: "Steps" }) }
             for i in items { if i.title == "" || i.state == "" { out.push(Finding { rule: "steps say their name and state", about: i.title.clone() }) } }
         }
+        .Picture { spoken, .. } => shown(spoken, mut out)
+        .Video { spoken, .. } => shown(spoken, mut out)
         .Divider | .Gap => {}
     }
 }
