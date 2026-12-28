@@ -15,7 +15,7 @@ jobs:
     outputs: { products: "${{ steps.look.outputs.products }}" }
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
+        with: { submodules: true, fetch-depth: 0 }
       - id: look
         env: { ASKED: "${{ inputs.products }}", BASE: "${{ github.event.pull_request.base.sha }}" }
         run: |
@@ -37,6 +37,7 @@ jobs:
       matrix: { product: "${{ fromJSON(needs.plan.outputs.products) }}" }
     steps:
       - uses: actions/checkout@v4
+        with: { submodules: true }
       - name: Build
         run: |
           docker build -q -t blood-toolchain toolchain

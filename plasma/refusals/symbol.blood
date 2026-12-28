@@ -1,2 +1,0 @@
-//! refused: a symbol that doesn't exist
-fn bad() -> plasma.View { .Image { symbol: .Trsh, color: .Label, spoken: .Decorative } }

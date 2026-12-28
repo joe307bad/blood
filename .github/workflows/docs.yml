@@ -3,7 +3,7 @@ name: docs
 on:
   push:
     branches: [main]
-    paths: ["site/docs/plasma/**", "site/src/**", "site/fly/**", "site/build.mjs", "site/package-lock.json", "plasma/**.blood", ".github/workflows/docs.yml"]
+    paths: ["site/docs/plasma/**", "site/src/**", "site/fly/**", "site/build.mjs", "site/package-lock.json", "plasma", ".github/workflows/docs.yml"]
   workflow_dispatch:
 concurrency: { group: docs, cancel-in-progress: false }
 permissions: { contents: read }
@@ -14,6 +14,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with: { submodules: true }
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: npm, cache-dependency-path: site/package-lock.json }
       - run: npm ci --prefix site && npm run plasma --prefix site

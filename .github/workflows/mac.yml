@@ -3,7 +3,7 @@
 name: mac
 on:
   pull_request:
-    paths: ["plasma/**", "garden/**", "tools/checks/**", "catalog.toml", "checks.toml", "workspace.blood", ".github/blood.sh", ".github/workflows/mac.yml"]
+    paths: ["plasma", ".gitmodules", "garden/**", "tools/checks/**", "catalog.toml", "checks.toml", "workspace.blood", ".github/blood.sh", ".github/workflows/mac.yml"]
   workflow_dispatch:
     inputs: { only: { description: "team: only the apps in a team, and where the Mac app's memory goes", default: "" } }
 concurrency: { group: "mac-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }
@@ -15,6 +15,7 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
+        with: { submodules: true }
       - name: Install the pinned Blood release
         run: sh .github/blood.sh
       - name: Build
@@ -34,7 +35,7 @@ jobs:
         if: inputs.only != 'team'
         run: |
           . garden/names.sh; garden import docs/records/*.json && garden status
-          photograph() { plasma-window "$APP_NAME" open -n "target/$APP_NAME.app" --args --show "$2" || { sh plasma/why.sh; exit 1; }; sleep 3; screencapture -x "target/shots/garden-mac-$1.png"; pkill -x "$APP_NAME"; sleep 1; }
+          photograph() { plasma-window "$APP_NAME" open -n "target/$APP_NAME.app" --args --show "$2" || { sh garden/why.sh; exit 1; }; sleep 3; screencapture -x "target/shots/garden-mac-$1.png"; pkill -x "$APP_NAME"; sleep 1; }
           dark() { osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1"; sleep 2; }
           dark true; photograph dark plasma; photograph tickets-dark tickets; dark false; photograph light plasma
           for app in sync vessel marrow; do photograph $app releases/$app; done
@@ -54,7 +55,7 @@ jobs:
             sudo footprint -p "$(pgrep -nx "$APP_NAME")" | sed -n 1,8p; pkill -x "$APP_NAME"; sleep 1
           done
           plasma-window "$APP_NAME" open -n "target/$APP_NAME.app" --args --show tickets; sleep 3; screencapture -x target/shots/garden-mac-tickets.png; pkill -x "$APP_NAME"
-          AUDIT_ONLY=1 sh plasma/phone/photograph.sh "target/phone/$APP_NAME.app" "$APP_ID" target/shots
+          AUDIT_ONLY=1 sh garden/photograph.sh "target/phone/$APP_NAME.app" "$APP_ID" target/shots
       - name: Run every use case and judge the limits
         if: always() && inputs.only != 'team'
         run: |

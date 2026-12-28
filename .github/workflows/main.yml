@@ -21,16 +21,16 @@ jobs:
     outputs: { upload: "${{ steps.look.outputs.upload }}", number: "${{ steps.look.outputs.number }}", last: "${{ steps.look.outputs.last }}" }
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
+        with: { submodules: true, fetch-depth: 0 }
       - id: look
         env:
           HAVE: ${{ secrets.ASC_KEY_P8 != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.APPLE_TEAM_ID != '' }}
         run: |
           last=$(git tag -l 'v0.0.*' --sort=-v:refname | head -1); upload=yes
           if [ -n "$last" ]; then
-            git diff --name-only "$last" "$GITHUB_SHA" | grep -E '^(garden/(app|core|icon|mac|phone|records|team)|plasma/(core|mac|phone)|docs/records|sync/(client|core|local))/|^garden/names\.sh$|^catalog\.toml$|^package\.lock$|^\.github/blood\.sh$' || upload=no
+            git diff --name-only "$last" "$GITHUB_SHA" | grep -E '^(garden/(app|core|icon|mac|phone|records|team)|plasma/(core|mac|phone)|docs/records|sync/(client|core|local))/|^plasma$|^garden/names\.sh$|^catalog\.toml$|^package\.lock$|^\.github/blood\.sh$' || upload=no
           fi
-          if [ $upload = yes ] && [ "$HAVE" != true ]; then upload=no; echo "::warning::Not uploading: a signing secret is missing. See plasma/README.md."; fi
+          if [ $upload = yes ] && [ "$HAVE" != true ]; then upload=no; echo "::warning::Not uploading: a signing secret is missing. See garden/README.md."; fi
           number=${last#v0.0.}; echo "upload=$upload" >> "$GITHUB_OUTPUT"; echo "number=$((${number:-0} + 1))" >> "$GITHUB_OUTPUT"; echo "last=$last" >> "$GITHUB_OUTPUT"
 
   testflight:
@@ -50,7 +50,7 @@ jobs:
       APP_ID: ${{ vars.GARDEN_BUNDLE_ID || 'com.joebad.garden' }}
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
+        with: { submodules: true, fetch-depth: 0 }
       - name: Install the pinned Blood release
         run: sh .github/blood.sh
       - name: Build for iPhone and Mac
@@ -76,5 +76,5 @@ jobs:
             # needn't wait for that; the next merge makes the release.
             gh release create "$TAG" "$zip" --target "$GITHUB_SHA" --title "$APP_NAME $APP_VERSION" --notes-file "$notes" || failed=" release"
           fi
-          for kind in phone mac; do sh plasma/testflight.sh "target/$kind/$APP_NAME.app" "$APP_ID" || failed="$failed $kind"; done
+          for kind in phone mac; do sh plasma/tools/testflight.sh "target/$kind/$APP_NAME.app" "$APP_ID" || failed="$failed $kind"; done
           [ -z "$failed" ] || { echo "::error::Failed:$failed"; exit 1; }

@@ -8,11 +8,18 @@ An app is three things: a **model**, a function that **draws** it as a screen, a
 
 ## Get Plasma
 
-You need a Mac with Apple silicon, macOS 26 and Xcode 26. Plasma isn't a package you can download yet, so an app lives in a copy of its repository. Install [Blood](https://github.com/anomalyco/blood/releases) 0.0.23, then:
+You need a Mac with Apple silicon, macOS 26 and Xcode 26. Install [Blood](https://github.com/anomalyco/blood/releases) 0.0.23, then get [Plasma](https://github.com/joe307bad/plasma):
 
 ```sh
-git clone https://github.com/joe307bad/blood && cd blood
-blood pkg fetch
+git clone https://github.com/joe307bad/plasma && cd plasma
+blood build tour.mac.main -o target/tour-mac && target/tour-mac   # the example app
+```
+
+The simplest place for a first app is this copy. In a project of your own, add Plasma as a git submodule and list its packages in your `workspace.blood`: Plasma draws with AppKit and UIKit, which Blood allows only for packages in your own workspace, not for ones fetched as dependencies.
+
+```sh
+git submodule add https://github.com/joe307bad/plasma.git plasma
+# workspace.blood: members: ["plasma/core", "plasma/mac", "plasma/phone", ...your packages]
 ```
 
 ## The package

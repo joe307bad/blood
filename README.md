@@ -4,7 +4,7 @@ Building native Apple apps and rethinking containers from the ground up in [Bloo
 
 | Order | Code name | What it is | Folder |
 |---|---|---|---|
-| 1 | **Plasma** | A Blood package for native iOS and macOS apps with Liquid Glass, where Apple's Human Interface Guidelines are enforced by the compiler | [`plasma/`](plasma/README.md) |
+| 1 | **Plasma** | A Blood package for native iOS and macOS apps with Liquid Glass, where Apple's Human Interface Guidelines are enforced by the compiler | [joe307bad/plasma](https://github.com/joe307bad/plasma), the `plasma/` submodule |
 | 2 | **Garden** | Our software factory: a native Mac and iOS app, built with Plasma, that holds plans, gates and evidence while agents build and test, with a video and screenshots of every Robot test | [`garden/`](garden/README.md) |
 | 3 | **Sync** | A Blood port of PowerSync: offline-first sync between local SQLite databases and a shared Postgres. Garden uses it to sync a team of instances | [`sync/`](sync/README.md) |
 | 4 | **Vessel** | Docker, rewritten in Blood | [`vessel/`](vessel/README.md) |
@@ -63,7 +63,7 @@ There's a bootstrap problem: Garden needs Plasma, and Plasma needs QA. It's solv
 
 ## Apple apps: Plasma and Garden
 
-See [`plasma/README.md`](plasma/README.md) and [`garden/README.md`](garden/README.md) for the full designs. In short:
+See [Plasma's README](https://github.com/joe307bad/plasma) and [`garden/README.md`](garden/README.md) for the full designs. In short:
 
 - **Plasma draws with AppKit and UIKit**, called straight from Blood, so apps get real Liquid Glass and Apple's own controls.
 - **"Enforced by the compiler" means four kinds of check**, from strongest to weakest: types that can't express a violation, linear types, package capabilities, and compile-time evaluation of constant values. Rules that depend on layout or real content (tap target sizes, contrast, truncation at large text sizes) run as tests, and Garden runs those on every change. Plasma's README lists which rule lands where.
@@ -184,7 +184,7 @@ Each phase ends with something that works on its own and can be measured.
 
 - [ ] `plasma.core`: the typed view description, design tokens and SF Symbols as an enum
 - [ ] SwiftUI renderer for macOS, connected through `blood-swift`
-- [ ] Compile-time HIG rules: types, linear types, capabilities, constant checks (see [`plasma/README.md`](plasma/README.md#what-the-compiler-enforces))
+- [ ] Compile-time HIG rules: types, linear types, capabilities, constant checks (see [Plasma's README](https://github.com/joe307bad/plasma#what-the-compiler-refuses))
 - [ ] `plasma.hig.audit`: layout-dependent HIG rules as tests, run headless
 - [ ] **Milestone:** a macOS window with a sidebar, toolbar and Liquid Glass, written only in Blood
 - [ ] **Measure:** every compile-time rule has a test proving a violating program is refused

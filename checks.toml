@@ -7,7 +7,7 @@ name = "Plasma"
 about = "Native Mac and iPhone apps from one description of a screen, with Apple's guidelines enforced."
 symbol = "drop"
 on = "mac"
-bench = "plasma/garden.toml"
+bench = "garden/plasma-bench.toml"
 
 [[app.scenario]]
 id = "guidelines"
@@ -28,7 +28,7 @@ expect_output = "failed=0"
 [[app.scenario.case]]
 id = "layout"
 name = "Nothing is cut off or too small to tap, at any text size"
-run = "sh plasma/phone/photograph.sh target/phone/Garden.app com.joebad.garden target/shots"
+run = "sh garden/photograph.sh target/phone/Garden.app com.joebad.garden target/shots"
 expect_output = "0 problems"
 
 [[app.scenario.case]]
@@ -56,7 +56,7 @@ run = "plasma-window Garden open -n target/Garden.app; code=$?; pkill -x Garden;
 [[app.scenario.case]]
 id = "phone"
 name = "It runs on an iPhone"
-run = "test -s target/shots/garden-phone-light.png || sh plasma/phone/photograph.sh target/phone/Garden.app com.joebad.garden target/shots"
+run = "test -s target/shots/garden-phone-light.png || sh garden/photograph.sh target/phone/Garden.app com.joebad.garden target/shots"
 
 [[app.scenario.case]]
 id = "only-blood"
