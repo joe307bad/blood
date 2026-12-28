@@ -605,6 +605,11 @@ name = "While tests run, everybody sees which step they are at"
 run = "sh garden/e2e/check.sh live"
 
 [[app.scenario.case]]
+id = "update"
+name = "The Mac app replaces itself with a newer release, and with nothing else"
+run = "sh garden/e2e/check.sh update"
+
+[[app.scenario.case]]
 id = "locked"
 name = "A window is recorded while the screen is locked"
 run = "sh garden/e2e/check.sh locked"
