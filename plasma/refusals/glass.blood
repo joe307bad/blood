@@ -1,2 +1,0 @@
-//! refused: Liquid Glass in the content layer
-fn bad() -> plasma.View { .Glass { items: [] } }

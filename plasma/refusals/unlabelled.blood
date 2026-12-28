@@ -1,2 +1,0 @@
-//! refused: a picture without saying what VoiceOver reads
-fn bad() -> plasma.View { .Image { symbol: .Trash, color: .Label } }

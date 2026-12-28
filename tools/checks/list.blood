@@ -1,0 +1,86 @@
+/// checks.toml: applications, their scenarios, and the use cases of each with the command that
+/// proves it. Only what running needs is read; other keys are allowed and passed over.
+namespace checks
+
+@derive(Eq, Show)
+pub struct Case { pub id: str, pub name: str, pub run: str = "", pub expect_output: str = "", pub expect_code: i64 = 0 }
+@derive(Eq, Show)
+pub struct Scenario { pub id: str, pub name: str, pub cases: Vec<Case> = [] }
+/// `on`: the system its tests need. `runner`: a command that prepares a place and runs
+/// `checks --here` there. `bench`: the file with its benchmarks and guardrails.
+@derive(Eq, Show)
+pub struct App { pub id: str, pub name: str, pub needs: Vec<str> = [], pub on: str = "", pub runner: str = "", pub bench: str = "", pub scenarios: Vec<Scenario> = [] }
+@derive(Eq, Show)
+pub struct List { pub apps: Vec<App> = [] }
+
+/// `app`, `app/scenario` or `app/scenario/case`, as indexes. A part not asked for is `.None`.
+@derive(Copy, Eq, Show)
+pub struct Spot { pub app: u64, pub scenario: Option<u64> = .None, pub case: Option<u64> = .None }
+
+fn strings(v: toml.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in v.get_array(key) ?? [] { if x is toml.Value.Str { v: s } { out.push(s.clone()) } }
+    out
+}
+
+pub fn List.parse(text: str) -> List fails { Invalid } {
+    let doc = toml.parse(text) catch { e => fail Invalid { at: "line ${e.line}", why: e.msg.clone() } }
+    let l = List {}
+    for a in doc.get_array("app") ?? [] {
+        let id = need(a, "id", "app")?
+        let app = App { name: need(a, "name", id)?, needs: strings(a, "needs"), on: a.get_str("on") ?? "", runner: a.get_str("runner") ?? "", bench: a.get_str("bench") ?? "", id }
+        for s in a.get_array("scenario") ?? [] {
+            let sid = need(s, "id", app.id)?
+            let one = Scenario { name: need(s, "name", sid)?, id: sid }
+            for k in s.get_array("case") ?? [] {
+                let kid = need(k, "id", one.id)?
+                only(k, ["id", "name", "run", "expect_output", "expect_code", "was"], kid)?
+                one.cases.push(Case { name: need(k, "name", kid)?, run: k.get_str("run") ?? "", expect_output: k.get_str("expect_output") ?? "", expect_code: k.get_int("expect_code") ?? 0, id: kid })
+            }
+            app.scenarios.push(one)
+        }
+        l.apps.push(app)
+    }
+    l
+}
+
+pub fn List.find(l: List, path: str) -> Spot fails { Invalid } {
+    let parts = path.split("/")
+    if parts.is_empty() || parts.len() > 3 { fail Invalid { at: path.clone(), why: "a path is app, app/scenario or app/scenario/case" } }
+    let a: Option<u64> = .None
+    for i in 0..l.apps.len() { if l.apps[i].id == parts[0] { a = .Some(i) } }
+    let app = a ?? fail Invalid { at: path.clone(), why: "there is no application `${parts[0]}`" }
+    if parts.len() == 1 { return Spot { app } }
+    let s: Option<u64> = .None
+    for i in 0..l.apps[app].scenarios.len() { if l.apps[app].scenarios[i].id == parts[1] { s = .Some(i) } }
+    let scenario = s ?? fail Invalid { at: path.clone(), why: "`${parts[0]}` has no scenario `${parts[1]}`" }
+    if parts.len() == 2 { return Spot { app, scenario: .Some(scenario) } }
+    let k: Option<u64> = .None
+    for i in 0..l.apps[app].scenarios[scenario].cases.len() { if l.apps[app].scenarios[scenario].cases[i].id == parts[2] { k = .Some(i) } }
+    Spot { app, scenario: .Some(scenario), case: .Some(k ?? fail Invalid { at: path.clone(), why: "`${parts[1]}` has no use case `${parts[2]}`" }) }
+}
+
+/// The application at `i` and everything it is built on, those first.
+pub fn List.order(l: List, i: u64) -> Vec<u64> fails { Invalid } requires i < l.apps.len() {
+    let out: Vec<u64> = []
+    visit(l, i, [], mut out)?
+    out
+}
+fn visit(l: List, i: u64, above: Vec<u64>, mut out: Vec<u64>) fails { Invalid } {
+    for a in above { if a == i { fail Invalid { at: l.apps[i].id.clone(), why: "depends on itself" } } }
+    for o in out { if o == i { return } }
+    let path = above.clone()
+    path.push(i)
+    for n in l.apps[i].needs {
+        let j: Option<u64> = .None
+        for x in 0..l.apps.len() { if l.apps[x].id == n { j = .Some(x) } }
+        visit(l, j ?? fail Invalid { at: l.apps[i].id.clone(), why: "needs `$n`, which isn't there" }, path, mut out)?
+    }
+    out.push(i)
+}
+
+test "a list reads, and paths find what is in it" {
+    let l = List.parse("[[app]]\nid = \"a\"\nname = \"A\"\nsymbol = \"leaf\"\nneeds = [\"b\"]\n[[app.scenario]]\nid = \"s\"\nname = \"S\"\n[[app.scenario.case]]\nid = \"k\"\nname = \"K\"\nrun = \"true\"\n[[app]]\nid = \"b\"\nname = \"B\"\n")?
+    assert l.find("a/s/k")?.case == .Some(0) && l.order(0)? == [1, 0]
+    assert (try l.find("a/x")).is_err()
+}

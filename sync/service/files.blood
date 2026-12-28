@@ -1,0 +1,86 @@
+/// A store of files beside the rows, for what is too big to sync: pictures and videos. Each team
+/// has a folder of its own, and a caller only ever reaches its own team's. A file comes in parts
+/// of at most a few megabytes, since no request may be bigger.
+///
+///   GET    /files/NAME          {"size":N,"parts":P}, or 404 while it isn't all there
+///   GET    /files/NAME/I        part I
+///   PUT    /files/NAME/I?of=P   part I of P
+///   DELETE /files/NAME
+namespace sync.service
+
+/// Letters, digits, `-`, `_` and one `.`: a name can never leave its folder.
+fn is_file_name(name: str) -> bool {
+    if name == "" || name.len() > 128 || name.starts_with(".") { return false }
+    let dots: u64 = 0
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b == 46 { dots += 1; continue }
+        if !(b >= 97 && b <= 122 || b >= 65 && b <= 90 || b >= 48 && b <= 57 || b == 45 || b == 95) { return false }
+    }
+    dots <= 1
+}
+
+fn bytes_answer(mut c: Client, body: Vec<u8>) {
+    c.tx.push_bytes("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: private, max-age=31536000, immutable\r\nContent-Length: ${body.len()}\r\n\r\n")
+    c.tx.push_bytes(body.view_of())
+}
+
+fn count_parts(folder: str, name: str) -> (u64, u64) needs { std.sys.Fs } {
+    let of = std.num.parse_u64(std.sys.Fs.read_text("$folder/$name.of") ?? "0") ?? 0
+    let (have, size): (u64, u64) = (0, 0)
+    for i in 0..of {
+        let part = std.sys.Fs.read("$folder/$name.$i") ?? break
+        have += 1
+        size += part.len()
+    }
+    (if have == of { of } else { 0 }, size)
+}
+
+fn Server.files(s: Server, mut c: Client, method: http.Method, rest: str, query: str, body: Vec<u8>, who: Caller) needs { std.sys.Fs } {
+    if s.settings.files == "" { refuse(mut c, 404, "this hub keeps no files"); return }
+    let team = who.claims.get_cloned("team") ?? ""
+    if !is_file_name(team) { refuse(mut c, 403, "the key says no team"); return }
+    let parts = rest.split("/")
+    if parts.is_empty() || parts.len() > 2 || !is_file_name(parts[0]) { refuse(mut c, 400, "no such file name"); return }
+    let name = parts[0].clone()
+    let folder = "${s.settings.files}/$team"
+    let part: Option<u64> = if parts.len() == 2 { .Some(std.num.parse_u64(parts[1]) catch { _ => { refuse(mut c, 400, "a part is a number"); return } }) } else { .None }
+    match method {
+        .Get => {
+            if part is .Some(i) {
+                let bytes = std.sys.Fs.read("$folder/$name.$i") catch { _ => { refuse(mut c, 404, "no such part"); return } }
+                bytes_answer(mut c, bytes)
+                return
+            }
+            let (of, size) = count_parts(folder, name)
+            if of == 0 { refuse(mut c, 404, "no such file") } else { answer(mut c, 200, "{\"size\":$size,\"parts\":$of}") }
+        }
+        .Put => {
+            let i = part ?? { refuse(mut c, 400, "send a file in parts: /files/NAME/I?of=P"); return }
+            let of: u64 = 0
+            for (k, v) in http.Form.parse(query) { if k == "of" { of = std.num.parse_u64(v) ?? 0 } }
+            if of == 0 || i >= of || of > 10000 { refuse(mut c, 400, "`of` says how many parts there are, and the part is one of them"); return }
+            std.sys.Fs.make_dir_all(folder) ?? ()
+            let ok = try {
+                std.sys.Fs.write("$folder/$name.$i.new", body)?
+                std.sys.Fs.rename("$folder/$name.$i.new", "$folder/$name.$i")?
+                std.sys.write_text("$folder/$name.of", "$of")?
+                true
+            } catch { _ => false }
+            if ok { answer(mut c, 200, "{}") } else { refuse(mut c, 500, "the file can't be kept") }
+        }
+        .Delete => {
+            let (of, _) = count_parts(folder, name)
+            let most = std.num.max(of, std.num.parse_u64(std.sys.Fs.read_text("$folder/$name.of") ?? "0") ?? 0)
+            for i in 0..most { std.sys.Fs.remove("$folder/$name.$i") ?? () }
+            std.sys.Fs.remove("$folder/$name.of") ?? ()
+            answer(mut c, 200, "{}")
+        }
+        _ => refuse(mut c, 405, "GET, PUT or DELETE")
+    }
+}
+
+test "a file's name can't climb out of its folder" {
+    assert is_file_name("ab12.png") && is_file_name("home") && is_file_name("a_b-c")
+    for x in ["", "..", "../x", "a/b", ".hidden", "a.b.c", "a b", "a%2f"] { assert !is_file_name(x) }
+}

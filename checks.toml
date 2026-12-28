@@ -1,5 +1,5 @@
-# The tests that CI and the bench scripts run, so nothing that works breaks. Garden shows catalog.toml, not this.
-# Written by `garden mcp`. Edits by hand are fine; comments aren't kept.
+# The tests that CI and the bench scripts run with `checks` (tools/checks), so nothing that works
+# breaks. Edited by hand; Garden itself doesn't read it.
 
 [[app]]
 id = "plasma"
@@ -7,7 +7,7 @@ name = "Plasma"
 about = "Native Mac and iPhone apps from one description of a screen, with Apple's guidelines enforced."
 symbol = "drop"
 on = "mac"
-bench = "plasma/garden.toml"
+bench = "garden/plasma-bench.toml"
 
 [[app.scenario]]
 id = "guidelines"
@@ -17,18 +17,18 @@ about = "What can be a type is refused by the compiler. The rest is checked on r
 [[app.scenario.case]]
 id = "refused"
 name = "Every rule refuses a program that breaks it"
-run = "sh plasma/refusals/check.sh"
+run = "sh target/plasma/refusals/check.sh"
 
 [[app.scenario.case]]
 id = "wording"
 name = "Titles, labels and groups are checked in tests"
-run = "blood test plasma"
+run = "cd target/plasma && blood test plasma"
 expect_output = "failed=0"
 
 [[app.scenario.case]]
 id = "layout"
 name = "Nothing is cut off or too small to tap, at any text size"
-run = "sh plasma/phone/photograph.sh target/phone/Garden.app com.joebad.garden target/shots"
+run = "sh garden/photograph.sh target/phone/Garden.app com.joebad.garden target/shots"
 expect_output = "0 problems"
 
 [[app.scenario.case]]
@@ -56,12 +56,12 @@ run = "plasma-window Garden open -n target/Garden.app; code=$?; pkill -x Garden;
 [[app.scenario.case]]
 id = "phone"
 name = "It runs on an iPhone"
-run = "test -s target/shots/garden-phone-light.png || sh plasma/phone/photograph.sh target/phone/Garden.app com.joebad.garden target/shots"
+run = "test -s target/shots/garden-phone-light.png || sh garden/photograph.sh target/phone/Garden.app com.joebad.garden target/shots"
 
 [[app.scenario.case]]
 id = "only-blood"
 name = "No Swift, Objective-C or C is involved"
-run = "find plasma garden -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.c' -o -name '*.h' | wc -l"
+run = "find target/plasma garden -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.c' -o -name '*.h' | wc -l"
 expect_output = "0"
 
 [[app.scenario.case]]
@@ -76,7 +76,7 @@ about = "What most apps need beyond text, bars, links and buttons."
 [[app.scenario.case]]
 id = "levels"
 name = "A sidebar shows three levels"
-run = "blood test garden.app"
+run = "blood test garden/app"
 expect_output = "failed=0"
 
 [[app.scenario.case]]
@@ -98,7 +98,7 @@ name = "A long list can be searched"
 [[app.scenario.case]]
 id = "tabs"
 name = "An app has main views: tabs on an iPhone, a switch on a Mac"
-run = "blood test garden.app"
+run = "blood test garden/app"
 expect_output = "failed=0"
 
 [[app.scenario]]
@@ -109,7 +109,7 @@ about = "From a push to an app on a device."
 [[app.scenario.case]]
 id = "phone-build"
 name = "It builds for a real iPhone"
-run = "sh plasma/phone/bundle.sh garden.phone garden_main Garden com.joebad.garden 0.0.0 1 device target/device target/icon.png catalog.toml"
+run = "sh target/plasma/phone/bundle.sh garden.phone garden_main Garden com.joebad.garden 0.0.0 1 device target/device target/icon.png catalog.toml"
 
 [[app.scenario.case]]
 id = "testflight-phone"
@@ -564,37 +564,25 @@ name = "It carries Garden's hub"
 about = "Sync, its Postgres and the backups are services of Marrow, in containers of Vessel's runtime."
 
 [[app.scenario.case]]
-id = "beside"
-name = "One file boots it in a container; it loses nothing, and devices follow it to a new address"
-run = "sh garden/e2e/marrow.sh"
-expect_output = "marrow: ok"
-
-[[app.scenario.case]]
 id = "vm"
-name = "The same file boots it in a virtual machine, with its own kernel and disk"
-run = "sh garden/e2e/marrow.sh vm"
-expect_output = "marrow: ok"
-
-[[app.scenario.case]]
-id = "worker"
-name = "The worker that runs a team's tests is a service too"
+name = "One file boots it in a virtual machine, with its own kernel and disk; hub-vm.yml runs this by hand"
 
 [[app]]
 id = "garden"
 name = "Garden"
-about = "Holds every application to its use cases and its limits, and is driven by agents."
+about = "Holds plans, gates and evidence. Agents do the work through MCP; Garden runs nothing."
 symbol = "leaf"
 needs = ["plasma", "sync"]
 
 [[app.scenario]]
 id = "agents"
 name = "Agents drive it"
-about = "Everything can be done over MCP."
+about = "Everything is done over MCP."
 
 [[app.scenario.case]]
-id = "build"
-name = "An agent builds a catalogue, tests it and finds it complete"
-run = "sh garden/e2e/check.sh build"
+id = "plan"
+name = "An agent plans an application and a ticket, and people see it"
+run = "sh garden/e2e/check.sh plan"
 
 [[app.scenario.case]]
 id = "refuse"
@@ -602,67 +590,100 @@ name = "A bad call is explained, and changes nothing"
 run = "sh garden/e2e/check.sh refuse"
 
 [[app.scenario.case]]
-id = "long"
-name = "A long run reports its progress and can be stopped"
-
-[[app.scenario.case]]
 id = "together"
 name = "Several agents work at once without losing anything"
 run = "sh garden/e2e/check.sh together"
 
+[[app.scenario.case]]
+id = "busy"
+name = "Agents write while others read, and nobody is turned away"
+run = "sh garden/e2e/check.sh busy"
+
+[[app.scenario.case]]
+id = "live"
+name = "While tests run, everybody sees which step they are at"
+run = "sh garden/e2e/check.sh live"
+
+[[app.scenario.case]]
+id = "update"
+name = "The Mac app replaces itself with a newer release, and with nothing else"
+run = "sh garden/e2e/check.sh update"
+
+[[app.scenario.case]]
+id = "locked"
+name = "A window is recorded while the screen is locked"
+run = "sh garden/e2e/check.sh locked"
+
+[[app.scenario.case]]
+id = "needs"
+name = "What an application needs is installed, and what can't be is said before a run starts"
+run = "sh garden/e2e/check.sh needs"
+
+[[app.scenario.case]]
+id = "wrong"
+name = "An agent in the wrong folder, or on an older branch, wipes no results"
+run = "sh garden/e2e/check.sh wrong"
+
+[[app.scenario.case]]
+id = "cloud"
+name = "A headless cloud agent joins its team from its environment"
+
 [[app.scenario]]
-id = "judge"
-name = "It tells finished from unfinished"
+id = "evidence"
+name = "It keeps what the tests saw"
 
 [[app.scenario.case]]
-id = "failing"
-name = "A failing test shows, and says why"
-run = "sh garden/e2e/check.sh failing"
-
-[[app.scenario.case]]
-id = "planned"
-name = "A missing test holds back everything built on it"
-run = "sh garden/e2e/check.sh planned"
-
-[[app.scenario.case]]
-id = "guardrail"
-name = "Slower than the rival isn't ready"
-run = "sh garden/e2e/check.sh guardrail"
-
-[[app.scenario.case]]
-id = "statistics"
-name = "Luck is told from a real difference"
-run = "blood test garden.core"
-expect_output = "failed=0"
-
-[[app.scenario.case]]
-id = "regression"
-name = "Slower than our own last release is caught"
-
-[[app.scenario]]
-id = "remember"
-name = "It remembers"
-
-[[app.scenario.case]]
-id = "history"
-name = "Runs are kept, and can be carried elsewhere"
-run = "sh garden/e2e/check.sh history"
+id = "record"
+name = "A Robot run is recorded at its commit, with its pictures, and a failure says why"
+run = "sh garden/e2e/check.sh evidence"
 
 [[app.scenario.case]]
 id = "rename"
-name = "Anything can be renamed, and keeps its history"
+name = "Anything can be renamed, and tests tagged with an old id still count"
 run = "sh garden/e2e/check.sh rename"
 
 [[app.scenario.case]]
-id = "team"
-name = "A team's Gardens share their runs, and a stranger sees nothing"
-run = "sh garden/e2e/hub.sh share"
-expect_output = "share: ok"
+id = "models"
+name = "Plans, evidence and queues hold together"
+run = "blood test garden/core"
+expect_output = "failed=0"
 
 [[app.scenario.case]]
-id = "source"
-name = "A renamed application's code still builds"
-run = "sh tools/rename.sh --check"
+id = "files"
+name = "Pictures and videos reach the team through the hub's store"
+
+[[app.scenario]]
+id = "gates"
+name = "Nothing is merged before its gates"
+
+[[app.scenario.case]]
+id = "newest"
+name = "Gates count only results from the pull request's newest commit"
+run = "sh garden/e2e/check.sh gates"
+
+[[app.scenario.case]]
+id = "number"
+name = "A benchmark is a gate with a number and a limit"
+run = "sh garden/e2e/check.sh number"
+
+[[app.scenario]]
+id = "queue"
+name = "Machines take turns"
+
+[[app.scenario.case]]
+id = "turns"
+name = "One version of an application runs at a time, and a turn ends with its agent"
+run = "sh garden/e2e/check.sh queue"
+
+[[app.scenario]]
+id = "team"
+name = "A team shares it"
+
+[[app.scenario.case]]
+id = "share"
+name = "A team's Gardens share what they know, and a stranger sees nothing"
+run = "sh garden/e2e/hub.sh share"
+expect_output = "share: ok"
 
 [[app.scenario.case]]
 id = "login"
@@ -671,20 +692,27 @@ run = "sh garden/e2e/login.sh"
 expect_output = "login: ok"
 
 [[app.scenario.case]]
-id = "google"
-name = "People sign in with Google"
-
-[[app.scenario.case]]
 id = "offline"
 name = "Nothing is lost while the hub is away or restarts"
 run = "sh garden/e2e/hub.sh offline"
 expect_output = "offline: ok"
 
 [[app.scenario.case]]
+id = "marrow"
+name = "One file boots the hub on Marrow; it loses nothing, and devices follow it to a new address"
+run = "sh garden/e2e/marrow.sh"
+expect_output = "marrow: ok"
+
+[[app.scenario.case]]
 id = "early"
 name = "The hub comes back after its machine restarts"
 run = "sh garden/e2e/hub.sh early"
 expect_output = "early: ok"
+
+[[app.scenario.case]]
+id = "source"
+name = "A renamed application's code still builds"
+run = "sh tools/rename.sh --check"
 
 [[app.scenario]]
 id = "apps"
@@ -693,52 +721,13 @@ name = "People can see it"
 [[app.scenario.case]]
 id = "screens"
 name = "Every screen follows the guidelines"
-run = "blood test garden.app"
+run = "blood test garden/app"
 expect_output = "failed=0"
 
 [[app.scenario.case]]
 id = "mac"
-name = "The Mac app shows three levels"
+name = "The Mac app shows Apps and Track, with each test's pictures and video"
 
 [[app.scenario.case]]
 id = "phone"
-name = "The iPhone app shows the team's newest runs"
-
-[[app.scenario.case]]
-id = "alert"
-name = "A phone hears when something breaks"
-
-[[app.scenario.case]]
-id = "ask"
-name = "Tests asked for in the app are run once"
-run = "sh garden/e2e/check.sh ask"
-
-[[app.scenario.case]]
-id = "ask-far"
-name = "A test asked for on one device runs on another"
-run = "sh garden/e2e/hub.sh ask"
-expect_output = "ask: ok"
-
-[[app.scenario]]
-id = "tickets"
-name = "Nothing is merged before its gates"
-about = "A ticket holds use cases. Garden works out every gate itself."
-
-[[app.scenario.case]]
-id = "gates"
-name = "A ticket is ready only after the last gate"
-run = "sh garden/e2e/check.sh ticket"
-
-[[app.scenario.case]]
-id = "own"
-name = "An application can have gates of its own"
-run = "sh garden/e2e/check.sh gates"
-
-[[app.scenario.case]]
-id = "refuse"
-name = "A ticket can't hold what isn't there"
-run = "sh garden/e2e/check.sh ticket-refuse"
-
-[[app.scenario.case]]
-id = "block"
-name = "GitHub refuses to merge a pull request whose ticket isn't ready"
+name = "The iPhone app shows the team's newest results"

@@ -6,7 +6,7 @@ name = "Plasma"
 about = "Native Mac and iPhone apps from one description of a screen, with Apple's guidelines enforced."
 symbol = "drop"
 on = "mac"
-bench = "plasma/garden.toml"
+bench = "garden/plasma-bench.toml"
 
 [[app.scenario]]
 id = "production"
@@ -16,7 +16,7 @@ about = "Anyone can build an app with it, ship it to the App Store, and find out
 [[app.scenario.case]]
 id = "refused"
 name = "Breaking one of Apple's guidelines doesn't compile"
-run = "sh plasma/refusals/check.sh"
+run = "sh target/plasma/refusals/check.sh"
 
 [[app.scenario.case]]
 id = "mac"
@@ -26,7 +26,7 @@ run = "plasma-window Garden open -n target/Garden.app; code=$?; pkill -x Garden;
 [[app.scenario.case]]
 id = "phone"
 name = "The same app runs on an iPhone"
-run = "sh plasma/phone/photograph.sh target/phone/Garden.app com.joebad.garden target/shots"
+run = "sh garden/photograph.sh target/phone/Garden.app com.joebad.garden target/shots"
 expect_output = "0 problems"
 
 [[app.scenario.case]]
