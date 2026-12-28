@@ -603,6 +603,11 @@ name = "Several agents work at once without losing anything"
 run = "sh garden/e2e/check.sh together"
 
 [[app.scenario.case]]
+id = "wrong"
+name = "An agent in the wrong folder, or on an older branch, wipes no results"
+run = "sh garden/e2e/check.sh wrong"
+
+[[app.scenario.case]]
 id = "cloud"
 name = "A headless cloud agent joins its team from its environment"
 
