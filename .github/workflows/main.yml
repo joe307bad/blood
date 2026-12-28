@@ -1,12 +1,13 @@
 # What a merge to main starts: the checks once and, if the apps changed since the last release, a
-# new one: v0.0.N on GitHub with the Mac app, and build N of both apps on TestFlight. Nothing else runs here; benchmarks and photographs belong to pull requests.
+# new one: v0.0.N on GitHub with the Mac app. TestFlight's builds come from somebody's own Mac, with
+# tools/release.sh. Nothing else runs here; benchmarks and photographs belong to pull requests.
 name: main
 on:
   push:
     branches: [main]
     paths-ignore: ["**/*.md", "site/**", "docs/shots/**"]
   workflow_dispatch:
-# Uploads are never cut short. While one runs, only the newest merge waits its turn.
+# Releases are never cut short. While one runs, only the newest merge waits its turn.
 concurrency: { group: main, cancel-in-progress: false }
 permissions: { contents: read }
 
@@ -18,67 +19,48 @@ jobs:
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    outputs: { upload: "${{ steps.look.outputs.upload }}", number: "${{ steps.look.outputs.number }}", last: "${{ steps.look.outputs.last }}" }
+    outputs: { release: "${{ steps.look.outputs.release }}", number: "${{ steps.look.outputs.number }}", last: "${{ steps.look.outputs.last }}" }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - id: look
-        env:
-          HAVE: ${{ secrets.ASC_KEY_P8 != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.APPLE_TEAM_ID != '' }}
         run: |
-          last=$(git tag -l 'v0.0.*' --sort=-v:refname | head -1); upload=yes
+          last=$(git tag -l 'v0.0.*' --sort=-v:refname | head -1); release=yes
           if [ -n "$last" ]; then
-            git diff --name-only "$last" "$GITHUB_SHA" | grep -E '^(garden/(app|cli|core|icon|mac|phone|records|team)|docs/records|sync/(client|core|local))/|^garden/names\.sh$|^catalog\.toml$|^package\.lock$|^\.github/blood\.sh$' || upload=no
+            git diff --name-only "$last" "$GITHUB_SHA" | grep -E '^(garden/(app|cli|core|icon|mac|phone|records|team)|docs/records|sync/(client|core|local))/|^garden/names\.sh$|^catalog\.toml$|^package\.lock$|^\.github/blood\.sh$' || release=no
           fi
-          if [ $upload = yes ] && [ "$HAVE" != true ]; then upload=no; echo "::warning::Not uploading: a signing secret is missing. See garden/README.md."; fi
-          number=${last#v0.0.}; echo "upload=$upload" >> "$GITHUB_OUTPUT"; echo "number=$((${number:-0} + 1))" >> "$GITHUB_OUTPUT"; echo "last=$last" >> "$GITHUB_OUTPUT"
+          number=${last#v0.0.}; echo "release=$release" >> "$GITHUB_OUTPUT"; echo "number=$((${number:-0} + 1))" >> "$GITHUB_OUTPUT"; echo "last=$last" >> "$GITHUB_OUTPUT"
 
-  testflight:
+  release:
     needs: [check, plan]
-    if: needs.plan.outputs.upload == 'yes'
+    if: needs.plan.outputs.release == 'yes'
     runs-on: macos-26
     timeout-minutes: 40
     permissions: { contents: write }
     env:
       TAG: v0.0.${{ needs.plan.outputs.number }}
       APP_VERSION: 0.0.${{ needs.plan.outputs.number }}
-      # Apple takes each number once, so repeating a failed run adds to it.
-      BUILD: ${{ needs.plan.outputs.number }}${{ github.run_attempt > 1 && format('.{0}', github.run_attempt) || '' }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       APP_ID: ${{ vars.GARDEN_BUNDLE_ID || 'com.joebad.garden' }}
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - name: Install the pinned Blood release
         run: sh .github/blood.sh
-      - name: Build for iPhone and Mac
+      - name: Build the Mac app, with its updater
         run: |
-          . garden/names.sh; blood pkg fetch && mkdir -p target/phone target/mac && sh garden/plasma.sh
+          . garden/names.sh; blood pkg fetch && mkdir -p target/mac && sh garden/plasma.sh
           blood build garden.icon.main -o target/icon && target/icon target/icon.png
           blood build garden.mac.main -o target/garden-mac
           blood build garden.cli.main -o target/garden
-          sh target/plasma/phone/bundle.sh garden.phone garden_main "$APP_NAME" "$APP_ID" "$APP_VERSION" "$BUILD" device target/phone target/icon.png $APP_FILES
-          sh target/plasma/mac/bundle.sh target/garden-mac "$APP_NAME" "$APP_ID" "$APP_VERSION" "$BUILD" .garden target/mac target/icon.png $APP_FILES
-      - name: Release on GitHub, then upload to TestFlight
-        env: { ASC_KEY_P8: "${{ secrets.ASC_KEY_P8 }}", GH_TOKEN: "${{ github.token }}", LAST: "${{ needs.plan.outputs.last }}" }
+          sh target/plasma/mac/bundle.sh target/garden-mac "$APP_NAME" "$APP_ID" "$APP_VERSION" "${{ needs.plan.outputs.number }}" .garden target/mac target/icon.png $APP_FILES
+          sh garden/mac/updater.sh "target/mac/$APP_NAME.app" target/garden
+      - name: Release on GitHub
+        env: { GH_TOKEN: "${{ github.token }}", LAST: "${{ needs.plan.outputs.last }}" }
         run: |
           . garden/names.sh
-          # Only the key is private: Apple refuses an app whose files not everyone can read.
-          export ASC_KEY_FILE="$RUNNER_TEMP/key.p8"; (umask 077; printf '%s\n' "$ASC_KEY_P8" > "$ASC_KEY_FILE"); unset ASC_KEY_P8
-          trap 'rm -f "$ASC_KEY_FILE"' EXIT
-          failed=
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            notes="$RUNNER_TEMP/notes.md" zip="$RUNNER_TEMP/$APP_NAME-$APP_VERSION-mac.zip"
-            { echo "## What's new"; echo; git log --no-merges --format='- %s' "${LAST:+$LAST..}$GITHUB_SHA" | sed 's/ \[skip ci\]$//'; } > "$notes"
-            # TestFlight updates its own app; the one on GitHub updates itself.
-            mkdir -p target/release; ditto "target/mac/$APP_NAME.app" "target/release/$APP_NAME.app"
-            sh garden/mac/updater.sh "target/release/$APP_NAME.app" target/garden
-            sh target/plasma/mac/release.sh "target/release/$APP_NAME.app" "$APP_ID" "$zip" "$notes"
-            # GitHub refuses this when main has moved on and changed a workflow since. TestFlight
-            # needn't wait for that; the next merge makes the release.
-            gh release create "$TAG" "$zip" --target "$GITHUB_SHA" --title "$APP_NAME $APP_VERSION" --notes-file "$notes" || failed=" release"
-          fi
-          for kind in phone mac; do sh target/plasma/tools/testflight.sh "target/$kind/$APP_NAME.app" "$APP_ID" || failed="$failed $kind"; done
-          [ -z "$failed" ] || { echo "::error::Failed:$failed"; exit 1; }
+          # Somebody may have released it from their own Mac meanwhile, with tools/release.sh.
+          if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi
+          notes="$RUNNER_TEMP/notes.md" zip="$RUNNER_TEMP/$APP_NAME-$APP_VERSION-mac.zip"
+          { echo "## What's new"; echo; git log --no-merges --format='- %s' "${LAST:+$LAST..}$GITHUB_SHA" | sed 's/ \[skip ci\]$//'; } > "$notes"
+          sh target/plasma/mac/release.sh "target/mac/$APP_NAME.app" "$APP_ID" "$zip" "$notes"
+          gh release create "$TAG" "$zip" --target "$GITHUB_SHA" --title "$APP_NAME $APP_VERSION" --notes-file "$notes"
