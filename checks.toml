@@ -17,12 +17,12 @@ about = "What can be a type is refused by the compiler. The rest is checked on r
 [[app.scenario.case]]
 id = "refused"
 name = "Every rule refuses a program that breaks it"
-run = "sh plasma/refusals/check.sh"
+run = "sh target/plasma/refusals/check.sh"
 
 [[app.scenario.case]]
 id = "wording"
 name = "Titles, labels and groups are checked in tests"
-run = "blood test plasma"
+run = "cd target/plasma && blood test plasma"
 expect_output = "failed=0"
 
 [[app.scenario.case]]
@@ -61,7 +61,7 @@ run = "test -s target/shots/garden-phone-light.png || sh garden/photograph.sh ta
 [[app.scenario.case]]
 id = "only-blood"
 name = "No Swift, Objective-C or C is involved"
-run = "find plasma garden -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.c' -o -name '*.h' | wc -l"
+run = "find target/plasma garden -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.c' -o -name '*.h' | wc -l"
 expect_output = "0"
 
 [[app.scenario.case]]
@@ -109,7 +109,7 @@ about = "From a push to an app on a device."
 [[app.scenario.case]]
 id = "phone-build"
 name = "It builds for a real iPhone"
-run = "sh plasma/phone/bundle.sh garden.phone garden_main Garden com.joebad.garden 0.0.0 1 device target/device target/icon.png catalog.toml"
+run = "sh target/plasma/phone/bundle.sh garden.phone garden_main Garden com.joebad.garden 0.0.0 1 device target/device target/icon.png catalog.toml"
 
 [[app.scenario.case]]
 id = "testflight-phone"

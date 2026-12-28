@@ -16,7 +16,7 @@ about = "Anyone can build an app with it, ship it to the App Store, and find out
 [[app.scenario.case]]
 id = "refused"
 name = "Breaking one of Apple's guidelines doesn't compile"
-run = "sh plasma/refusals/check.sh"
+run = "sh target/plasma/refusals/check.sh"
 
 [[app.scenario.case]]
 id = "mac"

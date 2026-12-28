@@ -3,7 +3,7 @@
 name: mac
 on:
   pull_request:
-    paths: ["plasma", ".gitmodules", "garden/**", "tools/checks/**", "catalog.toml", "checks.toml", "workspace.blood", ".github/blood.sh", ".github/workflows/mac.yml"]
+    paths: ["package.lock", "garden/**", "tools/checks/**", "catalog.toml", "checks.toml", "workspace.blood", ".github/blood.sh", ".github/workflows/mac.yml"]
   workflow_dispatch:
     inputs: { only: { description: "team: only the apps in a team, and where the Mac app's memory goes", default: "" } }
 concurrency: { group: "mac-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }
@@ -15,7 +15,6 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
-        with: { submodules: true }
       - name: Install the pinned Blood release
         run: sh .github/blood.sh
       - name: Build
@@ -26,10 +25,10 @@ jobs:
           blood build garden.cli.main -o target/bin/garden
           blood build checks.main -o target/bin/checks
           blood build sync.service.main -o target/bin/sync-service
-          blood build plasma.window.main -o target/bin/plasma-window
+          sh garden/plasma.sh # Plasma's scripts, at the commit package.lock pins, and target/bin/plasma-window
           blood build garden.icon.main -o target/icon && target/icon target/icon.png
-          sh plasma/mac/bundle.sh target/garden-mac "$APP_NAME" "$APP_ID" "$APP_VERSION" 1 .garden target target/icon.png $APP_FILES
-          sh plasma/phone/bundle.sh garden.phone garden_main "$APP_NAME" "$APP_ID" "$APP_VERSION" 1 sim target/phone target/icon.png $APP_FILES
+          sh target/plasma/mac/bundle.sh target/garden-mac "$APP_NAME" "$APP_ID" "$APP_VERSION" 1 .garden target target/icon.png $APP_FILES
+          sh target/plasma/phone/bundle.sh garden.phone garden_main "$APP_NAME" "$APP_ID" "$APP_VERSION" 1 sim target/phone target/icon.png $APP_FILES
           echo "$PWD/target/bin" >> "$GITHUB_PATH"
       - name: Photograph the Mac app
         if: inputs.only != 'team'

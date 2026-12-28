@@ -4,7 +4,7 @@ Building native Apple apps and rethinking containers from the ground up in [Bloo
 
 | Order | Code name | What it is | Folder |
 |---|---|---|---|
-| 1 | **Plasma** | A Blood package for native iOS and macOS apps with Liquid Glass, where Apple's Human Interface Guidelines are enforced by the compiler | [joe307bad/plasma](https://github.com/joe307bad/plasma), the `plasma/` submodule |
+| 1 | **Plasma** | A Blood package for native iOS and macOS apps with Liquid Glass, where Apple's Human Interface Guidelines are enforced by the compiler | [joe307bad/plasma](https://github.com/joe307bad/plasma), fetched as a package |
 | 2 | **Garden** | Our software factory: a native Mac and iOS app, built with Plasma, that holds plans, gates and evidence while agents build and test, with a video and screenshots of every Robot test | [`garden/`](garden/README.md) |
 | 3 | **Sync** | A Blood port of PowerSync: offline-first sync between local SQLite databases and a shared Postgres. Garden uses it to sync a team of instances | [`sync/`](sync/README.md) |
 | 4 | **Vessel** | Docker, rewritten in Blood | [`vessel/`](vessel/README.md) |
