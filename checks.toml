@@ -564,16 +564,8 @@ name = "It carries Garden's hub"
 about = "Sync, its Postgres and the backups are services of Marrow, in containers of Vessel's runtime."
 
 [[app.scenario.case]]
-id = "beside"
-name = "One file boots it in a container; it loses nothing, and devices follow it to a new address"
-run = "sh garden/e2e/marrow.sh"
-expect_output = "marrow: ok"
-
-[[app.scenario.case]]
 id = "vm"
-name = "The same file boots it in a virtual machine, with its own kernel and disk"
-run = "sh garden/e2e/marrow.sh vm"
-expect_output = "marrow: ok"
+name = "One file boots it in a virtual machine, with its own kernel and disk; hub-vm.yml runs this by hand"
 
 [[app]]
 id = "garden"
@@ -606,6 +598,11 @@ run = "sh garden/e2e/check.sh together"
 id = "busy"
 name = "Agents write while others read, and nobody is turned away"
 run = "sh garden/e2e/check.sh busy"
+
+[[app.scenario.case]]
+id = "live"
+name = "While tests run, everybody sees which step they are at"
+run = "sh garden/e2e/check.sh live"
 
 [[app.scenario.case]]
 id = "locked"
@@ -694,6 +691,12 @@ id = "offline"
 name = "Nothing is lost while the hub is away or restarts"
 run = "sh garden/e2e/hub.sh offline"
 expect_output = "offline: ok"
+
+[[app.scenario.case]]
+id = "marrow"
+name = "One file boots the hub on Marrow; it loses nothing, and devices follow it to a new address"
+run = "sh garden/e2e/marrow.sh"
+expect_output = "marrow: ok"
 
 [[app.scenario.case]]
 id = "early"
