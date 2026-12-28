@@ -59,7 +59,7 @@ fn number(v: toml.Value, key: str) -> Option<f64> {
 pub fn Limits.parse(who: str, text: str) -> Limits fails { Invalid } {
     let doc = toml.parse(text) catch { e => fail Invalid { at: "line ${e.line}", why: e.msg.clone() } }
     // `[app]` and `[[scenario]]` are Garden's: what the application is and what it must do.
-    only(doc, ["benchmark", "guardrail", "app", "scenario"], "garden.toml")?
+    only(doc, ["benchmark", "guardrail", "app", "need", "scenario"], "garden.toml")?
     let p = Limits {}
     for b in doc.get_array("benchmark") ?? [] {
         let name = need(b, "name", "benchmark")?

@@ -603,6 +603,16 @@ name = "Several agents work at once without losing anything"
 run = "sh garden/e2e/check.sh together"
 
 [[app.scenario.case]]
+id = "busy"
+name = "Agents write while others read, and nobody is turned away"
+run = "sh garden/e2e/check.sh busy"
+
+[[app.scenario.case]]
+id = "needs"
+name = "What an application needs is installed, and what can't be is said before a run starts"
+run = "sh garden/e2e/check.sh needs"
+
+[[app.scenario.case]]
 id = "wrong"
 name = "An agent in the wrong folder, or on an older branch, wipes no results"
 run = "sh garden/e2e/check.sh wrong"
