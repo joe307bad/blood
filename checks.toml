@@ -608,6 +608,11 @@ name = "Agents write while others read, and nobody is turned away"
 run = "sh garden/e2e/check.sh busy"
 
 [[app.scenario.case]]
+id = "locked"
+name = "A window is recorded while the screen is locked"
+run = "sh garden/e2e/check.sh locked"
+
+[[app.scenario.case]]
 id = "needs"
 name = "What an application needs is installed, and what can't be is said before a run starts"
 run = "sh garden/e2e/check.sh needs"
