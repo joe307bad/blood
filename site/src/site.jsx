@@ -3,46 +3,30 @@ import { folders, packages } from './api.js'
 import { groups } from './nav.js'
 import { Bars, Finished, Note, Reference, Shot } from './parts.jsx'
 
-// With ONLY=plasma the site is that product's docs alone, at the root, for a domain of its own. Links
-// to anything else lead to its source on GitHub.
-const only = process.env.ONLY
-const source = 'https://github.com/joe307bad/blood'
-const brand = only ? groups.flatMap((g) => g.sections).find(([folder]) => folder === only)[1] : 'blood'
-const shown = only ? groups.map((g) => ({ ...g, sections: g.sections.filter(([folder]) => folder === only) })).filter((g) => g.sections.length) : groups
-function moved(path) {
-  if (!only || !path.startsWith('/') || path.startsWith('/shots/')) return path
-  const [, folder, rest = ''] = path.match(/^\/docs\/([^/#]+)\/?(.*)$/) ?? []
-  if (folder === only) return `/${rest}`
-  if (!folder) return source
-  const [page, id] = rest.split('#')
-  if (page.startsWith('reference/')) return `${source}/tree/main/${folder}`
-  return `${source}/blob/main/site/docs/${folder}/${page.replace(/\/$/, '') || 'index'}.mdx${id ? `#${id}` : ''}`
-}
 const components = { Bars, Finished, Note, Shot }
 const guides = Object.entries(import.meta.glob('../docs/**/*.mdx', { eager: true })).map(([file, m]) => {
   const [, folder, name] = file.match(/docs\/([^/]+)\/([^/]+)\.mdx$/)
-  return { ...m.frontmatter, Body: m.default, folder, path: moved(`/docs/${folder}/${name === 'index' ? '' : `${name}/`}`), order: name === 'index' ? 0 : m.frontmatter.order }
+  return { ...m.frontmatter, Body: m.default, folder, path: `/docs/${folder}/${name === 'index' ? '' : `${name}/`}`, order: name === 'index' ? 0 : m.frontmatter.order }
 })
 const posts = Object.entries(import.meta.glob('../content/blog/*.mdx', { eager: true }))
   .map(([file, m]) => ({ ...m.frontmatter, Body: m.default, path: `/blog/${file.match(/([^/]+)\.mdx$/)[1]}/` }))
   .sort((a, b) => b.date.localeCompare(a.date))
 
-const sections = shown.flatMap((g) => g.sections.map(([folder, title]) => ({
+const sections = groups.flatMap((g) => g.sections.map(([folder, title]) => ({
   group: g.title, folder, title,
   guides: guides.filter((p) => p.folder === folder).sort((a, b) => a.order - b.order),
   reference: packages.filter((p) => p.folder === folder).map((p) => ({
-    title: p.name, folder, reference: true, path: moved(`/docs/${folder}/reference/${p.name.replaceAll('.', '-')}/`),
+    title: p.name, folder, reference: true, path: `/docs/${folder}/reference/${p.name.replaceAll('.', '-')}/`,
     description: p.about || `The ${p.name} package.`, Body: () => <Reference of={p} />,
   })),
 })))
-if (!only) for (const f of folders) if (!sections.some((s) => s.folder === f && s.guides.length)) throw new Error(`${f}/ has no documentation: write site/docs/${f}/index.mdx`)
-if (!only) for (const g of guides) if (!sections.some((s) => s.folder === g.folder)) throw new Error(`docs/${g.folder} isn't in src/nav.js`)
+for (const f of folders) if (!sections.some((s) => s.folder === f && s.guides.length)) throw new Error(`${f}/ has no documentation: write site/docs/${f}/index.mdx`)
+for (const g of guides) if (!sections.some((s) => s.folder === g.folder)) throw new Error(`docs/${g.folder} isn't in src/nav.js`)
 const docs = sections.flatMap((s) => [...s.guides, ...s.reference].map((p) => ({ ...p, kind: 'docs', section: s })))
 
-const all = docs.map((p) => ({ ...p, label: only ? 'Docs' : `Docs / ${p.section.title}` }))
-export const pages = only ? all : [
+export const pages = [
   { path: '/', kind: 'home', title: 'Blood, from the button to the boot', description: 'Native Mac and iPhone apps, a sync engine, a container runtime and an operating system, written in one language and measured against what they would replace.' },
-  ...all,
+  ...docs.map((p) => ({ ...p, label: `Docs / ${p.section.title}` })),
   { path: '/blog/', kind: 'blog', title: 'Blog', description: 'What we built, how fast it is, and what is still missing.', label: 'Blog' },
   ...posts.map((p) => ({ ...p, kind: 'post', label: 'Blog' })),
 ]
@@ -57,8 +41,9 @@ function Header({ kind }) {
     <header className="sticky top-0 z-20 border-b border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950">
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:bg-white focus:px-3 focus:py-1 dark:focus:bg-neutral-950">Skip to content</a>
       <nav aria-label="Site" className="mx-auto flex h-14 max-w-7xl items-center gap-6 px-5 text-sm">
-        <a href="/" className={`mr-auto flex items-center gap-2 text-base font-bold tracking-tight ${focus}`}><span aria-hidden className="size-3 rounded-full rounded-tl-none bg-red-700 rotate-45 dark:bg-red-500" />{brand}</a>
-        {only ? link(source, 'GitHub') : <>{link('/docs/start/', 'Docs', kind === 'docs')}{link('/blog/', 'Blog', kind === 'blog' || kind === 'post')}</>}
+        <a href="/" className={`mr-auto flex items-center gap-2 text-base font-bold tracking-tight ${focus}`}><span aria-hidden className="size-3 rounded-full rounded-tl-none bg-red-700 rotate-45 dark:bg-red-500" />blood</a>
+        {link('/docs/start/', 'Docs', kind === 'docs')}
+        {link('/blog/', 'Blog', kind === 'blog' || kind === 'post')}
       </nav>
     </header>
   )
@@ -83,9 +68,9 @@ function Tree({ page, headings }) {
       </li>
     )
   }
-  return shown.map((g) => (
+  return groups.map((g) => (
     <div key={g.title} className="mb-6">
-      {!only && <h2 className="mb-1 text-xs font-semibold text-neutral-500 dark:text-neutral-400">{g.title}</h2>}
+      <h2 className="mb-1 text-xs font-semibold text-neutral-500 dark:text-neutral-400">{g.title}</h2>
       {sections.filter((s) => s.group === g.title).map((s) => (
         <details key={s.folder} open={s.folder === page.folder} className="group/section">
           <summary className={`flex cursor-pointer list-none items-center justify-between py-1.5 text-sm font-medium ${focus}`}>{s.title}<Arrow /></summary>
@@ -119,7 +104,7 @@ function Docs({ page, body, headings }) {
         <div className="hidden lg:block"><Tree page={page} headings={headings} /></div>
       </nav>
       <main id="main" className="max-w-3xl py-8 lg:py-10">
-        {(!only || page.reference) && <p className="text-sm text-neutral-500 dark:text-neutral-400">{page.section.title}{page.reference && ' / Reference'}</p>}
+        <p className="text-sm text-neutral-500 dark:text-neutral-400">{page.section.title}{page.reference && ' / Reference'}</p>
         <h1 className={`mt-1 text-3xl font-bold tracking-tight ${page.reference ? 'font-mono' : ''}`}>{page.title}</h1>
         {!page.reference && <p className="mt-3 text-lg text-neutral-600 dark:text-neutral-400">{page.description}</p>}
         <div className={`mt-8 ${prose}`} dangerouslySetInnerHTML={{ __html: body }} />
@@ -163,21 +148,14 @@ const Post = ({ page, body }) => (
   </main>
 )
 
-const Lost = ({ page }) => (
-  <main id="main" className="mx-auto max-w-2xl px-5 py-16">
-    <h1 className="text-3xl font-bold tracking-tight">{page.title}</h1>
-    <p className="mt-4"><a className={`underline underline-offset-4 ${focus}`} href="/">Go to the first page</a></p>
-  </main>
-)
-
 /// A whole page. `assets` is what goes in the head; `url` turns a path into an absolute address.
 export function render(page, { assets, url }) {
-  const body = page.Body ? renderToStaticMarkup(<page.Body components={components} />).replace(/ href="(\/[^"]*)"/g, (_, to) => ` href="${moved(to)}"`) : ''
+  const body = page.Body ? renderToStaticMarkup(<page.Body components={components} />) : ''
   const headings = [...body.matchAll(/<h([23]) id="([^"]+)"[^>]*>(.*?)<\/h\1>/gs)]
     .map(([, level, id, html]) => ({ level: Number(level), id, html: html.replace(/<(?!\/?code)[^>]+>/g, '') }))
     .filter((h) => !page.reference || h.level === 2)
-  const View = { lost: Lost, home: Home, docs: Docs, blog: Blog, post: Post }[page.kind]
-  const title = page.kind === 'home' ? page.title : `${page.order === 0 || page.reference ? `${page.title} documentation` : page.title}${only && page.order === 0 ? '' : ` | ${brand}`}`
+  const View = { home: Home, docs: Docs, blog: Blog, post: Post }[page.kind]
+  const title = page.kind === 'home' ? page.title : `${page.order === 0 || page.reference ? `${page.title} documentation` : page.title} | blood`
   const image = url(card(page))
   const html = renderToStaticMarkup(
     <html lang="en">
@@ -189,7 +167,7 @@ export function render(page, { assets, url }) {
         <meta name="description" content={page.description} />
         <link rel="canonical" href={url(page.path)} />
         <link rel="icon" href="/shots/icon.png" />
-        <meta property="og:site_name" content={brand} />
+        <meta property="og:site_name" content="blood" />
         <meta property="og:type" content={page.kind === 'post' ? 'article' : 'website'} />
         <meta property="og:title" content={page.title} />
         <meta property="og:description" content={page.description} />

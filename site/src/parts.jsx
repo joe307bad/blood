@@ -7,7 +7,7 @@ import own from '../../.garden/garden.toml?raw'
 const { app: garden, scenario } = parse(own)
 const robot = Object.values(import.meta.glob('../../.garden/tests/*.robot', { eager: true, query: '?raw', import: 'default' })).join('\n')
 const tested = (s, c) => robot.split(/\s+/).includes(`case:${garden.id}/${s.id}/${c.id}`)
-const catalog = [...parse(file).app, { ...garden, needs: ['plasma', 'sync'], scenario: scenario.map((s) => ({ ...s, case: (s.case ?? []).map((c) => ({ ...c, run: tested(s, c) })) })) }]
+const catalog = [...parse(file).app, { ...garden, needs: ['sync'], scenario: scenario.map((s) => ({ ...s, case: (s.case ?? []).map((c) => ({ ...c, run: tested(s, c) })) })) }]
 const runs = Object.values(import.meta.glob('../../docs/records/*-cases.json', { eager: true, import: 'default' }))
 const results = new Map(runs.flatMap((r) => r.scenarios.map((c) => [c.at, c.passed])))
 const looks = { passes: ['✓', 'text-green-700 dark:text-green-400'], fails: ['✗', 'text-red-700 dark:text-red-400'], untested: ['○', 'text-neutral-500'], planned: ['–', 'text-neutral-500'] }

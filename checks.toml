@@ -2,28 +2,18 @@
 # breaks. Edited by hand; Garden itself doesn't read it.
 
 [[app]]
-id = "plasma"
-name = "Plasma"
-about = "Native Mac and iPhone apps from one description of a screen, with Apple's guidelines enforced."
-symbol = "drop"
+id = "apps"
+name = "Garden's apps"
+about = "Garden on a Mac and on an iPhone, tested on a real Mac."
+symbol = "leaf"
+needs = ["sync"]
 on = "mac"
-bench = "garden/plasma-bench.toml"
+bench = "garden/apps-bench.toml"
 
 [[app.scenario]]
-id = "guidelines"
-name = "Breaking a guideline is hard"
-about = "What can be a type is refused by the compiler. The rest is checked on real screens."
-
-[[app.scenario.case]]
-id = "refused"
-name = "Every rule refuses a program that breaks it"
-run = "sh target/plasma/refusals/check.sh"
-
-[[app.scenario.case]]
-id = "wording"
-name = "Titles, labels and groups are checked in tests"
-run = "cd target/plasma && blood test plasma"
-expect_output = "failed=0"
+id = "screens"
+name = "Every screen can be used"
+about = "Checked on real screens."
 
 [[app.scenario.case]]
 id = "layout"
@@ -43,6 +33,18 @@ name = "VoiceOver reads a whole screen in order"
 id = "keyboard"
 name = "Everything on a Mac can be reached from the keyboard"
 
+[[app.scenario.case]]
+id = "levels"
+name = "A sidebar shows three levels"
+run = "blood test garden/app"
+expect_output = "failed=0"
+
+[[app.scenario.case]]
+id = "tabs"
+name = "An app has main views: tabs on an iPhone, a switch on a Mac"
+run = "blood test garden/app"
+expect_output = "failed=0"
+
 [[app.scenario]]
 id = "two-systems"
 name = "One description, two systems"
@@ -61,7 +63,7 @@ run = "robot --outputdir target/robot --include case:garden/apps/screens .garden
 [[app.scenario.case]]
 id = "only-blood"
 name = "No Swift, Objective-C or C is involved"
-run = "find target/plasma garden -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.c' -o -name '*.h' | wc -l"
+run = "find garden -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.c' -o -name '*.h' | wc -l"
 expect_output = "0"
 
 [[app.scenario.case]]
@@ -69,42 +71,9 @@ id = "ipad"
 name = "It fills an iPad with a sidebar"
 
 [[app.scenario]]
-id = "controls"
-name = "Enough controls for a real app"
-about = "What most apps need beyond text, bars, links and buttons."
-
-[[app.scenario.case]]
-id = "levels"
-name = "A sidebar shows three levels"
-run = "blood test garden/app"
-expect_output = "failed=0"
-
-[[app.scenario.case]]
-id = "fields"
-name = "Text can be typed and edited"
-
-[[app.scenario.case]]
-id = "ask"
-name = "An iPhone asks before something is destroyed"
-
-[[app.scenario.case]]
-id = "sheets"
-name = "A sheet collects a few answers"
-
-[[app.scenario.case]]
-id = "search"
-name = "A long list can be searched"
-
-[[app.scenario.case]]
-id = "tabs"
-name = "An app has main views: tabs on an iPhone, a switch on a Mac"
-run = "blood test garden/app"
-expect_output = "failed=0"
-
-[[app.scenario]]
 id = "ship"
-name = "Apps reach people"
-about = "From a push to an app on a device."
+name = "The apps reach people"
+about = "From a merge to an app on a device."
 
 [[app.scenario.case]]
 id = "phone-build"
