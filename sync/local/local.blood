@@ -141,8 +141,20 @@ pub fn verify(mut db: bsqlite.Database, listed: Map<str, u32>) -> u64 needs { st
     bad
 }
 
-/// Makes the app's tables show what has arrived.
+/// Shows everything again when the app's tables aren't what they were. What arrived for a table that
+/// an older version of the app didn't have, or lacked a column of, was passed over then, and the
+/// service doesn't send it twice.
+fn show_again(mut db: bsqlite.Database, tables: Vec<Table>) needs { std.sys.Fs } fails { Error } {
+    let shape = ""
+    for t in tables { shape = "$shape${t.name}(${std.text.join(t.columns, ",")})" }
+    if meta(mut db, "tables")? == shape { return }
+    for t in tables { let _ = run(mut db, "INSERT OR IGNORE INTO ps_changed SELECT DISTINCT kind, row FROM ps_oplog WHERE kind = ?", [text(t.name)])? }
+    set_meta(mut db, "tables", shape)?
+}
+
+/// Makes the app's tables show what has arrived. Nothing of this device's own may be waiting.
 pub fn publish(mut db: bsqlite.Database, tables: Vec<Table>) -> u64 needs { std.sys.Fs } fails { Error } {
+    show_again(mut db, tables)?
     let r = ask(mut db, "SELECT kind, row, (SELECT data FROM ps_oplog o WHERE o.kind = c.kind AND o.row = c.row ORDER BY op DESC LIMIT 1) FROM ps_changed c", [])?
     let n: u64 = 0
     for i in 0..r.len() {
@@ -170,4 +182,28 @@ pub fn publish(mut db: bsqlite.Database, tables: Vec<Table>) -> u64 needs { std.
     }
     let _ = run(mut db, "DELETE FROM ps_changed", [])?
     n
+}
+
+test "an app that gets a new table shows what had arrived for it before" {
+    provide { std.sys.Host } {
+        try {
+            let path = "/tmp/sync-local-test-${std.sys.Clock.wall()}.db"
+            let db = bsqlite.Database.open_rw(path)?
+            defer { bsqlite.Database.close(move db); std.sys.Fs.remove(path) ?? () }
+            setup(mut db)?
+            let _ = db.exec("CREATE TABLE apps (id TEXT PRIMARY KEY, app TEXT)")?
+            for kind in ["apps", "tickets"] {
+                let _ = run(mut db, "INSERT INTO ps_oplog VALUES ('team', ?, 1, ?, 'one', ?)", [text(kind), text(kind), text("{\"id\":\"one\",\"app\":\"a\",\"ticket\":\"t\"}")])?
+                let _ = run(mut db, "INSERT INTO ps_changed VALUES (?, 'one')", [text(kind)])?
+            }
+            let old: Vec<Table> = [Table { name: "apps", columns: ["id", "app"] }]
+            assert publish(mut db, old)? == 1 && publish(mut db, old)? == 0
+            // The next version knows tickets too, and nothing new comes from the service.
+            let _ = db.exec("CREATE TABLE tickets (id TEXT PRIMARY KEY, ticket TEXT)")?
+            let new: Vec<Table> = [Table { name: "apps", columns: ["id", "app"] }, Table { name: "tickets", columns: ["id", "ticket"] }]
+            let _ = publish(mut db, new)?
+            assert cell(ask(mut db, "SELECT ticket FROM tickets", [])?, 0, 0) == "t"
+            assert publish(mut db, new)? == 0
+        } catch { _ => assert false }
+    }
 }
