@@ -4,7 +4,7 @@ FROM registry:2.8.3 AS registry
 FROM docker:29-dind
 RUN apk add --no-cache podman crun runc bash coreutils procps findutils git
 COPY --from=registry /bin/registry /usr/local/bin/registry
-COPY vessel/bench/ /bench/
+COPY entry.sh memory.sh /bench/
 RUN chmod +x /bench/*.sh
 WORKDIR /src
 ENTRYPOINT ["/bench/entry.sh"]

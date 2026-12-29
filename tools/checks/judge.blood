@@ -41,8 +41,7 @@ pub fn judge(rail: Guardrail, m: Measured) -> Judged requires m.contenders.len()
 }
 
 /// Ready only if every scenario passed and every guardrail holds.
-pub fn ready(scenarios_failed: u64, judged: Vec<Judged>) -> bool {
-    if scenarios_failed > 0 { return false }
+pub fn ready(judged: Vec<Judged>) -> bool {
     for j in judged { if j.verdict != .Holds { return false } }
     true
 }

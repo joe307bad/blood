@@ -27,4 +27,4 @@ garden import docs/records/*.json
 
 ## Update them
 
-Run the product's `bench.sh` and copy its record from `target/records/`. For photographs, start the `mac` pipeline and download its files. Don't edit a record by hand.
+Run `sh .garden/bench.sh PRODUCT` and copy its record from `target/records/`. For the use cases, run the product's Robot tests, then `python3 .garden/cases.py PRODUCT output.xml > docs/records/PRODUCT-cases.json`. For photographs, start the `mac` pipeline and download its files. Don't edit a record by hand.

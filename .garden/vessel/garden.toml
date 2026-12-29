@@ -1,0 +1,311 @@
+# What Vessel must do, and how fast and small it must be next to Docker, Podman, runc and crun.
+# The Robot tests in tests/ prove each use case: `robot .garden/vessel/tests`. `sh .garden/bench.sh vessel`
+# runs the benchmarks at the end. Both work in the place that place.sh prepares, in Docker.
+# Change this file in the same pull request as the code it is about.
+
+[app]
+id = "vessel"
+name = "Vessel"
+about = "Runs containers without a daemon."
+
+[[need]]
+id = "docker"
+name = "Docker, running"
+check = "docker info"
+help = "Start Docker, or install it from https://docs.docker.com/get-started/get-docker"
+
+[[need]]
+id = "processor"
+name = "An x86-64 processor"
+check = "test \"$(docker version -f '{{.Server.Arch}}')\" = amd64"
+help = "Vessel runs on x86-64 Linux only. GitHub's bench.yml runs its tests: gh workflow run bench.yml"
+
+[[need]]
+id = "robot"
+name = "Robot Framework"
+check = "python3 -c 'import robot' && command -v robot"
+install = "python3 -m venv ~/.garden/robot-venv && ~/.garden/robot-venv/bin/pip install --quiet robotframework"
+path = ["~/.garden/robot-venv/bin"]
+help = "Needs Python 3 and the network."
+
+[[scenario]]
+id = "run"
+name = "Run a program"
+
+[[scenario.case]]
+id = "output"
+name = "What the program prints comes out"
+
+[[scenario.case]]
+id = "exit-code"
+name = "Its exit code comes back"
+
+[[scenario.case]]
+id = "env"
+name = "It gets its environment"
+
+[[scenario.case]]
+id = "folder"
+name = "It starts in the folder asked for"
+
+[[scenario.case]]
+id = "user"
+name = "It runs as another user"
+
+[[scenario.case]]
+id = "entrypoint"
+name = "Its entrypoint can be replaced"
+
+[[scenario.case]]
+id = "terminal"
+name = "It can have a terminal"
+
+[[scenario]]
+id = "isolate"
+name = "Contain a program"
+about = "A container can't reach what it wasn't given."
+
+[[scenario.case]]
+id = "mount"
+name = "It can't mount"
+
+[[scenario.case]]
+id = "processes"
+name = "It sees only its own processes"
+
+[[scenario.case]]
+id = "hostname"
+name = "It has a hostname of its own"
+
+[[scenario.case]]
+id = "read-only"
+name = "A read-only root stays read-only"
+
+[[scenario.case]]
+id = "no-network"
+name = "Without a network it has only itself"
+
+[[scenario.case]]
+id = "allow-list"
+name = "Only system calls on a list are allowed"
+
+[[scenario.case]]
+id = "rootless"
+name = "It runs without root on the host"
+
+[[scenario]]
+id = "limit"
+name = "Limit a program"
+
+[[scenario.case]]
+id = "memory"
+name = "A memory limit is enforced"
+
+[[scenario.case]]
+id = "pids"
+name = "A limit on processes is enforced"
+
+[[scenario.case]]
+id = "cpu"
+name = "A limit on processor time is enforced"
+
+[[scenario]]
+id = "manage"
+name = "Manage containers"
+
+[[scenario.case]]
+id = "background"
+name = "One runs in the background, is listed, stopped and removed"
+
+[[scenario.case]]
+id = "exec"
+name = "A program can join a running container"
+
+[[scenario.case]]
+id = "files"
+name = "A folder can be shared, read-only too"
+
+[[scenario.case]]
+id = "clean"
+name = "Nothing is left behind"
+
+[[scenario.case]]
+id = "logs"
+name = "What it printed can be read later"
+
+[[scenario.case]]
+id = "pause"
+name = "It can be paused and resumed"
+
+[[scenario.case]]
+id = "volumes"
+name = "Named volumes outlive containers"
+
+[[scenario.case]]
+id = "restart"
+name = "One that dies is started again, also after the machine restarts"
+
+[[scenario]]
+id = "images"
+name = "Get images"
+
+[[scenario.case]]
+id = "pull"
+name = "An image is fetched and checked"
+
+[[scenario.case]]
+id = "missing"
+name = "An image that isn't there is an error"
+
+[[scenario.case]]
+id = "zstd"
+name = "Images compressed with zstd work"
+
+[[scenario.case]]
+id = "build"
+name = "An image can be built"
+
+[[scenario.case]]
+id = "push"
+name = "An image can be pushed"
+
+[[scenario.case]]
+id = "login"
+name = "A private registry can be used"
+
+[[scenario]]
+id = "fit"
+name = "Fit in with other tools"
+
+[[scenario.case]]
+id = "conformance"
+name = "Every OCI runtime test that applies passes"
+
+[[scenario.case]]
+id = "bridge"
+name = "Containers have a network of their own"
+
+[[scenario.case]]
+id = "dockerd"
+name = "Docker can use it as its runtime"
+
+[[scenario.case]]
+id = "compose"
+name = "A Compose file starts and stops a group of services"
+
+[[scenario]]
+id = "network"
+name = "Reach a container"
+
+[[scenario.case]]
+id = "ports"
+name = "A port of the machine leads to a container"
+
+[[scenario.case]]
+id = "names"
+name = "Containers find each other by name"
+
+[[scenario.case]]
+id = "outside"
+name = "A container on its own network reaches the internet"
+
+# How fast and small it must be. `checks` (tools/checks) runs these; Garden leaves them be.
+
+# The same bundle, runtime against runtime: create, start, run /bin/true, wait, delete.
+[[benchmark]]
+name = "oci run"
+run = "vessel-runc run -b /bundle b-vessel"
+samples = 60
+warmup = 5
+settle_ms = 20
+
+[[benchmark.baseline]]
+name = "crun"
+run = "crun run -b /bundle b-crun"
+
+[[benchmark.baseline]]
+name = "runc"
+run = "runc run -b /bundle b-runc"
+
+[[guardrail]]
+benchmark = "oci run"
+of = "crun"
+
+[[guardrail]]
+benchmark = "oci run"
+of = "runc"
+
+# What a person types: an image, a fresh overlay, the default sandbox, host networking, clean-up.
+[[benchmark]]
+name = "run --rm"
+run = "vessel run --rm localhost:5000/alpine:3.22 true"
+samples = 30
+warmup = 3
+settle_ms = 100
+
+[[benchmark.baseline]]
+name = "docker"
+run = "docker run --rm --network host localhost:5000/alpine:3.22 true"
+
+[[benchmark.baseline]]
+name = "podman"
+run = "podman run --rm --network host localhost:5000/alpine:3.22 true"
+
+[[guardrail]]
+benchmark = "run --rm"
+of = "docker"
+
+[[guardrail]]
+benchmark = "run --rm"
+of = "podman"
+
+# Download, check and unpack python:3-slim (4 layers) with nothing cached.
+[[benchmark]]
+name = "pull and unpack"
+before = "vessel rmi localhost:5000/python:3-slim"
+run = "vessel pull localhost:5000/python:3-slim"
+samples = 12
+warmup = 1
+
+[[benchmark.baseline]]
+name = "docker"
+before = "docker rmi -f localhost:5000/python:3-slim python:3-slim"
+run = "docker pull -q localhost:5000/python:3-slim"
+
+[[benchmark.baseline]]
+name = "podman"
+before = "podman rmi -f localhost:5000/python:3-slim"
+run = "podman pull -q --tls-verify=false localhost:5000/python:3-slim"
+
+[[guardrail]]
+benchmark = "pull and unpack"
+of = "docker"
+
+[[guardrail]]
+benchmark = "pull and unpack"
+of = "podman"
+
+# The tool's own memory while it runs 10 containers.
+[[benchmark]]
+name = "memory for 10 containers"
+metric = "printed"
+unit = "MB"
+run = "/bench/memory.sh vessel"
+samples = 5
+warmup = 0
+
+[[benchmark.baseline]]
+name = "docker"
+run = "/bench/memory.sh docker"
+
+[[benchmark.baseline]]
+name = "podman"
+run = "/bench/memory.sh podman"
+
+[[guardrail]]
+benchmark = "memory for 10 containers"
+of = "docker"
+
+[[guardrail]]
+benchmark = "memory for 10 containers"
+of = "podman"

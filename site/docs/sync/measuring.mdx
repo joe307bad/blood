@@ -5,7 +5,8 @@ description: "The benchmarks, and why the gap is as wide as it is."
 ---
 
 ```sh
-sh sync/bench.sh
+sh .garden/linux.sh sync   # builds it for Linux
+sh .garden/bench.sh sync
 ```
 
 This starts Postgres, MongoDB, the official service and Sync in containers, on a network of their own. The same clients then talk to both services.

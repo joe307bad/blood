@@ -18,7 +18,7 @@ See the [workspace plan](../README.md) for the shared architecture and phases.
 
 [`services.toml`](image/services.toml) lists what runs. A service starts as soon as everything it waits for is ready. A property test puts the supervisor through random services, exits, failures and shutdowns, and checks that none starts early, twice or during a shutdown, and that none is forgotten.
 
-`sh marrow/bench.sh` boots Marrow and BurmillaOS 3.0.0-beta5 on the same virtual machine **with the same kernel** (BurmillaOS's). Medians on a GitHub runner with KVM ([record](../docs/records/marrow.json)):
+`robot .garden/marrow/tests` proves its [use cases](../.garden/marrow/garden.toml). `sh .garden/bench.sh marrow` boots Marrow and BurmillaOS 3.0.0-beta5 on the same virtual machine **with the same kernel** (BurmillaOS's). Medians on a GitHub runner with KVM ([record](../docs/records/marrow.json)):
 
 | | Marrow | BurmillaOS |
 |---|---|---|

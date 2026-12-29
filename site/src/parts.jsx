@@ -1,13 +1,15 @@
 import { parse } from 'smol-toml'
 import { highlight } from './highlight.js'
-import file from '../../checks.toml?raw'
-import own from '../../.garden/garden.toml?raw'
 
-// Garden's own use cases are in its .garden folder, each proved by the Robot tests tagged with it.
-const { app: garden, scenario } = parse(own)
-const robot = Object.values(import.meta.glob('../../.garden/tests/*.robot', { eager: true, query: '?raw', import: 'default' })).join('\n')
-const tested = (s, c) => robot.split(/\s+/).includes(`case:${garden.id}/${s.id}/${c.id}`)
-const catalog = [...parse(file).app, { ...garden, needs: ['sync'], scenario: scenario.map((s) => ({ ...s, case: (s.case ?? []).map((c) => ({ ...c, run: tested(s, c) })) })) }]
+// Each product's use cases are in its folder under .garden, proved by the Robot tests tagged with them.
+const files = import.meta.glob(['../../.garden/garden.toml', '../../.garden/*/garden.toml'], { eager: true, query: '?raw', import: 'default' })
+const robot = Object.values(import.meta.glob('../../.garden/**/*.robot', { eager: true, query: '?raw', import: 'default' })).join('\n').split(/\s+/)
+const tested = new Set(robot.filter((w) => w.startsWith('case:')))
+const builtOn = { garden: ['sync'], marrow: ['vessel'] }
+const order = ['vessel', 'marrow', 'sync', 'garden']
+const catalog = Object.values(files).map((text) => parse(text)).map(({ app, scenario }) => ({
+  ...app, needs: builtOn[app.id], scenario: scenario.map((s) => ({ ...s, case: (s.case ?? []).map((c) => ({ ...c, run: tested.has(`case:${app.id}/${s.id}/${c.id}`) })) })),
+})).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
 const runs = Object.values(import.meta.glob('../../docs/records/*-cases.json', { eager: true, import: 'default' }))
 const results = new Map(runs.flatMap((r) => r.scenarios.map((c) => [c.at, c.passed])))
 const looks = { passes: ['✓', 'text-green-700 dark:text-green-400'], fails: ['✗', 'text-red-700 dark:text-red-400'], untested: ['○', 'text-neutral-500'], planned: ['–', 'text-neutral-500'] }
@@ -18,7 +20,7 @@ function state(app, scenario, c) {
   return passed === undefined ? 'untested' : passed ? 'passes' : 'fails'
 }
 
-/// Every application's scenarios and use cases, from checks.toml, .garden/garden.toml and the newest recorded runs.
+/// Every application's scenarios and use cases, from .garden, and how the newest recorded runs went.
 export function Finished() {
   return catalog.map((app) => {
     const scenarios = app.scenario.map((s) => ({ ...s, cases: (s.case ?? []).map((c) => ({ ...c, state: state(app, s, c) })) }))

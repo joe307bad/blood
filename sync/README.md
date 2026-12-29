@@ -19,7 +19,7 @@ Garden is its first user: every Garden instance works offline against its own SQ
 
 ### Against the official service
 
-`sh sync/bench.sh` starts Postgres, MongoDB, the official service and ours in containers, and has Garden run its use cases and [benchmarks](garden.toml). Medians on an i7-6700 ([record](../docs/records/sync.json)):
+Its use cases, [Robot tests and benchmarks](../.garden/sync) run beside Postgres, MongoDB and the official service in containers: `robot .garden/sync/tests` and `sh .garden/bench.sh sync`. Medians on an i7-6700 ([record](../docs/records/sync.json)):
 
 | | Sync | PowerSync |
 |---|---|---|

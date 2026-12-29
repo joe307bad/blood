@@ -96,3 +96,9 @@ pub fn Limits.parse(who: str, text: str) -> Limits fails { Invalid } {
     }
     p
 }
+
+/// Whose `garden.toml` it is: the `id` under `[app]`.
+pub fn product_in(text: str) -> str fails { Invalid } {
+    let doc = toml.parse(text) catch { e => fail Invalid { at: "line ${e.line}", why: e.msg.clone() } }
+    need(doc.get("app") ?? fail Invalid { at: "garden.toml", why: "needs an [app] table" }, "id", "[app]")?
+}

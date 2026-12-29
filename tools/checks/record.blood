@@ -9,7 +9,6 @@ pub struct Record {
     pub started: str
     pub ready: bool
     pub place: Place
-    pub scenarios: Vec<CaseResult> = []
     pub benchmarks: Vec<BenchmarkResult> = []
     pub guardrails: Vec<GuardrailResult> = []
 }
@@ -17,10 +16,6 @@ pub struct Record {
 /// Where a run happened. Performance is only compared between runs whose `machine` matches.
 @derive(std.Json)
 pub struct Place { pub instance: str, pub machine: str, pub os: str, pub cores: u64 = 0, pub memory_mb: u64 = 0, pub load: str = "", pub toolchain: str = "" }
-
-/// `at` is the use case's path. Records from before there were use cases don't have one.
-@derive(std.Json)
-pub struct CaseResult { pub name: str, pub at: str = "", pub passed: bool, pub why: str = "", pub ms: f64 = 0.0 }
 
 @derive(std.Json)
 pub struct BenchmarkResult { pub name: str, pub unit: str, pub contenders: Vec<ContenderResult> }
@@ -49,7 +44,6 @@ fn left(text: str, width: u64) -> str { let out: str = ""; while out.len() + tex
 /// The record as people read it in a terminal.
 pub fn Record.text(r: Record) -> str {
     let out: str = "${r.product} ${r.candidate} on ${r.place.instance} (${r.place.machine}, ${r.place.cores} threads, load ${r.place.load})\n"
-    for s in r.scenarios { out.push("  ${if s.passed { "pass" } else { "FAIL" }}  ${s.name}${if s.why == "" { "" } else { ": ${s.why}" }}\n") }
     for b in r.benchmarks {
         out.push("\n  ${pad(b.name, 24)}${left("median", 10)}${left("95% interval", 22)}${left("p95", 10)}${left("runs", 6)}${left("failed", 8)}\n")
         for c in b.contenders {
@@ -59,8 +53,7 @@ pub fn Record.text(r: Record) -> str {
     if r.guardrails.len() > 0 { out.push("\n") }
     for g in r.guardrails { out.push("  ${pad(g.verdict, 7)} ${g.what}: ${g.why}\n") }
     let bad: u64 = 0
-    for s in r.scenarios { if !s.passed { bad += 1 } }
     for g in r.guardrails { if g.verdict != "holds" { bad += 1 } }
-    out.push(if r.ready { "\nready to release\n" } else if bad == 0 { "\nall of this passed; a release needs the whole application, with its benchmarks\n" } else { "\nNOT ready to release\n" })
+    out.push(if r.ready { "\nready to release\n" } else if bad == 0 { "\nall of this holds; a release needs every benchmark\n" } else { "\nNOT ready to release\n" })
     out
 }

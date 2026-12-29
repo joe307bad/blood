@@ -41,12 +41,14 @@ Each is one static file with nothing to install beside it.
 
 ## Measure
 
-Every product has a script that sets up its rivals, runs its use cases and benchmarks, and writes a record to `target/records/`:
+Vessel, Sync and Marrow each have a folder in `.garden`: `garden.toml` with their use cases and benchmarks, the Robot tests that prove the use cases, and `place.sh`, which prepares a place in Docker with the product and its rivals. Sync and Marrow work on Linux and on a Mac. Vessel needs an x86-64 processor, and its tests are skipped elsewhere:
 
 ```sh
-sh vessel/bench.sh                    # everything
-sh vessel/bench.sh vessel/isolate     # one scenario
-sh vessel/bench.sh --only "run --rm"  # one benchmark
+sh .garden/linux.sh vessel                    # build it for Linux, in the toolchain's image
+robot --variable BUILD:no .garden/vessel/tests   # every use case
+robot --variable BUILD:no --include 'case:vessel/isolate/*' .garden/vessel/tests   # one scenario
+sh .garden/bench.sh vessel                    # every benchmark, into target/records/
+sh .garden/bench.sh vessel --only "run --rm"  # one benchmark
 ```
 
 The scripts take `CPUS` to limit how much of the machine they use, and `SRC` when Docker sees this folder at another path than you do.
@@ -65,7 +67,7 @@ This runs the app without a bundle. [Shipping an app](https://plasma.joebad.com/
 | Pipeline | Starts on | Does |
 |---|---|---|
 | `ci.yml` | pull requests | checks, unit tests, and Garden's Robot tests, a trial rename among them |
-| `bench.yml` | pull requests that touch a Linux product | that product against its rivals |
+| `bench.yml` | pull requests that touch a Linux product | that product's Robot tests, then its benchmarks against its rivals |
 | `robot .garden/tests` | you or an agent, on a Mac, before a change to the apps reaches `main` | every use case of Garden, the layout of every screen, and the apps in a team. Windows stay behind yours, so you can go on working |
 | `site.yml` | pull requests that touch code or docs | builds this site |
 | `main.yml` | merges to `main` | the checks once more |

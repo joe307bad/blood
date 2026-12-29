@@ -1,5 +1,5 @@
 #!/bin/bash
-# Prepares the machine for `checks`: cgroups, a registry, a Docker daemon, images, a bundle.
+# Prepares the machine for the tests and benchmarks: cgroups, a registry, a Docker daemon, images, a bundle.
 set -eu
 mkdir -p /sys/fs/cgroup/init
 for p in $(cat /sys/fs/cgroup/cgroup.procs); do echo "$p" > /sys/fs/cgroup/init/cgroup.procs 2>/dev/null || true; done

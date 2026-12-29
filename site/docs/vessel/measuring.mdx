@@ -5,7 +5,8 @@ description: "The benchmarks, and what Docker and Podman do that Vessel doesn't.
 ---
 
 ```sh
-sh vessel/bench.sh
+sh .garden/linux.sh vessel   # builds it for Linux
+sh .garden/bench.sh vessel
 ```
 
 Everything runs in one privileged container that shares nothing with the host's own Docker. The registry is local, so a pull measures the client and not the network.

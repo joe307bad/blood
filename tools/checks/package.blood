@@ -1,6 +1,5 @@
-/// `checks`: runs the use cases in checks.toml and an application's benchmarks, and judges its
-/// guardrails. CI and the bench scripts use it, so that nothing that works breaks. Garden itself
-/// runs nothing.
+/// `checks`: runs the benchmarks in a product's `.garden` folder and judges its guardrails, so nothing
+/// gets slower or bigger unseen. `sh .garden/bench.sh` uses it. What must work is proved by Robot tests.
 Package {
     name: "checks"
     src: "."
