@@ -585,6 +585,11 @@ name = "An agent plans an application and a ticket, and people see it"
 run = "sh garden/e2e/check.sh plan"
 
 [[app.scenario.case]]
+id = "files"
+name = "A plan edited as a file, or in Garden, is the same in both"
+run = "sh garden/e2e/check.sh files"
+
+[[app.scenario.case]]
 id = "refuse"
 name = "A bad call is explained, and changes nothing"
 run = "sh garden/e2e/check.sh refuse"
