@@ -54,7 +54,7 @@ jobs:
         with: { name: address, path: "${{ runner.temp }}/host/address.json", retention-days: 1 }
       - run: python3 -m robot --variable ADDRESS:"$RUNNER_TEMP/host/address.json" --outputdir target/robot .garden/tests/systems.robot
       - if: always()
-        run: cat "$RUNNER_TEMP/host.log" "$RUNNER_TEMP/host/server.log" || true
+        run: tail -n 40 "$RUNNER_TEMP/host.log" "$RUNNER_TEMP"/host/*.log || true
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: robot-systems, path: target/robot, if-no-files-found: ignore }
