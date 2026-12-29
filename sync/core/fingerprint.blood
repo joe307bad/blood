@@ -1,0 +1,14 @@
+namespace sync.core
+
+/// What people compare: the SHA-256 of the certificate, in pairs.
+pub fn fingerprint(pem: str) -> str {
+    let text = ""
+    for line in pem.split("\n") { if !line.contains("-----") { text.push(line.trim()) } }
+    let der = std.enc.base64_decode_vec(text, .Standard) catch { _ => return "" }
+    let h = std.crypto.Sha256.new()
+    h.update(der.view_of())
+    let hex = std.enc.hex_32(h.finish()).upper()
+    let out: Vec<str> = []
+    for i in 0..32u64 { out.push(hex[i * 2..i * 2 + 2].clone()) }
+    std.text.join(out, ":")
+}

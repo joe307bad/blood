@@ -67,19 +67,6 @@ fn own_certificate(folder: str, name: str) -> (str, str, str) needs { std.sys.Fs
     ("${std.text.from_utf8_lossy(tls.cert_pem(leaf.view_of()).view_of())}$own", std.text.from_utf8_lossy(leaf_pem.view_of()), own)
 }
 
-/// What people compare: the SHA-256 of the certificate, in pairs.
-pub fn fingerprint(pem: str) -> str {
-    let text = ""
-    for line in pem.split("\n") { if !line.contains("-----") { text.push(line.trim()) } }
-    let der = std.enc.base64_decode_vec(text, .Standard) catch { _ => return "" }
-    let h = std.crypto.Sha256.new()
-    h.update(der.view_of())
-    let hex = std.enc.hex_32(h.finish()).upper()
-    let out: Vec<str> = []
-    for i in 0..32u64 { out.push(hex[i * 2..i * 2 + 2].clone()) }
-    std.text.join(out, ":")
-}
-
 /// Serves until stopped.
 pub fn serve_alone(x: Alone) needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { Broken } {
     let nobody = secret_32()?
@@ -105,6 +92,6 @@ pub fn serve_alone(x: Alone) needs { http.Tls, http.HostLookup, std.sys.Net, std
     defer server.close()
     std.sys.Net.set_nonblocking(listener, true) catch { e => fail Broken { why: "$e" } }
     std.sys.Stdio.eprintln("garden: serving ${x.folder} on port ${x.port}, ${if chain == "" { "not encrypted" } else if own != "" { "encrypted with a certificate of its own" } else { "encrypted" }}; people sign in at ${x.issuer}")
-    if own != "" { std.sys.Stdio.eprintln("garden: the first time, a device shows this server's fingerprint. Compare it with\n  ${fingerprint(own)}") }
+    if own != "" { std.sys.Stdio.eprintln("garden: the first time, a device shows this server's fingerprint. Compare it with\n  ${sync.core.fingerprint(own)}") }
     server.run_alone(listener)?
 }
