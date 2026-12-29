@@ -2,10 +2,13 @@
 /// Nothing here waits: what can't be read or sent now is tried again when the poller says so.
 namespace sync.service
 
-/// `Gone`: closed already, or being worked on.
+/// `Gone`: closed already, or being worked on. `First`: with a certificate, a client whose first byte
+/// hasn't come. `Bare`: one that turned out to speak without encryption; it is only told where it is.
 pub linear enum Line {
     Plain { fd: std.os.Fd }
-    Greeting { hs: tls.io.Handshake }
+    First { fd: std.os.Fd, hs: tls.ServerHandshake, until: u64 }
+    Bare { fd: std.os.Fd }
+    Greeting { fd: std.os.Fd, hs: tls.ServerHandshake, rx: std.bytes.Bytes, tx: std.bytes.Bytes, sent: u64, until: u64 }
     Sealed { stream: tls.io.Stream }
     Gone
 }
@@ -27,13 +30,14 @@ fn Line.open(move fd: std.os.Fd, secure: Option<tls.TlsServer>) -> Line needs { 
     defer std.crypto.Wipe.wipe_in_place(mut raw)
     let seed: [u8; 32] = [0u8; 32]
     for i in 0..32u64 { seed[i] = raw[i] }
-    .Greeting { hs: tls.io.Handshake.server(server, move fd, seed, millis(), GREETING_MS) }
+    .First { fd, hs: server.handshake(seed), until: millis() + GREETING_MS }
 }
 
 fn Line.close(move l: Line) needs { std.sys.Net } {
     match move l {
-        .Plain { fd } => std.sys.Net.close_quiet(move fd)
-        .Greeting { hs } => hs.close()
+        .Plain { fd } | .Bare { fd } => std.sys.Net.close_quiet(move fd)
+        .First { fd, hs, .. } => { let _ = hs.abort(); std.sys.Net.close_quiet(move fd) }
+        .Greeting { fd, hs, rx, tx, .. } => { let _ = hs.abort(); rx.zeroize(); tx.zeroize(); std.sys.Net.close_quiet(move fd) }
         // Says goodbye, so the client knows that it has everything.
         .Sealed { stream } => { let _ = stream.shutdown_write().close() }
         .Gone => ()
@@ -41,49 +45,112 @@ fn Line.close(move l: Line) needs { std.sys.Net } {
 }
 
 fn Line.is_gone(l: Line) -> bool { l is .Gone }
-fn Line.greeting(l: Line) -> bool { l is .Greeting { .. } }
+fn Line.is_bare(l: Line) -> bool { l is .Bare { .. } }
+fn Line.greeting(l: Line) -> bool { l is .Greeting { .. } || l is .First { .. } }
 
 /// Whether something is still on its way out below what the service itself has queued.
 fn Line.busy(l: Line) -> bool {
-    match l { .Plain { .. } | .Gone => false, .Greeting { hs } => hs.wants_write(), .Sealed { stream } => stream.wants_write() }
+    match l { .Plain { .. } | .Bare { .. } | .First { .. } | .Gone => false, .Greeting { tx, sent, .. } => sent < tx.len(), .Sealed { stream } => stream.wants_write() }
 }
 
 fn Line.watch(l: Line, mut poll: std.sys.Poller, token: u64, writing: bool) needs { std.sys.Poll } {
     let want = if writing { std.sys.Interest.of(.Readable).with(.Writable) } else { std.sys.Interest.of(.Readable) }
     let t = std.sys.Token { raw: token }
     match l {
-        .Plain { fd } => std.sys.Poll.modify_fd(mut poll, fd.borrow(), t, want) ?? ()
-        .Greeting { hs } => std.sys.Poll.modify_fd(mut poll, hs.borrow_fd(), t, want) ?? ()
+        .Plain { fd } | .Bare { fd } => std.sys.Poll.modify_fd(mut poll, fd.borrow(), t, want) ?? ()
+        .First { fd, .. } => std.sys.Poll.modify_fd(mut poll, fd.borrow(), t, want) ?? ()
+        .Greeting { fd, .. } => std.sys.Poll.modify_fd(mut poll, fd.borrow(), t, want) ?? ()
         .Sealed { stream } => std.sys.Poll.modify_fd(mut poll, stream.borrow_fd(), t, want) ?? ()
         .Gone => ()
     }
 }
 fn Line.forget(l: Line, mut poll: std.sys.Poller) needs { std.sys.Poll } {
     match l {
-        .Plain { fd } => std.sys.Poll.deregister_fd(mut poll, fd.borrow()) ?? ()
-        .Greeting { hs } => std.sys.Poll.deregister_fd(mut poll, hs.borrow_fd()) ?? ()
+        .Plain { fd } | .Bare { fd } => std.sys.Poll.deregister_fd(mut poll, fd.borrow()) ?? ()
+        .First { fd, .. } => std.sys.Poll.deregister_fd(mut poll, fd.borrow()) ?? ()
+        .Greeting { fd, .. } => std.sys.Poll.deregister_fd(mut poll, fd.borrow()) ?? ()
         .Sealed { stream } => std.sys.Poll.deregister_fd(mut poll, stream.borrow_fd()) ?? ()
         .Gone => ()
     }
 }
 
-/// Goes on with the greeting, if it isn't over. True once the client can be talked to.
-fn Line.greet(mut l: Line) -> bool needs { std.sys.Net, std.sys.Clock } {
-    if !l.greeting() { return !l.is_gone() }
-    match std.mem.replace<Line>(mut l, .Gone) {
-        .Greeting { hs } => {
-            let next: Line = try { match hs.drive(millis())? { .Waiting { hs: more } => .Greeting { hs: more }, .Open { stream } => .Sealed { stream } } } catch { _ => .Gone }
-            std.mem.replace<Line>(mut l, next).close()
-        }
-        other => std.mem.replace<Line>(mut l, other).close()
+/// One step of the greeting: what is there is read, and what is due is sent.
+fn step(move fd: std.os.Fd, move hs0: tls.ServerHandshake, move rx: std.bytes.Bytes, move tx: std.bytes.Bytes, sent0: u64, until: u64) -> Line needs { std.sys.Net, std.sys.Clock } {
+    let sent = sent0
+    if millis() >= until { return refused(move fd, move hs0, move rx, move tx) }
+    let more = false
+    loop {
+        let n: i64 = try { std.sys.Net.recv_upto(fd, mut rx, 32768)?.to_i64() } catch { e => if e.kind is .WouldBlock { -1 } else { 0 } }
+        if n == 0 { return refused(move fd, move hs0, move rx, move tx) }
+        if n < 0 { break }
+        more = true
+        continue
     }
-    l is .Sealed { .. }
+    let _ = more
+    let progress: Option<tls.ServerProgress> = try { .Some(hs0.step(mut rx, mut tx)?) } catch { _ => .None }
+    let open = send_some(fd, tx, mut sent)
+    match move progress {
+        .None => { rx.zeroize(); tx.zeroize(); std.sys.Net.close_quiet(move fd); .Gone }
+        .Some(.NeedMore { hs }) => if open { .Greeting { fd, hs, rx, tx, sent, until } } else { refused(move fd, move hs, move rx, move tx) }
+        .Some(.Established { session, peer }) => {
+            let wire = tls.io.Wire.new(move fd)
+            if rx.len() > 0 { wire.queue_read(rx.view_of()) }
+            if sent < tx.len() { wire.queue_write(tx.view_range(sent, tx.len())) }
+            rx.zeroize()
+            tx.zeroize()
+            .Sealed { stream: tls.io.Stream.from_session(move wire, move session, peer.alpn) }
+        }
+    }
+}
+fn refused(move fd: std.os.Fd, move hs: tls.ServerHandshake, move rx: std.bytes.Bytes, move tx: std.bytes.Bytes) -> Line needs { std.sys.Net } {
+    let _ = hs.abort()
+    rx.zeroize()
+    tx.zeroize()
+    std.sys.Net.close_quiet(move fd)
+    .Gone
+}
+/// False when the client is gone.
+fn send_some(fd: std.os.Fd, tx: std.bytes.Bytes, mut sent: u64) -> bool needs { std.sys.Net } {
+    while sent < tx.len() {
+        let n = std.sys.Net.send_from(fd, tx, sent) catch { e => return e.kind is .WouldBlock }
+        if n == 0 { return false }
+        sent += n
+    }
+    true
+}
+
+/// Goes on with the greeting, if it isn't over. True once the client can be talked to. A client that
+/// begins without encryption is `Bare`, and what it sent is added to `into`.
+fn Line.greet(mut l: Line, mut into: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Clock } {
+    if !l.greeting() { return !l.is_gone() }
+    let next: Line = match std.mem.replace<Line>(mut l, .Gone) {
+        .First { fd, hs, until } => {
+            let rx = std.bytes.Bytes.new()
+            let n: i64 = try { std.sys.Net.recv_upto(fd, mut rx, 32768)?.to_i64() } catch { e => if e.kind is .WouldBlock { -1 } else { 0 } }
+            if n < 0 && millis() < until { .First { fd, hs, until } } else if n <= 0 { refused(move fd, move hs, move rx, std.bytes.Bytes.new()) } else if rx.view_of()[0] != 22 {
+                let _ = hs.abort()
+                into.push_bytes(rx.view_of())
+                .Bare { fd }
+            } else { step(move fd, move hs, move rx, std.bytes.Bytes.new(), 0, until) }
+        }
+        .Greeting { fd, hs, rx, tx, sent, until } => step(move fd, move hs, move rx, move tx, sent, until)
+        other => other
+    }
+    std.mem.replace<Line>(mut l, next).close()
+    !l.is_gone() && !l.greeting()
 }
 
 /// Adds what the client sent to `into`.
 fn Line.read(mut l: Line, mut into: std.bytes.Bytes) -> Turn needs { std.sys.Net, std.sys.Clock } {
-    if !l.greet() { return if l.is_gone() { .Over } else { .Later } }
+    let before = into.len()
+    if !l.greet(mut into) { return if l.is_gone() { .Over } else { .Later } }
+    if into.len() > before { return .Moved }
     match std.mem.replace<Line>(mut l, .Gone) {
+        .Bare { fd } => {
+            let turn: Turn = try { if std.sys.Net.recv_upto(fd, mut into, 65536)? == 0 { .Over } else { .Moved } } catch { e => if e.kind is .WouldBlock { .Later } else { .Over } }
+            std.mem.replace<Line>(mut l, .Bare { fd }).close()
+            turn
+        }
         .Plain { fd } => {
             let turn: Turn = try { if std.sys.Net.recv_upto(fd, mut into, 65536)? == 0 { .Over } else { .Moved } } catch { e => if e.kind is .WouldBlock { .Later } else { .Over } }
             std.mem.replace<Line>(mut l, .Plain { fd }).close()
@@ -100,8 +167,13 @@ fn Line.read(mut l: Line, mut into: std.bytes.Bytes) -> Turn needs { std.sys.Net
 
 /// Sends from `out` at `from`, which moves on by what was taken.
 fn Line.write(mut l: Line, out: std.bytes.Bytes, mut from: u64) -> Turn needs { std.sys.Net, std.sys.Clock } {
-    if !l.greet() { return if l.is_gone() { .Over } else { .Later } }
+    if l.greeting() { return .Later }
     match std.mem.replace<Line>(mut l, .Gone) {
+        .Bare { fd } => {
+            let turn: Turn = try { from += std.sys.Net.send_from(fd, out, from)?; .Moved } catch { e => if e.kind is .WouldBlock { .Later } else { .Over } }
+            std.mem.replace<Line>(mut l, .Bare { fd }).close()
+            turn
+        }
         .Plain { fd } => {
             let turn: Turn = try { from += std.sys.Net.send_from(fd, out, from)?; .Moved } catch { e => if e.kind is .WouldBlock { .Later } else { .Over } }
             std.mem.replace<Line>(mut l, .Plain { fd }).close()
@@ -118,7 +190,8 @@ fn Line.write(mut l: Line, out: std.bytes.Bytes, mut from: u64) -> Turn needs { 
 }
 
 /// Sends what is sealed already. `Over` if the client is gone.
-fn Line.flush(mut l: Line) -> Turn needs { std.sys.Net } {
+fn Line.flush(mut l: Line) -> Turn needs { std.sys.Net, std.sys.Clock } {
+    if l.greeting() { let none = std.bytes.Bytes.new(); let _ = l.greet(mut none); return if l.is_gone() { .Over } else { .Later } }
     if !(l is .Sealed { .. }) { return .Moved }
     match std.mem.replace<Line>(mut l, .Gone) {
         .Sealed { stream } => {

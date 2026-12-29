@@ -7,14 +7,44 @@ pub struct Bucket {
     priv ids: Vec<u64>
     priv ends: Vec<u64>
     priv checksum: u32
+    /// Only while folding: each operation's checksum, whether a later one replaced it, which one
+    /// holds each row now, and how much text the replaced ones take.
+    priv sums: Vec<u32>
+    priv old: Vec<bool>
+    priv holds: Map<str, u64>
+    priv waste: u64
 }
-fn Bucket.new() -> Bucket { Bucket { text: std.bytes.Bytes.new(), ids: [], ends: [], checksum: 0 } }
+fn Bucket.new() -> Bucket { Bucket { text: std.bytes.Bytes.new(), ids: [], ends: [], checksum: 0, sums: [], old: [], holds: Map.new(), waste: 0 } }
 
-pub struct Buckets { priv all: Vec<Bucket>, priv names: Vec<str>, priv index: Map<str, u64>, priv last: u64, priv changed: Vec<bool> }
+pub struct Buckets { priv all: Vec<Bucket>, priv names: Vec<str>, priv index: Map<str, u64>, priv last: u64, priv changed: Vec<bool>, priv folding: bool = false }
+
+/// From now on, an operation that a later one replaced is kept without its data (PowerSync's MOVE),
+/// so a row that changes every second doesn't fill the memory. Ids and checksums stay the same.
+pub fn Buckets.fold(mut b: Buckets) { b.folding = true }
+
+/// Text of replaced operations that isn't worth tidying up yet.
+const WASTE: u64 = 1048576
+
+fn Bucket.tidy(mut k: Bucket) {
+    let text = std.bytes.Bytes.with_capacity(k.text.len() - k.waste + 1024)
+    let start: u64 = 0
+    for i in 0..k.ids.len() {
+        let end = k.ends[i]
+        if i > 0 { text.push_byte(44) }
+        if k.old[i] { push_move(mut text, k.ids[i], k.sums[i]) } else { text.push_bytes(k.text.view_of()[start..end]) }
+        k.ends[i] = text.len()
+        start = end + 1
+    }
+    k.text = text
+    k.waste = 0
+}
 
 /// Operation ids start above `base`. The service passes its start time in microseconds, so a later
 /// run's ids are always higher.
 pub fn Buckets.new(base: u64) -> Buckets { Buckets { all: [], names: [], index: Map.new(), last: base, changed: [] } }
+
+/// Puts back an operation from before a restart: the next one, whose data has been replaced since.
+pub fn Buckets.moved(mut b: Buckets, bucket: str, sum: u32) { b.grow(bucket, "", sum, |mut out: std.bytes.Bytes, op: u64| -> () { push_move(mut out, op, sum) }) }
 pub fn Buckets.last_op(b: Buckets) -> u64 { b.last }
 pub fn Buckets.find(b: Buckets, name: str) -> Option<u64> { try { .Some(b.index.get(name)?) } catch { std.NotFound { .. } => .None } }
 
@@ -32,16 +62,33 @@ pub fn Buckets.put(mut b: Buckets, bucket: str, table: str, id: str, key: str, d
 pub fn Buckets.remove(mut b: Buckets, bucket: str, table: str, id: str, key: str) { b.append(bucket, table, id, key, .None, remove_checksum(key)) }
 
 fn Buckets.append(mut b: Buckets, bucket: str, table: str, id: str, key: str, data: Option<str>, sum: u32) {
+    b.grow(bucket, key, sum, |mut out: std.bytes.Bytes, op: u64| -> () { push_op(mut out, op, table, id, key, data, sum) })
+}
+
+/// Adds the next operation; `key` is the row it is about, or "" for one that no longer matters.
+@inline
+fn Buckets.grow(mut b: Buckets, bucket: str, key: str, sum: u32, write: |mut std.bytes.Bytes, u64| -> () from { write }) {
     let i = b.at(bucket)
     b.last += 1
     let op = b.last
-    if b.all[i].ids.len() > 0 { b.all[i].text.push_byte(44) }
-    push_op(mut b.all[i].text, op, table, id, key, data, sum)
+    let n = b.all[i].ids.len()
+    if n > 0 { b.all[i].text.push_byte(44) }
+    write(mut b.all[i].text, op)
     b.all[i].ids.push(op)
     let end = b.all[i].text.len()
     b.all[i].ends.push(end)
     b.all[i].checksum = add(b.all[i].checksum, sum)
     b.changed[i] = true
+    if !b.folding { return }
+    b.all[i].sums.push(sum)
+    b.all[i].old.push(false)
+    if key == "" { return }
+    if b.all[i].holds.get_cloned(key) is .Some(was) {
+        b.all[i].old[was] = true
+        b.all[i].waste += b.all[i].ends[was] - (if was == 0 { 0 } else { b.all[i].ends[was - 1] })
+    }
+    b.all[i].holds.insert(key.clone(), n)
+    if b.all[i].waste > WASTE && b.all[i].waste > end / 2 { b.all[i].tidy() }
 }
 
 pub fn Buckets.checksum(b: Buckets, i: u64) -> u32 { b.all[i].checksum }

@@ -7,7 +7,11 @@ const MAX_CLIENTS: u64 = 20000
 const KEEPALIVE: u64 = 20_000_000_000
 const REQUEST_TIME: u64 = 15_000_000_000
 
-pub struct Settings { pub login: Option<Login> = .None, pub key: jwt.VerifyingKey, pub audience: Option<str>, pub port: u16, pub host: Option<std.sys.Ipv4Addr> = .None, pub page: str = "", pub files: str = "" }
+pub struct Settings { pub login: Option<Login> = .None, pub key: jwt.VerifyingKey, pub audience: Option<str>, pub port: u16, pub host: Option<std.sys.Ipv4Addr> = .None, pub page: str = "", pub files: str = ""
+    /// With a certificate of its own making: that certificate, for people to compare and trust.
+    pub own: str = ""
+    /// Said to clients, which then may send a login unencrypted. Whoever starts the service decides.
+    pub plain: bool = false }
 
 /// What a client is being sent: for each bucket, how far it has got and how far this checkpoint goes.
 struct Session {
@@ -21,6 +25,7 @@ struct Session {
     busy: bool
     wrote: u64
     told: u64
+    device: str
 }
 
 linear struct Client { line: Line, rx: std.bytes.Bytes, tx: std.bytes.Bytes, from: u64, scan: u64, session: Option<Session>, last: bool, writing: bool, gone: bool, since: u64 }
@@ -43,17 +48,20 @@ pub linear struct Server {
     next_write: u64
     /// The end of Postgres's log, asked for at most once per round of events.
     head: Option<u64>
+    /// Where the rows are kept when there is no Postgres.
+    store: Option<Store>
 }
 
-fn Server.new(move settings: Settings, move secure: Option<tls.TlsServer>, move mirror: sync.core.Mirror, applied: u64, now: u64) -> Server needs { std.sys.Poll } fails { Broken } {
-    let poll = std.sys.Poll.open() catch { e => { if move secure is .Some(t) { t.close() }; fail Broken { why: "$e" } } }
-    Server { settings, secure, mirror, poll, clients: [], free: [], pending: [], applied, waiting: [], written: Map.new(), next_write: now, head: .None }
+fn Server.new(move settings: Settings, move secure: Option<tls.TlsServer>, move store: Option<Store>, move mirror: sync.core.Mirror, applied: u64, now: u64) -> Server needs { std.sys.Poll, std.sys.Fs } fails { Broken } {
+    let poll = std.sys.Poll.open() catch { e => { match move secure { .Some(t) => t.close(), .None => () }; match move store { .Some(x) => x.close(), .None => () }; fail Broken { why: "$e" } } }
+    Server { store, settings, secure, mirror, poll, clients: [], free: [], pending: [], applied, waiting: [], written: Map.new(), next_write: now, head: .None }
 }
 
 fn shut(move c: Client) needs { std.sys.Net } { let Client { line, .. } = move c; line.close() }
 
-fn Server.close(move s: Server) needs { std.sys.Net, std.sys.Poll } {
-    let Server { clients, poll, secure, .. } = move s
+fn Server.close(move s: Server) needs { std.sys.Net, std.sys.Poll, std.sys.Fs } {
+    let Server { clients, poll, secure, store, .. } = move s
+    match move store { .Some(x) => x.close(), .None => () }
     match move secure { .Some(t) => t.close(), .None => () }
     std.sys.Poll.close(mut poll) catch { _ => () }
     for c in move clients { match move c { .Some(k) => shut(k), .None => () } }
@@ -61,7 +69,7 @@ fn Server.close(move s: Server) needs { std.sys.Net, std.sys.Poll } {
 
 fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 
-pub fn Server.run(mut s: Server, mut stream: Replication, mut sql: pg.Conn, listener: std.os.Fd) needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Random, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Broken } {
+pub fn Server.run(mut s: Server, mut stream: Replication, mut sql: Option<pg.Conn>, listener: std.os.Fd) needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Random, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Broken } {
     let want = std.sys.Interest.of(.Readable)
     std.sys.Poll.register_fd(mut s.poll, stream.fd.borrow(), std.sys.Token { raw: 0 }, want) catch { e => fail Broken { why: "$e" } }
     std.sys.Poll.register_fd(mut s.poll, listener.borrow(), std.sys.Token { raw: 1 }, want) catch { e => fail Broken { why: "$e" } }
@@ -95,6 +103,37 @@ pub fn Server.run(mut s: Server, mut stream: Replication, mut sql: pg.Conn, list
         }
     }
 }
+
+/// The same without Postgres: what clients send is there at once.
+pub fn Server.run_alone(mut s: Server, listener: std.os.Fd) needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Random, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Broken } {
+    std.sys.Poll.register_fd(mut s.poll, listener.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable)) catch { e => fail Broken { why: "$e" } }
+    let events: Vec<std.sys.PollEvent> = []
+    let beat: u64 = 0
+    let none: Option<pg.Conn> = .None
+    defer { match move none { .Some(c) => c.close(), .None => () } }
+    while true {
+        events.clear()
+        let _ = std.sys.Poll.wait(mut s.poll, mut events, .Some(1_000_000_000)) catch { e => if e.is_interrupted() { 0u64 } else { fail Broken { why: "$e" } } }
+        let (before, told) = (s.mirror.buckets.last_op(), s.next_write)
+        for e in events {
+            if e.token.raw == 1 { s.welcome(listener); continue }
+            let i = e.token.raw - 2
+            if e.readable || e.hangup || e.error { s.hear(i, mut none) }
+            s.push(i)
+        }
+        if s.mirror.buckets.last_op() != before || s.next_write != told { for i in 0..s.clients.len() { s.push(i) } }
+        let now = std.sys.Clock.now()
+        if beat == 0 || now - beat > KEEPALIVE / 2 {
+            beat = now
+            s.sweep(now)
+            let kept = std.mem.replace<Option<Store>>(mut s.store, .None) ?? continue
+            try { kept.back_up()? } catch { e => std.sys.Stdio.eprintln("garden: ${e.why}") }
+            s.keep_store(kept)
+        }
+    }
+}
+/// Puts the store back, which was taken out to work on it.
+fn Server.keep_store(mut s: Server, move x: Store) needs { std.sys.Fs } { match std.mem.replace<Option<Store>>(mut s.store, .Some(x)) { .Some(old) => old.close(), .None => () } }
 
 /// Takes in what Postgres sent. True when a transaction was applied.
 fn Server.follow(mut s: Server, mut stream: Replication) -> bool needs { std.sys.Net } fails { Broken } {
@@ -135,13 +174,26 @@ fn explain(t: sync.core.Trouble) -> str {
     }
 }
 
+/// `who` can be told that everything up to `id` is there.
+fn Server.has_all(mut s: Server, who: str, id: u64) { if s.written.len() > 10000 { s.written = Map.new() }; s.written.insert(who.clone(), id) }
+
+/// Ends the streams of a device that was signed out.
+fn Server.cut(mut s: Server, device: str) needs { std.sys.Net } {
+    if device == "" { return }
+    for i in 0..s.clients.len() {
+        let c = std.mem.replace<Option<Client>>(mut s.clients[i], .None) ?? continue
+        if std.mem.replace<Option<Session>>(mut c.session, .None) is .Some(x) { if x.device == device { c.gone = true }; c.session = .Some(x) }
+        s.put(i, c)
+    }
+}
+
 /// Finishes uploads whose changes have come back round. True when some did.
 fn Server.settle(mut s: Server, stream: Replication) -> bool needs { std.sys.Net } fails { Broken } {
     if s.waiting.is_empty() { return false }
     let left: Vec<Waiting> = []
     let done = false
     for w in s.waiting {
-        if w.lsn <= s.applied { if s.written.len() > 10000 { s.written = Map.new() }; s.written.insert(w.who.clone(), w.id); done = true } else { left.push(Waiting { who: w.who.clone(), id: w.id, lsn: w.lsn }) }
+        if w.lsn <= s.applied { s.has_all(w.who, w.id); done = true } else { left.push(Waiting { who: w.who.clone(), id: w.id, lsn: w.lsn }) }
     }
     s.waiting = left
     if !s.waiting.is_empty() { stream.report(s.applied, true)? }
@@ -166,7 +218,7 @@ fn Server.put(mut s: Server, i: u64, move c: Client) needs { std.sys.Net } {
 }
 
 /// Reads from client `i` and acts on whole requests.
-fn Server.hear(mut s: Server, i: u64, mut sql: pg.Conn) needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } {
+fn Server.hear(mut s: Server, i: u64, mut sql: Option<pg.Conn>) needs { std.sys.Random, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } {
     if i >= s.clients.len() { return }
     let c = std.mem.replace<Option<Client>>(mut s.clients[i], .None) ?? return
     for _ in 0..16 {
@@ -227,24 +279,52 @@ fn Server.caller(mut s: Server, rx: [u8], head: http.RequestHead) -> Option<Call
     .Some(Caller { user: t.claims.sub ?? return .None, claims: scalars(all), expires: t.claims.exp ?? 0 })
 }
 
-fn Server.serve(mut s: Server, mut c: Client, req: http.WireRequest, mut sql: pg.Conn) needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } {
+fn Server.serve(mut s: Server, mut c: Client, req: http.WireRequest, mut sql: Option<pg.Conn>) needs { std.sys.Random, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } {
     let raw = c.rx.view_of()
     let target = std.text.from_utf8_lossy(raw[req.head.target.off.to_u64()..req.head.target.off.to_u64() + req.head.target.len.to_u64()])
     let path: str = target[..req.head.path_len.to_u64()].clone()
     let query: str = if path.len() < target.len() { target[path.len() + 1..].clone() } else { "" }
+    // Somebody who doesn't encrypt gets to hear how to, and nothing else.
+    if c.line.is_bare() {
+        c.last = true
+        if path == "/certificate" && s.settings.own != "" { answer(mut c, 200, "{\"certificate\":${std.json.encode(s.settings.own)}}") } else { refuse(mut c, 400, "this server is only reached with https://") }
+        return
+    }
     if path == "/" && s.settings.page != "" { page(mut c, s.settings.page); return }
     // Where people sign in, for apps that know only this address.
-    if path == "/login" { if s.settings.login is .Some(l) { answer(mut c, 200, "{\"issuer\":${std.json.encode(l.issuer)},\"client\":${std.json.encode(l.client)}}") } else { refuse(mut c, 404, "nobody signs in here") }; return }
+    if path == "/login" { if s.settings.login is .Some(l) { answer(mut c, 200, "{\"issuer\":${std.json.encode(l.issuer)},\"client\":${std.json.encode(l.client)},\"plain\":${s.settings.plain},\"devices\":${s.store is .Some(_)}}") } else { refuse(mut c, 404, "nobody signs in here") }; return }
     if path == "/probes/liveness" { answer(mut c, 200, "{\"ready\":true}"); return }
     let who = s.caller(raw, req.head) ?? { refuse(mut c, 401, "a valid token is needed"); return }
     let body: Vec<u8> = raw[req.body.off.to_u64()..req.body.off.to_u64() + req.body.len.to_u64()].to_vec()
+    let device = ""
+    if std.mem.replace<Option<Store>>(mut s.store, .None) is .Some(found) {
+        let kept = found
+        let secret = said(raw, req.head, "Garden-Device")
+        let ok = path == "/devices" && req.head.method is .Post
+        if ok {
+            let made: Result<str, str> = try { kept.introduce(mut s.mirror, who, std.json.decode_bytes<Introduction>(body.view_of()) catch { _ => Introduction {} })? } catch { e => .Err(e.why) }
+            match made { .Ok(x) => answer(mut c, 200, "{\"secret\":${std.json.encode(x)}}"), .Err(why) => refuse(mut c, 403, why) }
+            s.keep_store(kept)
+            return
+        }
+        let let_in = kept.admit(mut s.mirror, who, secret)
+        if path == "/devices/out" && let_in is .Ok(_) {
+            let id = (std.json.decode_bytes<Out>(body.view_of()) catch { _ => Out {} }).id
+            let no: Option<str> = try { kept.sign_out(mut s.mirror, who, id)? } catch { e => .Some(e.why) }
+            if no is .Some(why) { refuse(mut c, 403, why) } else { s.cut(id); answer(mut c, 200, "{}") }
+            s.keep_store(kept)
+            return
+        }
+        s.keep_store(kept)
+        match let_in { .Ok(id) => { device = id }, .Err(why) => { refuse(mut c, 403, why); return } }
+    }
     if path.starts_with("/files/") { s.files(mut c, req.head.method, path[7..].clone(), query, body, who); return }
     match path {
         "/sync/stream" => {
             let r = std.json.decode_bytes<sync.core.StreamRequest>(body.view_of()) catch { e => { refuse(mut c, 400, "$e"); return } }
             if !r.raw_data { refuse(mut c, 400, "only raw_data clients are supported"); return }
             let names = s.mirror.names_for(who.user, who.claims, scalars(r.parameters))
-            let session = Session { who: "${who.user}/${r.client_id}", expires: who.expires, names, at: [], sent: [], goal: [], started: false, busy: false, wrote: 0, told: std.sys.Clock.now() }
+            let session = Session { who: "${who.user}/${r.client_id}", expires: who.expires, names, at: [], sent: [], goal: [], started: false, busy: false, wrote: 0, told: std.sys.Clock.now(), device: device.clone() }
             for n in session.names {
                 let at = s.mirror.buckets.find(n)
                 let have: u64 = 0
@@ -269,7 +349,7 @@ fn Server.serve(mut s: Server, mut c: Client, req: http.WireRequest, mut sql: pg
         }
         "/upload" => {
             let batch = std.json.decode_bytes<Batch>(body.view_of()) catch { e => { refuse(mut c, 400, "$e"); return } }
-            let bad = s.store(batch, who, mut sql) catch { e => { refuse(mut c, 422, e.why); return } }
+            let bad = s.write_down(batch, who, mut sql) catch { e => { refuse(mut c, 422, e.why); return } }
             if bad is .Some(why) { refuse(mut c, 403, why) } else { answer(mut c, 200, "{}") }
         }
         _ => refuse(mut c, 404, "no such address")
@@ -277,8 +357,15 @@ fn Server.serve(mut s: Server, mut c: Client, req: http.WireRequest, mut sql: pg
 }
 
 /// Arranges for `who` to be told, once everything now in Postgres has come back round, by an id.
-fn Server.confirm(mut s: Server, who: str, mut sql: pg.Conn) -> u64 needs { std.sys.Net, std.sys.Poll } fails { Broken } {
-    if s.head is .None { s.head = .Some(position(text_of(sql.simple_query("SELECT pg_current_wal_lsn()") catch { e => fail Broken { why: "$e" } }, 0, 0))?) }
+fn Server.confirm(mut s: Server, who: str, mut sql: Option<pg.Conn>) -> u64 needs { std.sys.Net, std.sys.Poll } fails { Broken } {
+    if s.store is .Some(_) {
+        s.next_write += 1
+        s.has_all(who, s.next_write)
+        return s.next_write
+    }
+    if s.head is .None {
+        s.head = .Some(position(text_of(ask(mut sql, "SELECT pg_current_wal_lsn()")?, 0, 0))?)
+    }
     s.next_write += 1
     s.waiting.push(Waiting { who: who.clone(), id: s.next_write, lsn: s.head ?? 0 })
     s.next_write
@@ -296,8 +383,28 @@ pub struct Crud { pub op: str, pub table: str, pub id: str, pub data: Option<Map
 
 fn quoted(name: str) -> str { "\"${name.replace("\"", "\"\"")}\"" }
 
-/// Writes a client's changes, all or none. Answers why not if a rule forbids one.
-fn Server.store(s: Server, b: Batch, who: Caller, mut sql: pg.Conn) -> Option<str> needs { std.sys.Net, std.sys.Poll } fails { Broken } {
+/// The value of a header, or "".
+fn said(rx: [u8], head: http.RequestHead, name: str) -> str {
+    let span = try { http.header(rx, head, name)? } catch { _ => return "" }
+    std.text.from_utf8_lossy(rx[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()])
+}
+
+/// Writes a client's changes where the rows are kept.
+fn Server.write_down(mut s: Server, b: Batch, who: Caller, mut sql: Option<pg.Conn>) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Broken } {
+    if std.mem.replace<Option<Store>>(mut s.store, .None) is .Some(found) {
+        let kept = found
+        let r: Result<Option<str>, Broken> = try { .Ok(kept.take(mut s.mirror, b, who)?) } catch { e => .Err(e) }
+        s.keep_store(kept)
+        return match r { .Ok(no) => no, .Err(e) => fail e }
+    }
+    let db = std.mem.replace<Option<pg.Conn>>(mut sql, .None) ?? fail Broken { why: "no Postgres" }
+    let r: Result<Option<str>, Broken> = try { .Ok(s.store_rows(b, who, mut db)?) } catch { e => .Err(e) }
+    match std.mem.replace<Option<pg.Conn>>(mut sql, .Some(db)) { .Some(old) => old.close(), .None => () }
+    match r { .Ok(no) => no, .Err(e) => fail e }
+}
+
+/// Writes a client's changes to Postgres, all or none. Answers why not if a rule forbids one.
+fn Server.store_rows(s: Server, b: Batch, who: Caller, mut sql: pg.Conn) -> Option<str> needs { std.sys.Net, std.sys.Poll } fails { Broken } {
     let _ = sql.simple_query("BEGIN") catch { e => fail Broken { why: "$e" } }
     let done = false
     defer { if !done { let _ = sql.simple_query("ROLLBACK") catch { _ => [] } } }

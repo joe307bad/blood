@@ -1,0 +1,129 @@
+/// The machines and apps that are signed in, for a service that keeps its rows in a file. A person's
+/// login can be on several devices at once, and one browser session may have let all of them in. So
+/// the service gives each device a secret of its own when somebody signs in there, and a device whose
+/// secret was taken back is refused, whatever its login says.
+namespace sync.service
+
+/// The table everybody in a team sees them in.
+const LOGINS: str = "logins"
+/// How often, in seconds, "last seen" is told to the team.
+const SEEN_AGAIN: i64 = 600
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct About { pub id: str, pub name: str, pub system: str = "", pub who: str = "", pub user: str = "", pub since: str = "", pub seen: str = "" }
+struct Device { about: About, secret: str, sid: str, bucket: str, team: str, out: bool, told: i64 }
+@derive(std.Json)
+struct Introduction { name: str = "", system: str = "" }
+@derive(std.Json)
+struct Out { id: str = "" }
+
+fn digest(text: str) -> str { let h = std.crypto.Sha256.new(); h.update(text); std.enc.hex_32(h.finish()) }
+
+fn Store.learn_devices(mut s: Store) needs { std.sys.Fs } fails { Broken } {
+    let r = s.ask("SELECT secret, sid, about, out FROM devices", [])?
+    for i in 0..r.len() {
+        let about = std.json.decode<About>(text_at(r, i, 2)) catch { _ => continue }
+        s.devices.push(Device { about, secret: text_at(r, i, 0), sid: text_at(r, i, 1), bucket: "", team: "", out: number_at(r, i, 3) > 0, told: 0 })
+    }
+}
+
+/// Shows device `i` to its team, or takes it away once it is out.
+fn Store.tell(mut s: Store, mut m: sync.core.Mirror, i: u64) needs { std.sys.Fs, std.sys.Clock } fails { Broken } {
+    let d = s.devices[i]
+    let (id, bucket, team, about, out) = (d.about.id.clone(), d.bucket.clone(), d.team.clone(), std.json.encode(d.about), d.out)
+    if bucket == "" { return }
+    let key = row_key(LOGINS, team, id)
+    let (was, now) = s.data_of([], bucket, key)?
+    if out && now is .None { return }
+    let row: Map<str, std.json.Value> = Map.new()
+    for (k, v) in [("id", id.clone()), ("team", team.clone()), ("at", std.time.format_rfc3339(std.sys.Clock.wall())), ("login", about.clone())] { row.insert(k.clone(), .Str { value: v.clone() }) }
+    s.keep(mut m, [Staged { n: s.last + 1, was, bucket, kind: LOGINS, id, key, data: if out { .None } else { .Some(std.json.encode(row)) } }])?
+}
+
+/// Whether this caller may go on: `.Ok` with the device's id, "" for an app that doesn't say which
+/// device it is, or why not.
+fn Store.admit(mut s: Store, mut m: sync.core.Mirror, who: Caller, secret: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Clock } {
+    let (sid, now) = (who.claims.get_cloned("sid") ?? "", seconds())
+    if secret == "" {
+        // An older app. It can't be told from a device that was signed out and hides it.
+        for d in s.devices { if d.out && d.sid == sid { return .Err("this device was signed out; sign in again") } }
+        return .Ok("")
+    }
+    let hash = digest(secret)
+    for i in 0..s.devices.len() {
+        if s.devices[i].secret != hash { continue }
+        if s.devices[i].out || s.devices[i].about.user != who.user { return .Err("this device was signed out; sign in again") }
+        let (team, buckets) = (who.claims.get_cloned("team") ?? "", m.rules.buckets_for(who.user, who.claims, Map.new()))
+        if buckets.len() != 1 { return .Err("this login has no team") }
+        let moved = s.devices[i].bucket != "" && s.devices[i].bucket != buckets[0]
+        if moved || now - s.devices[i].told > SEEN_AGAIN {
+            let _ = try {
+                if moved { s.devices[i].out = true; s.tell(mut m, i)?; s.devices[i].out = false }
+                s.devices[i].bucket = buckets[0].clone()
+                s.devices[i].team = team
+                s.devices[i].told = now
+                s.devices[i].about.seen = std.time.format_rfc3339(std.sys.Clock.wall())
+                s.tell(mut m, i)?
+                true
+            } catch { _ => false }
+        }
+        return .Ok(s.devices[i].about.id.clone())
+    }
+    .Err("this device isn't signed in here; sign in again")
+}
+
+/// Whether the token came from somebody allowing a device in the browser, and not from renewing an
+/// older login. Keycloak says so in the token's id, `ofrtdg:...`; what doesn't say is `.None`.
+fn just_signed_in(who: Caller) -> Option<bool> {
+    let id = who.claims.get_cloned("jti") ?? return .None
+    let at = id.find(":") ?? return .None
+    if at != 6 { return .None }
+    .Some(id[4..6] == "dg")
+}
+
+/// Cut to `most` bytes; a character that the cut would split goes too.
+fn brief(text: str, most: u64) -> str {
+    let raw: [u8] = text
+    if raw.len <= most { return text.clone() }
+    let end = most
+    while end > 0 && raw[end] >= 128 && raw[end] < 192 { end -= 1 }
+    text[..end].clone()
+}
+
+/// Takes a device in, and answers its secret.
+fn Store.introduce(mut s: Store, mut m: sync.core.Mirror, who: Caller, x: Introduction) -> Result<str, str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Broken } {
+    let sid = who.claims.get_cloned("sid") ?? ""
+    match just_signed_in(who) {
+        .Some(true) => ()
+        .Some(false) => return .Err("sign in again on this device")
+        .None => for d in s.devices { if d.out && d.sid == sid { return .Err("this login was signed out; sign out in the browser too, then sign in again") } }
+    }
+    let raw = std.sys.Random.bytes(32) catch { _ => fail Broken { why: "no random numbers" } }
+    let secret = std.enc.base64_str(raw.view_of(), .UrlNoPad)
+    let now = std.time.format_rfc3339(std.sys.Clock.wall())
+    let hash = digest(secret)
+    let name: str = if x.name == "" { "A device" } else { brief(x.name, 100) }
+    let about = About { id: hash[..16].clone(), name, system: brief(x.system, 40), who: who.claims.get_cloned("preferred_username") ?? "", user: who.user.clone(), since: now.clone(), seen: now }
+    s.run_sql("INSERT INTO devices VALUES (?, ?, ?, ?, ?, 0)", [t(about.id), t(hash), t(sid), t(who.user), t(std.json.encode(about))])?
+    s.devices.push(Device { about, secret: hash, sid, bucket: "", team: "", out: false, told: 0 })
+    let _ = s.admit(mut m, who, secret)
+    .Ok(secret)
+}
+
+/// Signs a device out. Only the person whose login it has may.
+fn Store.sign_out(mut s: Store, mut m: sync.core.Mirror, who: Caller, id: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } fails { Broken } {
+    for i in 0..s.devices.len() {
+        if s.devices[i].about.id != id || s.devices[i].out { continue }
+        if s.devices[i].about.user != who.user { return .Some("only ${s.devices[i].about.who} can sign this device out") }
+        s.run_sql("UPDATE devices SET out = 1 WHERE id = ?", [t(id)])?
+        s.devices[i].out = true
+        if s.devices[i].bucket == "" {
+            // Not heard from since the server started. It is the caller's own, so in the caller's team.
+            let buckets = m.rules.buckets_for(who.user, who.claims, Map.new())
+            if buckets.len() == 1 { s.devices[i].bucket = buckets[0].clone(); s.devices[i].team = who.claims.get_cloned("team") ?? "" }
+        }
+        s.tell(mut m, i)?
+        return .None
+    }
+    .Some("no such device")
+}

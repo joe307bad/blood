@@ -1,0 +1,110 @@
+/// The whole service in one process with one file: no Postgres, and people sign in elsewhere.
+namespace sync.service
+
+pub struct Alone {
+    /// Where everything is kept: the rows, their backups, pictures and a certificate of its own.
+    pub folder: str
+    pub rules: str
+    pub issuer: str
+    /// Where the provider's keys are, when this machine reaches it by another address.
+    pub keys_at: str = ""
+    pub client: str = "garden"
+    pub host: Option<std.sys.Ipv4Addr> = .None
+    pub port: u16
+    /// The name or address people reach this by, for a certificate of its own.
+    pub name: str = ""
+    pub cert: str = ""
+    pub key: str = ""
+    pub plain: bool = false
+    pub page: str = ""
+}
+
+fn secret_32() -> [u8; 32] needs { std.sys.Random } fails { Broken } {
+    let raw = std.sys.Random.bytes(32) catch { _ => fail Broken { why: "no random numbers" } }
+    let out: [u8; 32] = [0; 32]
+    for i in 0..32u64 { out[i] = raw[i] }
+    out
+}
+fn serial() -> [u8; 16] needs { std.sys.Random } fails { Broken } {
+    let raw = secret_32()?
+    let out: [u8; 16] = [0; 16]
+    for i in 0..16u64 { out[i] = raw[i] }
+    // Positive, and never zero.
+    out[0] = (out[0] & 0x3f) | 0x40
+    out
+}
+
+/// A certificate that nobody else vouches for. Its authority is made once and kept, so what people
+/// have compared stays the same; the certificate itself is made anew at every start.
+fn own_certificate(folder: str, name: str) -> (str, str, str) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Broken } {
+    let (cert_file, key_file) = ("$folder/authority.pem", "$folder/authority.key")
+    let now = std.sys.Clock.wall().ns
+    let year: i64 = 31_536_000_000_000_000
+    let since = std.time.Timestamp { ns: now - year / 365 }
+    if !(std.sys.Fs.exists(key_file) ?? false) {
+        let key = secret_32()?
+        let number = serial()?
+        let made = tls.cert_ca_p256(tls.CertAuthority { common_name: "Garden server $name", key, serial: number, validity: tls.CertValidity { not_before: since, not_after: std.time.Timestamp { ns: now + 20 * year } } }) catch { e => fail Broken { why: "can't make a certificate: $e" } }
+        try {
+            std.sys.Fs.write(cert_file, made)?
+            // Nobody else may read it, from the start.
+            let fd = std.sys.Fs.open(key_file, .ReadWriteCreateTrunc)?
+            defer std.sys.Fs.close(move fd) ?? ()
+            std.sys.set_file_mode(fd, 0o600)?
+            std.sys.Fs.write_all(fd, key)?
+        } catch { e => fail Broken { why: "can't keep a certificate in $folder: $e" } }
+    }
+    let ca = std.sys.Fs.read(cert_file) catch { e => fail Broken { why: "$cert_file: $e" } }
+    let raw = std.sys.Fs.read(key_file) catch { e => fail Broken { why: "$key_file: $e" } }
+    if raw.len() != 32 { fail Broken { why: "$key_file is damaged; remove it and $cert_file, and people will be asked to trust the new certificate" } }
+    let key: [u8; 32] = [0; 32]
+    for i in 0..32u64 { key[i] = raw[i] }
+    let leaf_key = secret_32()?
+    let number = serial()?
+    let leaf = tls.cert_leaf_p256(name, tls.CertValidity { not_before: since, not_after: std.time.Timestamp { ns: now + 5 * year } }, ca.view_of(), key, leaf_key, number) catch { e => fail Broken { why: "can't make a certificate for \"$name\": $e" } }
+    let leaf_pem = tls.p256_pkcs8_pem(leaf_key) catch { e => fail Broken { why: "$e" } }
+    let own = std.text.from_utf8_lossy(tls.cert_pem(ca.view_of()).view_of())
+    ("${std.text.from_utf8_lossy(tls.cert_pem(leaf.view_of()).view_of())}$own", std.text.from_utf8_lossy(leaf_pem.view_of()), own)
+}
+
+/// What people compare: the SHA-256 of the certificate, in pairs.
+pub fn fingerprint(pem: str) -> str {
+    let text = ""
+    for line in pem.split("\n") { if !line.contains("-----") { text.push(line.trim()) } }
+    let der = std.enc.base64_decode_vec(text, .Standard) catch { _ => return "" }
+    let h = std.crypto.Sha256.new()
+    h.update(der.view_of())
+    let hex = std.enc.hex_32(h.finish()).upper()
+    let out: Vec<str> = []
+    for i in 0..32u64 { out.push(hex[i * 2..i * 2 + 2].clone()) }
+    std.text.join(out, ":")
+}
+
+/// Serves until stopped.
+pub fn serve_alone(x: Alone) needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio } fails { Broken } {
+    let nobody = secret_32()?
+    let rules = sync.core.Rules.parse(x.rules) catch { e => fail Broken { why: "the rules: ${e.at}: ${e.why}" } }
+    let began = std.sys.Clock.wall().ns.to_u64() / 1000
+    let (chain, key, own): (str, str, str) = if x.plain && x.cert == "" { ("", "", "") } else if x.cert != "" {
+        (std.sys.Fs.read_text(x.cert) catch { _ => fail Broken { why: "can't read ${x.cert}" } }, std.sys.Fs.read_text(x.key) catch { _ => fail Broken { why: "can't read ${x.key}" } }, "")
+    } else {
+        std.sys.Fs.make_dir_all(x.folder) catch { e => fail Broken { why: "can't make ${x.folder}: $e" } }
+        own_certificate(x.folder, x.name)?
+    }
+    let secure: Option<tls.TlsServer> = if chain == "" { .None } else { .Some(secure_with(chain, key)?) }
+    let listener = std.sys.Net.listen(if x.host is .Some(ip) { std.sys.SocketAddr.v4(ip, x.port) } else { std.sys.SocketAddr.unspecified(x.port) }, std.sys.ListenOptions { backlog: 1024 }) catch { e => { match move secure { .Some(t) => t.close(), .None => () }; fail Broken { why: "can't listen on port ${x.port}: $e" } } }
+    defer std.sys.Net.close_quiet(move listener)
+    let (store, mirror) = open_store(x.folder, rules) catch { e => { match move secure { .Some(t) => t.close(), .None => () }; fail e } }
+    let settings = Settings {
+        login: .Some(Login { keys_at: if x.keys_at != "" { x.keys_at.clone() } else { "${x.issuer}/protocol/openid-connect/certs" }, client: x.client.clone(), own: "team", issuer: x.issuer.clone() })
+        // Nobody has this key, so only people who signed in get in.
+        key: jwt.VerifyingKey.hs256(nobody) catch { _ => { match move secure { .Some(t) => t.close(), .None => () }; store.close(); fail Broken { why: "no key" } } }
+        audience: .Some("garden"), files: "${x.folder}/files", page: x.page.clone(), port: x.port, host: x.host, own: own.clone(), plain: x.plain
+    }
+    let server = Server.new(settings, secure, .Some(store), mirror, 0, began)?
+    defer server.close()
+    std.sys.Net.set_nonblocking(listener, true) catch { e => fail Broken { why: "$e" } }
+    std.sys.Stdio.eprintln("garden: serving ${x.folder} on port ${x.port}, ${if chain == "" { "not encrypted" } else if own != "" { "encrypted with a certificate of its own" } else { "encrypted" }}; people sign in at ${x.issuer}")
+    if own != "" { std.sys.Stdio.eprintln("garden: the first time, a device shows this server's fingerprint. Compare it with\n  ${fingerprint(own)}") }
+    server.run_alone(listener)?
+}
