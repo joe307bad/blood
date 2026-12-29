@@ -46,7 +46,6 @@ jobs:
       - name: Start the server
         run: |
           mv bin/garden-x86_64 bin/garden; chmod +x bin/garden; echo "$PWD/bin" >> "$GITHUB_PATH"; export PATH="$PWD/bin:$PATH"
-          curl -fsSL -o bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64; chmod +x bin/cloudflared
           python3 -m pip install -q --break-system-packages robotframework==7.5.1
           nohup python3 .garden/tests/steps/systems.py host "$RUNNER_TEMP/host" > "$RUNNER_TEMP/host.log" 2>&1 &
           n=0; until [ -f "$RUNNER_TEMP/host/address.json" ]; do n=$((n+1)); [ $n -lt 240 ] || { cat "$RUNNER_TEMP/host.log"; exit 1; }; sleep 1; done
@@ -54,7 +53,7 @@ jobs:
         with: { name: address, path: "${{ runner.temp }}/host/address.json", retention-days: 1 }
       - run: python3 -m robot --variable ADDRESS:"$RUNNER_TEMP/host/address.json" --outputdir target/robot .garden/tests/systems.robot
       - if: always()
-        run: tail -n 40 "$RUNNER_TEMP/host.log" "$RUNNER_TEMP"/host/*.log || true
+        run: tail -n 40 "$RUNNER_TEMP/host.log" "$RUNNER_TEMP"/host/*.log | cut -c1-400 || true
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: robot-systems, path: target/robot, if-no-files-found: ignore }
