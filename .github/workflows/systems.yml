@@ -70,7 +70,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: "${{ matrix.program }}", path: bin }
       - run: |
-          [ ! -f bin/garden-x86_64 ] || mv bin/garden-x86_64 bin/garden; chmod +x bin/*; echo "$PWD/bin" >> "$GITHUB_PATH"
+          [ ! -f bin/garden-x86_64 ] || mv bin/garden-x86_64 bin/garden; chmod +x bin/*; echo "$(cygpath -w "$PWD/bin" 2>/dev/null || echo "$PWD/bin")" >> "$GITHUB_PATH"
           python -m pip install -q robotframework==7.5.1 || python3 -m pip install -q --break-system-packages robotframework==7.5.1
       - name: Wait for the server's address
         run: |
