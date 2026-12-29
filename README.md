@@ -25,9 +25,9 @@ A first version of steps 1 to 4 exists, all in Blood. Medians, less is better; e
 | **Marrow**: power-on until containers run | 1.75 s | BurmillaOS 10.70 s | [marrow](docs/records/marrow.json) |
 | **Marrow**: idle memory | 163 MB | BurmillaOS 695 MB | |
 
-Garden produced every number and refuses a release when a limit doesn't clearly hold. Its gates run in [`bench.yml`](.github/workflows/bench.yml) and [`mac-checks.sh`](tools/mac-checks.sh). The documentation and the story with pictures are in [`site/`](site): `cd site && npm install && npm run dev`.
+Garden produced every number and refuses a release when a limit doesn't clearly hold. Its gates run in [`bench.yml`](.github/workflows/bench.yml) and on a Mac with `checks apps`. The documentation and the story with pictures are in [`site/`](site): `cd site && npm install && npm run dev`.
 
-**What must work** for each step to be finished is in [`checks.toml`](checks.toml): applications, their scenarios and the use cases of each, with a test for every one that has been built. `checks checks.toml` ([`tools/checks`](tools/checks)) runs them and says how far each is. None is feature complete yet, and the list says what is missing. Agents drive all of it [over MCP](garden/README.md#for-agents).
+**What must work** for each step to be finished is in [`checks.toml`](checks.toml): applications, their scenarios and the use cases of each, with a test for every one that has been built. Garden's own are in [`.garden`](.garden/garden.toml), with their Robot tests. `checks checks.toml` ([`tools/checks`](tools/checks)) runs them and says how far each is. None is feature complete yet, and the list says what is missing. Agents drive all of it [over MCP](garden/README.md#for-agents).
 
 The names are only names: `sh tools/rename.sh sync relay` [changes one everywhere](garden/README.md#changing-names).
 

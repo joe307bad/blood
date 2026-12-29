@@ -3,7 +3,7 @@
 name: site
 on:
   pull_request:
-    paths: ["site/**", "docs/**", "checks.toml", "**/*.blood", ".github/workflows/site.yml"]
+    paths: ["site/**", "docs/**", "checks.toml", ".garden/**", "**/*.blood", ".github/workflows/site.yml"]
   workflow_dispatch:
 concurrency: { group: "site-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }
 permissions: { contents: read }
