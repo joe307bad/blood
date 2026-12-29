@@ -63,7 +63,7 @@ fn own_certificate(folder: str, name: str) -> (str, str, str) needs { std.sys.Fs
     for i in 0..32u64 { key[i] = raw[i] }
     let leaf_key = secret_32()?
     let number = serial()?
-    let leaf = tls.cert_leaf_p256(name, tls.CertValidity { not_before: since, not_after: std.time.Timestamp { ns: now + 5 * year } }, ca.view_of(), key, leaf_key, number) catch { e => fail Broken { why: "can't make a certificate for \"$name\": $e" } }
+    let leaf = tls.cert_leaf_p256(sync.core.OWN_NAME, tls.CertValidity { not_before: since, not_after: std.time.Timestamp { ns: now + 5 * year } }, ca.view_of(), key, leaf_key, number) catch { e => fail Broken { why: "can't make a certificate : $e" } }
     let leaf_pem = tls.p256_pkcs8_pem(leaf_key) catch { e => fail Broken { why: "$e" } }
     let own = std.text.from_utf8_lossy(tls.cert_pem(ca.view_of()).view_of())
     ("${std.text.from_utf8_lossy(tls.cert_pem(leaf.view_of()).view_of())}$own", std.text.from_utf8_lossy(leaf_pem.view_of()), own)

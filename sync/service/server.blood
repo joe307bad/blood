@@ -294,7 +294,12 @@ fn Server.serve(mut s: Server, mut c: Client, req: http.WireRequest, mut sql: Op
     // Where people sign in, for apps that know only this address.
     if path == "/login" { if s.settings.login is .Some(l) { answer(mut c, 200, "{\"issuer\":${std.json.encode(l.issuer)},\"client\":${std.json.encode(l.client)},\"plain\":${s.settings.plain},\"devices\":${s.store is .Some(_)}}") } else { refuse(mut c, 404, "nobody signs in here") }; return }
     if path == "/probes/liveness" { answer(mut c, 200, "{\"ready\":true}"); return }
-    let who = s.caller(raw, req.head) ?? { refuse(mut c, 401, "a valid token is needed"); return }
+    let who = s.caller(raw, req.head) ?? {
+        // A login that can't be checked isn't a wrong one: whoever asks shall ask again.
+        if s.settings.login is .Some(l) { if l.silent { refuse(mut c, 503, "this server can't check logins now: Keycloak doesn't answer it"); return } }
+        refuse(mut c, 401, "a valid token is needed")
+        return
+    }
     let body: Vec<u8> = raw[req.body.off.to_u64()..req.body.off.to_u64() + req.body.len.to_u64()].to_vec()
     let device = ""
     if std.mem.replace<Option<Store>>(mut s.store, .None) is .Some(found) {

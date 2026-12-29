@@ -1,5 +1,9 @@
 namespace sync.core
 
+/// The name in a certificate that a server made itself. It is the same everywhere: people type an
+/// address that the server can't know, and compare the fingerprint, which says which server it is.
+pub const OWN_NAME: str = "garden-server.internal"
+
 /// What people compare: the SHA-256 of the certificate, in pairs.
 pub fn fingerprint(pem: str) -> str {
     let text = ""
