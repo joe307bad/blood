@@ -67,9 +67,16 @@ fn start() needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.
     defer std.sys.Net.close_quiet(move listener)
     std.sys.Net.set_nonblocking(listener, true) catch { e => fail Broken { why: "$e" } }
     let applied = position(made[1])?
-    let server = Server.new(settings, mirror, applied, began)?
+    let certificate = std.os.env("SYNC_CERT") ?? ""
+    let secure: Option<tls.TlsServer> = if certificate == "" { .None } else {
+        let file = setting("SYNC_CERT_KEY")?
+        let chain = std.sys.Fs.read_text(certificate) catch { _ => fail Broken { why: "can't read $certificate" } }
+        let key = std.sys.Fs.read_text(file) catch { _ => fail Broken { why: "can't read $file" } }
+        .Some(secure_with(chain, key)?)
+    }
+    let server = Server.new(settings, secure, mirror, applied, began)?
     defer server.close()
-    std.sys.Stdio.eprintln("sync: $rows rows from ${tables.len()} tables in ${(std.sys.Clock.wall().ns.to_u64() / 1000 - began) / 1000} ms; listening on port $port")
+    std.sys.Stdio.eprintln("sync: $rows rows from ${tables.len()} tables in ${(std.sys.Clock.wall().ns.to_u64() / 1000 - began) / 1000} ms; listening on port $port${if certificate == "" { "" } else { ", encrypted" }}")
     server.run(mut stream, mut sql, listener)?
 }
 

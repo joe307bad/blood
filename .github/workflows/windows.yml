@@ -24,16 +24,11 @@ jobs:
           blood pkg fetch
           New-Item -ItemType Directory -Force target/bin | Out-Null
           blood build garden.cli.main -o target/bin/garden.exe
-      - name: Run it
+      - name: Garden's use cases that need Windows
         run: |
-          $env:GARDEN_DB = "$env:RUNNER_TEMP\garden.db"
-          target/bin/garden.exe status
-          $ask = @(
-            '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}'
-            '{"jsonrpc":"2.0","method":"notifications/initialized"}'
-            '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"save_app","arguments":{"id":"shop","name":"Shop"}}}'
-            '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}'
-          )
-          $said = $ask | target/bin/garden.exe mcp
-          $said
-          if (-not ("$said" -match 'Shop \(shop\)')) { throw "the MCP didn't answer as it should" }
+          python -m pip install -q robotframework==7.5.1
+          $env:PATH = "$PWD\target\bin;$env:PATH"
+          python -m robot --variable BUILD:no --include windows --outputdir target/robot .garden/tests/server.robot
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: robot-windows, path: target/robot, if-no-files-found: ignore }
