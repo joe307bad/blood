@@ -1,5 +1,5 @@
 #!/bin/sh
-# Garden and Plasma on a real Mac: every use case, the layout of every iPhone screen, and with `team`
+# Garden on a real Mac: every use case, the layout of every iPhone screen, and with `team`
 # also the apps in a team with a real Sync. Run it on your own Mac before a merge that touches the
 # apps: GitHub's Macs are too seldom free to wait for. It closes Garden, and opens windows.
 # usage: mac-checks.sh [team]   (team also needs brew, Java 21, and leave to type: System Settings,
@@ -22,8 +22,8 @@ if [ "${1:-}" = team ]; then
   sh garden/e2e/devices.sh "target/$APP_NAME.app" "target/phone/$APP_NAME.app" "$APP_ID" target/shots || failed="$failed team"
 fi
 # Not the benchmarks: they force other apps to quit, TextEdit among them. On a Mac nobody is using:
-# checks plasma --only "launch to window"
-checks plasma --list checks.toml --no-benchmarks --candidate "$(git rev-parse --short HEAD)" --json target/shots/plasma.json | tee target/shots/plasma.txt
-! grep -q '^  FAIL ' target/shots/plasma.txt || failed="$failed plasma"
+# checks apps --only "launch to window"
+checks apps --list checks.toml --no-benchmarks --candidate "$(git rev-parse --short HEAD)" --json target/shots/apps.json | tee target/shots/apps.txt
+! grep -q '^  FAIL ' target/shots/apps.txt || failed="$failed apps"
 [ -z "$failed" ] || { echo "mac-checks: failed:$failed" >&2; exit 1; }
 echo "mac-checks: ok"

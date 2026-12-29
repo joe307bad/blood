@@ -1,5 +1,4 @@
 // Builds the site into dist/, or serves it while you write: `npm run dev`.
-// ONLY=plasma builds that product's docs alone into dist-plasma/, for a domain of its own.
 // SITE_URL is where it will live, such as https://example.org/blood/. Pictures for shared links
 // need it, because the sites that show them ask for a full address.
 import { mkdir, readFile, rm, writeFile, readdir } from 'node:fs/promises'
@@ -8,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { build, createServer } from 'vite'
 
 process.chdir(import.meta.dirname)
-const dist = process.env.ONLY ? `dist-${process.env.ONLY}` : 'dist'
+const dist = 'dist'
 const site = process.env.SITE_URL ? new URL(process.env.SITE_URL.replace(/\/?$/, '/')) : undefined
 const base = (process.env.BASE = site?.pathname ?? '/')
 const url = (path) => (site ? new URL(path.slice(1), site).href : base + path.slice(1))
@@ -46,12 +45,6 @@ if (dev) {
     const html = render(page, { assets, url })
     made.set(page.path, html)
     for (const [file, data] of [[`${dist}${page.path}index.html`, placed(html)], [`${dist}${card(page)}`, await draw(page)]]) { await mkdir(dirname(file), { recursive: true }); await writeFile(file, data) }
-  }
-  if (process.env.ONLY) {
-    const lost = { title: 'Page not found', description: 'It may have moved.', kind: 'lost', path: '/404' }
-    await writeFile(join(dist, '404.html'), render(lost, { assets, url }))
-    await writeFile(join(dist, 'robots.txt'), `User-agent: *\nAllow: /\n${site ? `Sitemap: ${url('/sitemap.txt')}\n` : ''}`)
-    if (site) await writeFile(join(dist, 'sitemap.txt'), pages.map((p) => url(p.path)).join('\n') + '\n')
   }
   await vite.close()
   // Every link must lead somewhere, to the very heading it names.
