@@ -189,11 +189,18 @@ fn Line.write(mut l: Line, out: std.bytes.Bytes, mut from: u64) -> Turn needs { 
     }
 }
 
-/// Sends what is sealed already. `Over` if the client is gone.
+/// Sends what is sealed already, or what the greeting has to say. It never reads: what came from the client
+/// would be off the socket then, and nobody would be told that it is there. `Over` if the client is gone.
 fn Line.flush(mut l: Line) -> Turn needs { std.sys.Net, std.sys.Clock } {
-    if l.greeting() { let none = std.bytes.Bytes.new(); let _ = l.greet(mut none); return if l.is_gone() { .Over } else { .Later } }
-    if !(l is .Sealed { .. }) { return .Moved }
+    if !(l is .Sealed { .. } || l is .Greeting { .. }) { return .Moved }
     match std.mem.replace<Line>(mut l, .Gone) {
+        .Greeting { fd, hs, rx, tx, sent, until } => {
+            let at = sent
+            if !send_some(fd, tx, mut at) { refused(move fd, move hs, move rx, move tx).close(); return .Over }
+            let left = at < tx.len()
+            std.mem.replace<Line>(mut l, .Greeting { fd, hs, rx, tx, sent: at, until }).close()
+            if left { .Later } else { .Moved }
+        }
         .Sealed { stream } => {
             let flushed = stream.flush()
             std.mem.replace<Line>(mut l, .Sealed { stream }).close()

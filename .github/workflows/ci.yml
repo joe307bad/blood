@@ -25,6 +25,7 @@ jobs:
       - name: Garden's own use cases, and that everything can be renamed
         run: |
           sudo chown -R "$USER" target
+          mkdir -p target/linux; cp target/garden target/linux/garden-x86_64  # what a clean machine downloads
           mkdir -p "$RUNNER_TEMP/bin"; printf '#!/bin/sh\nexec docker run --rm -v "%s:/src" -w "/src${PWD#%s}" -e HOME=/tmp/home -v blood-home:/tmp/home blood-toolchain blood "$@"\n' "$PWD" "$PWD" > "$RUNNER_TEMP/bin/blood"; chmod +x "$RUNNER_TEMP/bin/blood"
           export PATH="$PWD/target:$RUNNER_TEMP/bin:$PATH"
           blood pkg fetch; python3 -m venv "$RUNNER_TEMP/robot"; "$RUNNER_TEMP/robot/bin/pip" install -q robotframework==7.5.1; export PATH="$RUNNER_TEMP/robot/bin:$PATH"

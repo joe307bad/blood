@@ -14,7 +14,7 @@ fn open(s: Service, method: http.Method, path: str, body: str, idle: u64) -> htt
     if body != "" { req = req.with_json_body(body) }
     req = req.with_timeout(if s.patience > 0 { http.ClientTimeout { connect_ms: s.patience, headers_ms: s.patience, total_ms: s.patience + idle, idle_ms: idle } } else { http.ClientTimeout { total_ms: 0, idle_ms: idle } })
     let r = http.HttpStream.open(req, http.StreamConfig { allow_http: s.insecure, allow_private_ips: true, read_chunk_bytes: 262144 }) catch { e => fail sync.local.Error { why: "${s.url}: $e" } }
-    if !r.is_ok() { let status = r.status(); let why = r.read_all_text() catch { _ => "" }; r.close(); fail sync.local.Error { why: "${s.url}$path answered $status: $why" } }
+    if !r.is_ok() { let status = r.status(); let why = r.read_all_text() catch { _ => "" }; r.close(); fail sync.local.Error { why: "${s.url}$path answered $status${sync.core.said(why)}" } }
     r
 }
 
