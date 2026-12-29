@@ -64,9 +64,9 @@ This runs the app without a bundle. [Shipping an app](https://plasma.joebad.com/
 
 | Pipeline | Starts on | Does |
 |---|---|---|
-| `ci.yml` | pull requests | checks, tests, Garden's use cases, and a trial rename |
+| `ci.yml` | pull requests | checks, unit tests, and Garden's Robot tests, a trial rename among them |
 | `bench.yml` | pull requests that touch a Linux product | that product against its rivals |
-| `tools/mac-checks.sh` | you, on a Mac, before merging a change to the apps | every use case, the layout audit, the apps in a team |
+| `robot .garden/tests` | you or an agent, on a Mac, before a change to the apps reaches `main` | every use case of Garden, the layout of every screen, and the apps in a team. Windows stay behind yours, so you can go on working |
 | `site.yml` | pull requests that touch code or docs | builds this site |
 | `main.yml` | merges to `main` | the checks once more |
 | `tools/release.sh` | you, on a Mac, after a merge | the GitHub release with the Mac app, and both apps to TestFlight |

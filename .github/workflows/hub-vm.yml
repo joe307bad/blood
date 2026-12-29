@@ -23,9 +23,9 @@ jobs:
         run: |
           sudo chmod 666 /dev/kvm
           export PATH="$PWD/target:$PATH"
-          time sh garden/e2e/marrow.sh vm
+          time sh .garden/tests/steps/marrow.sh vm
       - name: People sign in
-        run: PATH="$PWD/target:$PATH" sh garden/e2e/login.sh vm
+        run: PATH="$PWD/target:$PATH" sh .garden/tests/steps/login.sh vm
       - name: How fast it starts, and what it uses
         run: |
           for kind in container vm; do

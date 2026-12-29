@@ -26,7 +26,7 @@ run = "plasma-window Garden open -n target/Garden.app; code=$?; pkill -x Garden;
 [[app.scenario.case]]
 id = "phone"
 name = "The same app runs on an iPhone"
-run = "sh garden/photograph.sh target/phone/Garden.app com.joebad.garden target/shots"
+run = "robot --include case:garden/apps/screens .garden/tests"
 expect_output = "0 problems"
 
 [[app.scenario.case]]
