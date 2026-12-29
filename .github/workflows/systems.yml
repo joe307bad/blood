@@ -1,0 +1,79 @@
+# Linux, Windows and a Mac on one Garden server, over the internet. GitHub runs the server, an agent on Linux and one on
+# Windows; the Mac is somebody's own, because GitHub's are too seldom free. Give the pull request the label
+# `three-systems`, then on a Mac: sh .garden/systems.sh
+name: systems
+on:
+  pull_request: { types: [labeled], branches: [main] }
+  workflow_dispatch:
+concurrency: { group: "systems-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }
+permissions: { contents: read, actions: read }
+
+jobs:
+  linux-program:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'three-systems'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh garden/linux.sh x86_64
+      - uses: actions/upload-artifact@v4
+        with: { name: garden-linux, path: target/linux/garden-x86_64 }
+
+  windows-program:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'three-systems'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - run: ./.github/blood.ps1
+      - uses: ilammy/msvc-dev-cmd@v1
+      - run: |
+          blood pkg fetch
+          New-Item -ItemType Directory -Force target/bin | Out-Null
+          blood build garden.cli.main -o target/bin/garden.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: garden-windows, path: target/bin/garden.exe }
+
+  server:
+    needs: [linux-program, windows-program]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: garden-linux, path: bin }
+      - name: Start the server
+        run: |
+          mv bin/garden-x86_64 bin/garden; chmod +x bin/garden; echo "$PWD/bin" >> "$GITHUB_PATH"; export PATH="$PWD/bin:$PATH"
+          curl -fsSL -o bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64; chmod +x bin/cloudflared
+          python3 -m pip install -q --break-system-packages robotframework==7.5.1
+          nohup python3 .garden/tests/steps/systems.py host "$RUNNER_TEMP/host" > "$RUNNER_TEMP/host.log" 2>&1 &
+          n=0; until [ -f "$RUNNER_TEMP/host/address.json" ]; do n=$((n+1)); [ $n -lt 240 ] || { cat "$RUNNER_TEMP/host.log"; exit 1; }; sleep 1; done
+      - uses: actions/upload-artifact@v4
+        with: { name: address, path: "${{ runner.temp }}/host/address.json", retention-days: 1 }
+      - run: python3 -m robot --variable ADDRESS:"$RUNNER_TEMP/host/address.json" --outputdir target/robot .garden/tests/systems.robot
+      - if: always()
+        run: cat "$RUNNER_TEMP/host.log" "$RUNNER_TEMP/host/server.log" || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: robot-systems, path: target/robot, if-no-files-found: ignore }
+
+  agent:
+    needs: [linux-program, windows-program]
+    strategy: { fail-fast: false, matrix: { include: [{ on: ubuntu-24.04, program: garden-linux }, { on: windows-2025, program: garden-windows }] } }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: "${{ matrix.program }}", path: bin }
+      - run: |
+          [ ! -f bin/garden-x86_64 ] || mv bin/garden-x86_64 bin/garden; chmod +x bin/*; echo "$PWD/bin" >> "$GITHUB_PATH"
+          python -m pip install -q robotframework==7.5.1 || python3 -m pip install -q --break-system-packages robotframework==7.5.1
+      - name: Wait for the server's address
+        run: |
+          n=0; until gh run download "$GITHUB_RUN_ID" -n address -D address 2>/dev/null; do n=$((n+1)); [ $n -lt 60 ] || exit 1; sleep 5; done
+      - run: $(command -v python3 || command -v python) .garden/tests/steps/systems.py join address/address.json work
