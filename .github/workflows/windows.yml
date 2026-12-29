@@ -1,0 +1,39 @@
+# Garden's command line on Windows: built there, because only Windows can link it, and run there.
+name: windows
+on:
+  pull_request:
+    branches: [main]
+    paths: ["garden/cli/**", "garden/core/**", "garden/team/**", "garden/records/**", "sync/**", ".garden/tests/**", "package.lock", "workspace.blood", ".github/workflows/windows.yml", ".github/blood.ps1"]
+  workflow_dispatch:
+concurrency: { group: "windows-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }
+permissions: { contents: read }
+
+jobs:
+  garden:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: ./.github/blood.ps1
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Build
+        run: |
+          blood --version
+          blood pkg fetch
+          New-Item -ItemType Directory -Force target/bin | Out-Null
+          blood build garden.cli.main -o target/bin/garden.exe
+      - name: Run it
+        run: |
+          $env:GARDEN_DB = "$env:RUNNER_TEMP\garden.db"
+          target/bin/garden.exe status
+          $ask = @(
+            '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}'
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+            '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"save_app","arguments":{"id":"shop","name":"Shop"}}}'
+            '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}'
+          )
+          $said = $ask | target/bin/garden.exe mcp
+          $said
+          if (-not ("$said" -match 'Shop \(shop\)')) { throw "the MCP didn't answer as it should" }
