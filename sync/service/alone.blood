@@ -15,7 +15,9 @@ pub struct Alone {
     pub name: str = ""
     pub cert: str = ""
     pub key: str = ""
+    /// Clients may come unencrypted; or something in front does the encrypting, and they may not.
     pub plain: bool = false
+    pub behind: bool = false
     pub page: str = ""
 }
 
@@ -72,7 +74,7 @@ pub fn serve_alone(x: Alone) needs { http.Tls, http.HostLookup, std.sys.Net, std
     let nobody = secret_32()?
     let rules = sync.core.Rules.parse(x.rules) catch { e => fail Broken { why: "the rules: ${e.at}: ${e.why}" } }
     let began = std.sys.Clock.wall().ns.to_u64() / 1000
-    let (chain, key, own): (str, str, str) = if x.plain && x.cert == "" { ("", "", "") } else if x.cert != "" {
+    let (chain, key, own): (str, str, str) = if (x.plain || x.behind) && x.cert == "" { ("", "", "") } else if x.cert != "" {
         (std.sys.Fs.read_text(x.cert) catch { _ => fail Broken { why: "can't read ${x.cert}" } }, std.sys.Fs.read_text(x.key) catch { _ => fail Broken { why: "can't read ${x.key}" } }, "")
     } else {
         std.sys.Fs.make_dir_all(x.folder) catch { e => fail Broken { why: "can't make ${x.folder}: $e" } }
@@ -91,7 +93,7 @@ pub fn serve_alone(x: Alone) needs { http.Tls, http.HostLookup, std.sys.Net, std
     let server = Server.new(settings, secure, .Some(store), mirror, 0, began)?
     defer server.close()
     std.sys.Net.set_nonblocking(listener, true) catch { e => fail Broken { why: "$e" } }
-    std.sys.Stdio.eprintln("garden: serving ${x.folder} on port ${x.port}, ${if chain == "" { "not encrypted" } else if own != "" { "encrypted with a certificate of its own" } else { "encrypted" }}; people sign in at ${x.issuer}")
+    std.sys.Stdio.eprintln("garden: serving ${x.folder} on port ${x.port}, ${if chain == "" && x.behind { "for the web server in front of it" } else if chain == "" { "not encrypted" } else if own != "" { "encrypted with a certificate of its own" } else { "encrypted" }}; people sign in at ${x.issuer}")
     if own != "" { std.sys.Stdio.eprintln("garden: the first time, a device shows this server's fingerprint. Compare it with\n  ${sync.core.fingerprint(own)}") }
     server.run_alone(listener)?
 }
