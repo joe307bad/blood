@@ -1,0 +1,359 @@
+/// Organizations, their teams, and who is in them, for a service that keeps its rows in a file. The
+/// login provider says who somebody is; this says which teams they are in, and each request names the
+/// one it is about.
+///
+///   GET  /teams     what the caller can see: their organizations with teams and people, and invitations
+///   POST /teams     {"do":VERB,"at":ID,"who":USER,"text":NAME}: one change, answered with the same
+///
+/// A person's team can also come from the provider, as the claim `team`, which an administrator sets.
+/// Then it holds for as long as the provider says so.
+namespace sync.service
+
+/// How somebody came to be in a team: by the login's claim, in the app, or taken out in the app of a
+/// team that the login goes on to claim.
+const BY_LOGIN: str = "login"
+const BY_APP: str = "app"
+const TAKEN_OUT: str = "out"
+
+const MOST_ORGS: u64 = 50
+const MOST_TEAMS: u64 = 200
+const MOST_INVITED: u64 = 500
+
+const TEAMS_SHAPE: [str; 6] = [
+    "CREATE TABLE IF NOT EXISTS orgs (id TEXT PRIMARY KEY, name TEXT NOT NULL, made TEXT NOT NULL)"
+    "CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, org TEXT NOT NULL, name TEXT NOT NULL, made TEXT NOT NULL, gone INTEGER NOT NULL)"
+    "CREATE TABLE IF NOT EXISTS people (user TEXT PRIMARY KEY, name TEXT NOT NULL)"
+    "CREATE TABLE IF NOT EXISTS org_people (org TEXT NOT NULL, user TEXT NOT NULL, owner INTEGER NOT NULL, since TEXT NOT NULL, PRIMARY KEY (org, user))"
+    "CREATE TABLE IF NOT EXISTS team_people (team TEXT NOT NULL, user TEXT NOT NULL, via TEXT NOT NULL, since TEXT NOT NULL, PRIMARY KEY (team, user))"
+    "CREATE TABLE IF NOT EXISTS invited (id TEXT PRIMARY KEY, team TEXT NOT NULL, name TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, UNIQUE (team, name))"
+]
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct SeenPerson { pub user: str, pub name: str, pub owner: bool }
+@derive(std.Eq, std.Show, std.Json)
+pub struct SeenTeam { pub id: str, pub name: str, pub mine: bool, pub people: Vec<str>, pub invited: Vec<SeenInvited> }
+@derive(std.Eq, std.Show, std.Json)
+pub struct SeenInvited { pub id: str, pub name: str }
+@derive(std.Eq, std.Show, std.Json)
+pub struct SeenOrg { pub id: str, pub name: str, pub owner: bool, pub people: Vec<SeenPerson>, pub teams: Vec<SeenTeam> }
+@derive(std.Eq, std.Show, std.Json)
+pub struct SeenInvitation { pub id: str, pub team: str, pub org: str, pub by: str }
+/// `team` is the one a request is about that names none. `made` is what a change has just made.
+@derive(std.Eq, std.Show, std.Json)
+pub struct Seen { pub user: str, pub team: str, pub orgs: Vec<SeenOrg>, pub invitations: Vec<SeenInvitation>, pub made: str = "" }
+
+@derive(std.Json)
+pub struct TeamsChange { pub do: str = "", pub at: str = "", pub who: str = "", pub text: str = "" }
+
+fn stamp() -> str needs { std.sys.Clock } { std.time.format_rfc3339(std.sys.Clock.wall()) }
+fn new_id() -> str needs { std.sys.Random } fails { Broken } { std.enc.hex_32(secret_32()?)[..20].clone() }
+
+fn Store.count_of(mut s: Store, sql: str, values: Vec<bsqlite.OwnedVal>) -> u64 needs { std.sys.Fs } fails { Broken } { let r = s.ask(sql, values)?; if r.len() == 0 { 0 } else { number_at(r, 0, 0) } }
+fn Store.one_text(mut s: Store, sql: str, values: Vec<bsqlite.OwnedVal>) -> str needs { std.sys.Fs } fails { Broken } { let r = s.ask(sql, values)?; if r.len() == 0 { "" } else { text_at(r, 0, 0) } }
+
+fn Store.in_team(mut s: Store, team: str, user: str) -> bool needs { std.sys.Fs } fails { Broken } {
+    s.count_of("SELECT count(*) FROM team_people p JOIN teams t ON t.id = p.team WHERE p.team = ? AND p.user = ? AND p.via <> 'out' AND t.gone = 0", [t(team), t(user)])? > 0
+}
+fn Store.owns(mut s: Store, org: str, user: str) -> bool needs { std.sys.Fs } fails { Broken } { s.count_of("SELECT count(*) FROM org_people WHERE org = ? AND user = ? AND owner = 1", [t(org), t(user)])? > 0 }
+fn Store.owners(mut s: Store, org: str) -> u64 needs { std.sys.Fs } fails { Broken } { s.count_of("SELECT count(*) FROM org_people WHERE org = ? AND owner = 1", [t(org)])? }
+fn Store.teams_of(mut s: Store, user: str) -> u64 needs { std.sys.Fs } fails { Broken } { s.count_of("SELECT count(*) FROM team_people p JOIN teams t ON t.id = p.team WHERE p.user = ? AND p.via <> 'out' AND t.gone = 0", [t(user)])? }
+/// The organization of a team that is there, or "".
+fn Store.org_of(mut s: Store, team: str) -> str needs { std.sys.Fs } fails { Broken } { s.one_text("SELECT org FROM teams WHERE id = ? AND gone = 0", [t(team)])? }
+
+fn Store.add_org(mut s: Store, id: str, name: str) needs { std.sys.Fs, std.sys.Clock } fails { Broken } { s.run_sql("INSERT INTO orgs VALUES (?, ?, ?)", [t(id), t(name), t(stamp())])? }
+fn Store.add_team(mut s: Store, id: str, org: str, name: str) needs { std.sys.Fs, std.sys.Clock } fails { Broken } { s.run_sql("INSERT INTO teams VALUES (?, ?, ?, ?, 0)", [t(id), t(org), t(name), t(stamp())])? }
+/// Puts somebody in an organization. Who is there already keeps their role.
+fn Store.join_org(mut s: Store, org: str, user: str, owner: bool) needs { std.sys.Fs, std.sys.Clock } fails { Broken } { s.run_sql("INSERT OR IGNORE INTO org_people VALUES (?, ?, ?, ?)", [t(org), t(user), num(if owner { 1 } else { 0 }), t(stamp())])? }
+fn Store.join_team(mut s: Store, team: str, user: str, via: str) needs { std.sys.Fs, std.sys.Clock } fails { Broken } { s.run_sql("INSERT OR REPLACE INTO team_people VALUES (?, ?, ?, ?)", [t(team), t(user), t(via), t(stamp())])? }
+
+/// Whoever has been in an organization longest owns it, if nobody else does.
+fn Store.give_owner(mut s: Store, org: str) needs { std.sys.Fs } fails { Broken } {
+    if s.owners(org)? > 0 { return }
+    s.run_sql("UPDATE org_people SET owner = 1 WHERE org = ?1 AND user = (SELECT user FROM org_people WHERE org = ?1 ORDER BY since, user LIMIT 1)", [t(org)])?
+}
+
+/// Takes somebody out of a team. One that their login claims is remembered, or it would let them in again.
+fn Store.leave_team(mut s: Store, team: str, user: str, claimed: bool) needs { std.sys.Fs } fails { Broken } {
+    if claimed { s.run_sql("UPDATE team_people SET via = 'out' WHERE team = ? AND user = ?", [t(team), t(user)])? } else { s.run_sql("DELETE FROM team_people WHERE team = ? AND user = ?", [t(team), t(user)])? }
+}
+fn Store.is_claimed(mut s: Store, team: str, user: str) -> bool needs { std.sys.Fs } fails { Broken } { s.one_text("SELECT via FROM team_people WHERE team = ? AND user = ?", [t(team), t(user)])? == BY_LOGIN }
+
+/// Learns of a person: their name, the team that their login claims, and, for who is in none, a team of
+/// their own in an organization of their own. Almost always there is nothing new, and nothing is written.
+fn Store.meet_person(mut s: Store, user: str, name: str, claim: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Broken } {
+    let r = s.ask("SELECT name FROM people WHERE user = ?", [t(user)])?
+    if r.len() == 0 || text_at(r, 0, 0) != name { s.run_sql("INSERT OR REPLACE INTO people VALUES (?, ?)", [t(user), t(name)])? }
+    // An administrator moved them, or took the team away.
+    let old = s.ask("SELECT p.team, t.org, p.via FROM team_people p JOIN teams t ON t.id = p.team WHERE p.user = ? AND p.via IN ('login', 'out') AND p.team <> ?", [t(user), t(claim)])?
+    for i in 0..old.len() {
+        let (team, org) = (text_at(old, i, 0), text_at(old, i, 1))
+        s.in_one(|mut x: Store| -> () {
+            x.leave_team(team, user, false)?
+            if text_at(old, i, 2) == BY_LOGIN && x.count_of("SELECT count(*) FROM team_people p JOIN teams t ON t.id = p.team WHERE t.org = ? AND p.user = ? AND p.via <> 'out'", [t(org), t(user)])? == 0 {
+                x.run_sql("DELETE FROM org_people WHERE org = ? AND user = ?", [t(org), t(user)])?
+                x.give_owner(org)?
+            }
+        })?
+    }
+    if claim != "" && claim != user && s.count_of("SELECT count(*) FROM team_people WHERE team = ? AND user = ?", [t(claim), t(user)])? == 0 {
+        let there = s.ask("SELECT org, gone FROM teams WHERE id = ?", [t(claim)])?
+        if there.len() == 0 || number_at(there, 0, 1) == 0 {
+            let org = if there.len() == 0 { new_id()? } else { text_at(there, 0, 0) }
+            s.in_one(|mut x: Store| -> () {
+                if there.len() == 0 { x.add_org(org, claim)?; x.add_team(claim, org, claim)? }
+                x.join_org(org, user, false)?
+                x.give_owner(org)?
+                x.join_team(claim, user, BY_LOGIN)?
+            })?
+        }
+    }
+    if s.teams_of(user)? > 0 { return }
+    // The first has the id that a team of one's own had before there were organizations.
+    let id = if s.count_of("SELECT count(*) FROM teams WHERE id = ?", [t(user)])? == 0 { user.clone() } else { new_id()? }
+    let had = s.one_text("SELECT org FROM org_people WHERE user = ? AND owner = 1 ORDER BY since LIMIT 1", [t(user)])?
+    let org = if had == "" { new_id()? } else { had.clone() }
+    let called: str = if name == "" { "My" } else { "$name's" }
+    s.in_one(|mut x: Store| -> () {
+        if had == "" { x.add_org(org, "$called organization")?; x.join_org(org, user, true)? }
+        x.add_team(id, org, "$called team")?
+        x.join_team(id, user, BY_APP)?
+    })?
+}
+
+/// The team of a request that names none: the one the login claims, else one's own first one, else the
+/// one they have been in longest.
+fn Store.usual_team(mut s: Store, user: str, claim: str) -> str needs { std.sys.Fs } fails { Broken } {
+    for x in [claim.clone(), user.clone()] { if x != "" && s.in_team(x, user)? { return x.clone() } }
+    s.one_text("SELECT p.team FROM team_people p JOIN teams t ON t.id = p.team WHERE p.user = ? AND p.via <> 'out' AND t.gone = 0 ORDER BY p.since, p.team LIMIT 1", [t(user)])?
+}
+
+/// Which team this request is about: the caller's claim becomes a team that they are in. `.None` for
+/// one that they aren't in.
+fn Store.placed(mut s: Store, who: Caller, wanted: str) -> Option<Caller> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Broken } {
+    let claim = who.claims.get_cloned("team") ?? ""
+    s.meet_person(who.user, who.claims.get_cloned("preferred_username") ?? "", claim)?
+    let team = if wanted == "" { s.usual_team(who.user, claim)? } else { wanted.clone() }
+    if wanted != "" && !s.in_team(team, who.user)? { return .None }
+    let out = Caller { user: who.user.clone(), claims: who.claims.clone(), expires: who.expires }
+    out.claims.insert("team", team)
+    .Some(out)
+}
+
+const NOT_IN_IT: str = "you aren't in this team any more; choose another in Settings, Teams"
+
+/// All that a person can see: the whole of each organization they are in, and who invites them.
+fn Store.seen_by(mut s: Store, who: Caller) -> Seen needs { std.sys.Fs } fails { Broken } {
+    let user = who.user
+    let out = Seen { user: user.clone(), team: s.usual_team(user, who.claims.get_cloned("team") ?? "")?, orgs: [], invitations: [] }
+    let orgs = s.ask("SELECT o.id, o.name, p.owner FROM orgs o JOIN org_people p ON p.org = o.id WHERE p.user = ? ORDER BY o.name COLLATE NOCASE, o.id", [t(user)])?
+    for i in 0..orgs.len() {
+        let org = SeenOrg { id: text_at(orgs, i, 0), name: text_at(orgs, i, 1), owner: number_at(orgs, i, 2) > 0, people: [], teams: [] }
+        let people = s.ask("SELECT p.user, coalesce(n.name, ''), p.owner FROM org_people p LEFT JOIN people n ON n.user = p.user WHERE p.org = ? ORDER BY n.name COLLATE NOCASE, p.user", [t(org.id)])?
+        for k in 0..people.len() { org.people.push(SeenPerson { user: text_at(people, k, 0), name: text_at(people, k, 1), owner: number_at(people, k, 2) > 0 }) }
+        let teams = s.ask("SELECT id, name FROM teams WHERE org = ? AND gone = 0 ORDER BY name COLLATE NOCASE, id", [t(org.id)])?
+        for k in 0..teams.len() {
+            let team = SeenTeam { id: text_at(teams, k, 0), name: text_at(teams, k, 1), mine: false, people: [], invited: [] }
+            let members = s.ask("SELECT user FROM team_people WHERE team = ? AND via <> 'out' ORDER BY since, user", [t(team.id)])?
+            for j in 0..members.len() { let u = text_at(members, j, 0); if u == user { team.mine = true }; team.people.push(u) }
+            let asked = s.ask("SELECT id, name FROM invited WHERE team = ? ORDER BY name", [t(team.id)])?
+            for j in 0..asked.len() { team.invited.push(SeenInvited { id: text_at(asked, j, 0), name: text_at(asked, j, 1) }) }
+            org.teams.push(team)
+        }
+        out.orgs.push(org)
+    }
+    let name = who.claims.get_cloned("preferred_username") ?? ""
+    if name != "" {
+        let r = s.ask("SELECT i.id, t.name, o.name, i.by FROM invited i JOIN teams t ON t.id = i.team JOIN orgs o ON o.id = t.org WHERE i.name = ? AND t.gone = 0 ORDER BY i.at, i.id", [t(name.lower())])?
+        for i in 0..r.len() { out.invitations.push(SeenInvitation { id: text_at(r, i, 0), team: text_at(r, i, 1), org: text_at(r, i, 2), by: text_at(r, i, 3) }) }
+    }
+    out
+}
+
+/// A name as people type it, or why it can't be one.
+fn good_name(typed: str) -> Result<str, str> {
+    let name = typed.trim().clone()
+    if name == "" { return .Err("type a name first") }
+    if name.len() > 64 { return .Err("that name is too long; 64 letters are the most") }
+    for i in 0..name.len() { let b = name.byte(i); if b < 32 || b == 127 { return .Err("a name is one line of ordinary letters") } }
+    .Ok(name)
+}
+
+/// Does one change, if the caller may. Answers the id of what it made, or "", or why not.
+fn Store.change_teams(mut s: Store, mut m: sync.core.Mirror, who: Caller, c: TeamsChange) -> Result<str, str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Broken } {
+    let me = who.user
+    let mine: str = who.claims.get_cloned("preferred_username") ?? ""
+    match c.do {
+        "new-org" => {
+            let name = match good_name(c.text) { .Ok(n) => n, .Err(why) => return .Err(why) }
+            if s.count_of("SELECT count(*) FROM org_people WHERE user = ? AND owner = 1", [t(me)])? >= MOST_ORGS { return .Err("you own $MOST_ORGS organizations already") }
+            let id = new_id()?
+            s.in_one(|mut x: Store| -> () { x.add_org(id, name)?; x.join_org(id, me, true)? })?
+            return .Ok(id)
+        }
+        // An invitation is known by its id and by the name it is for, so nobody can take another's.
+        "accept" | "decline" => {
+            let r = s.ask("SELECT i.team, t.org FROM invited i JOIN teams t ON t.id = i.team WHERE i.id = ? AND i.name = ? AND t.gone = 0", [t(c.at), t(mine.lower())])?
+            if mine == "" || r.len() == 0 { return .Err("that invitation was taken back") }
+            let (team, org) = (text_at(r, 0, 0), text_at(r, 0, 1))
+            s.in_one(|mut x: Store| -> () {
+                x.run_sql("DELETE FROM invited WHERE id = ?", [t(c.at)])?
+                if c.do == "accept" { x.join_org(org, me, false)?; x.join_team(team, me, BY_APP)? }
+            })?
+            return .Ok(if c.do == "accept" { team } else { "" })
+        }
+        "rename-org" | "new-team" | "delete-org" | "owner" | "member" | "out-org" => {
+            let org = c.at
+            // What isn't there and what is somebody else's look the same.
+            if s.count_of("SELECT count(*) FROM org_people WHERE org = ? AND user = ?", [t(org), t(me)])? == 0 { return .Err("there is no such organization") }
+            if !(c.do == "out-org" && c.who == me) && !s.owns(org, me)? { return .Err("only an owner of the organization can do that") }
+            return s.change_org(mut m, me, c)?
+        }
+        "rename-team" | "delete-team" | "invite" | "uninvite" | "out-team" => {
+            let org = s.org_of(c.at)?
+            if org == "" || s.count_of("SELECT count(*) FROM org_people WHERE org = ? AND user = ?", [t(org), t(me)])? == 0 { return .Err("there is no such team") }
+            if !(c.do == "out-team" && c.who == me) && !s.owns(org, me)? { return .Err("only an owner of the organization can do that") }
+            return s.change_team(mut m, org, me, mine, c)?
+        }
+        _ => .Err("`${c.do}` isn't something to do with teams")
+    }
+}
+
+fn Store.change_org(mut s: Store, mut _m: sync.core.Mirror, me: str, c: TeamsChange) -> Result<str, str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Broken } {
+    let org = c.at
+    match c.do {
+        "rename-org" => {
+            let name = match good_name(c.text) { .Ok(n) => n, .Err(why) => return .Err(why) }
+            s.run_sql("UPDATE orgs SET name = ? WHERE id = ?", [t(name), t(org)])?
+        }
+        "new-team" => {
+            let name = match good_name(c.text) { .Ok(n) => n, .Err(why) => return .Err(why) }
+            if s.count_of("SELECT count(*) FROM teams WHERE org = ? AND gone = 0", [t(org)])? >= MOST_TEAMS { return .Err("the organization has $MOST_TEAMS teams already") }
+            if s.count_of("SELECT count(*) FROM teams WHERE org = ? AND gone = 0 AND name = ? COLLATE NOCASE", [t(org), t(name)])? > 0 { return .Err("the organization has a team $name already") }
+            let id = new_id()?
+            s.in_one(|mut x: Store| -> () { x.add_team(id, org, name)?; x.join_team(id, me, BY_APP)? })?
+            return .Ok(id)
+        }
+        "delete-org" => {
+            if s.count_of("SELECT count(*) FROM teams WHERE org = ? AND gone = 0", [t(org)])? > 0 { return .Err("delete its teams first") }
+            s.in_one(|mut x: Store| -> () { x.run_sql("DELETE FROM org_people WHERE org = ?", [t(org)])?; x.run_sql("DELETE FROM orgs WHERE id = ?", [t(org)])? })?
+        }
+        _ => {
+            if s.count_of("SELECT count(*) FROM org_people WHERE org = ? AND user = ?", [t(org), t(c.who)])? == 0 { return .Err("they aren't in this organization") }
+            if c.do == "owner" { s.run_sql("UPDATE org_people SET owner = 1 WHERE org = ? AND user = ?", [t(org), t(c.who)])?; return .Ok("") }
+            if s.owns(org, c.who)? && s.owners(org)? == 1 { return .Err("an organization needs an owner; make somebody else one first") }
+            if c.do == "member" { s.run_sql("UPDATE org_people SET owner = 0 WHERE org = ? AND user = ?", [t(org), t(c.who)])?; return .Ok("") }
+            if c.who == me && s.count_of("SELECT count(*) FROM team_people p JOIN teams t ON t.id = p.team WHERE p.user = ? AND p.via <> 'out' AND t.gone = 0 AND t.org <> ?", [t(me), t(org)])? == 0 { return .Err("your only team is in it; make or join another first") }
+            let teams = s.ask("SELECT p.team FROM team_people p JOIN teams t ON t.id = p.team WHERE t.org = ? AND p.user = ?", [t(org), t(c.who)])?
+            s.in_one(|mut x: Store| -> () {
+                for i in 0..teams.len() { let team = text_at(teams, i, 0); let claimed = x.is_claimed(team, c.who)?; x.leave_team(team, c.who, claimed)? }
+                x.run_sql("DELETE FROM org_people WHERE org = ? AND user = ?", [t(org), t(c.who)])?
+            })?
+        }
+    }
+    .Ok("")
+}
+
+fn Store.change_team(mut s: Store, mut m: sync.core.Mirror, org: str, me: str, mine: str, c: TeamsChange) -> Result<str, str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Broken } {
+    let team = c.at
+    match c.do {
+        "rename-team" => {
+            let name = match good_name(c.text) { .Ok(n) => n, .Err(why) => return .Err(why) }
+            if s.count_of("SELECT count(*) FROM teams WHERE org = ? AND gone = 0 AND id <> ? AND name = ? COLLATE NOCASE", [t(org), t(team), t(name)])? > 0 { return .Err("the organization has a team $name already") }
+            s.run_sql("UPDATE teams SET name = ? WHERE id = ?", [t(name), t(team)])?
+        }
+        "invite" => {
+            let name = match good_name(c.text) { .Ok(n) => n.lower(), .Err(why) => return .Err(why) }
+            // Whoever is in the organization is known here already: nobody has to be asked, and nothing is told.
+            let known = s.one_text("SELECT p.user FROM org_people p JOIN people n ON n.user = p.user WHERE p.org = ? AND lower(n.name) = ?", [t(org), t(name)])?
+            if known != "" {
+                if s.in_team(team, known)? { return .Err("$name is in this team already") }
+                s.join_team(team, known, BY_APP)?
+                return .Ok("")
+            }
+            if s.count_of("SELECT count(*) FROM invited i JOIN teams t ON t.id = i.team WHERE t.org = ?", [t(org)])? >= MOST_INVITED { return .Err("$MOST_INVITED invitations wait already; take some back first") }
+            s.run_sql("INSERT OR IGNORE INTO invited VALUES (?, ?, ?, ?, ?)", [t(new_id()?), t(team), t(name), t(mine), t(stamp())])?
+        }
+        "uninvite" => s.run_sql("DELETE FROM invited WHERE id = ? AND team = ?", [t(c.who), t(team)])?
+        "out-team" => {
+            if !s.in_team(team, c.who)? { return .Err("they aren't in this team") }
+            if c.who == me && s.teams_of(me)? == 1 { return .Err("it is your only team; make or join another first") }
+            let claimed = s.is_claimed(team, c.who)?
+            s.leave_team(team, c.who, claimed)?
+        }
+        _ => {
+            if s.in_team(team, me)? && s.teams_of(me)? == 1 { return .Err("it is your only team; make or join another first") }
+            // Nobody gets in any more from here on, whatever happens to the rest.
+            s.in_one(|mut x: Store| -> () {
+                x.run_sql("UPDATE teams SET gone = 1 WHERE id = ?", [t(team)])?
+                x.run_sql("DELETE FROM team_people WHERE team = ?", [t(team)])?
+                x.run_sql("DELETE FROM invited WHERE team = ?", [t(team)])?
+            })?
+            s.empty_team(mut m, team)?
+        }
+    }
+    .Ok("")
+}
+
+/// Takes away every row and file of a team that is gone.
+fn Store.empty_team(mut s: Store, mut m: sync.core.Mirror, team: str) needs { std.sys.Fs } fails { Broken } {
+    let claims: Map<str, str> = Map.new()
+    claims.insert("team", team.clone())
+    for bucket in m.rules.buckets_for("", claims, Map.new()) {
+        let r = s.ask("SELECT n, kind, id, key FROM log WHERE bucket = ? AND op = 'PUT' ORDER BY n", [t(bucket)])?
+        let staged: Vec<Staged> = []
+        for i in 0..r.len() { staged.push(Staged { n: s.last + 1 + i, was: number_at(r, i, 0), bucket: bucket.clone(), kind: text_at(r, i, 1), id: text_at(r, i, 2), key: text_at(r, i, 3), data: .None }) }
+        s.keep(mut m, staged)?
+    }
+    if is_file_name(team) {
+        let folder = "${s.folder}/files/$team"
+        if std.sys.Fs.exists(folder) ?? false { std.sys.Fs.remove_tree(folder) catch { e => fail Broken { why: "the team's files can't be deleted: $e" } } }
+    }
+}
+
+/// Takes the devices of people who are out of a team off that team's list.
+fn Store.settle_devices(mut s: Store, mut m: sync.core.Mirror) needs { std.sys.Fs, std.sys.Clock } fails { Broken } {
+    for i in 0..s.devices.len() {
+        let (team, user, was_out) = (s.devices[i].team.clone(), s.devices[i].about.user.clone(), s.devices[i].out)
+        if s.devices[i].bucket == "" || was_out || s.in_team(team, user)? { continue }
+        s.devices[i].out = true
+        let told: Option<str> = try { s.tell(mut m, i)?; .None } catch { e => .Some(e.why) }
+        s.devices[i].out = false
+        s.devices[i].bucket = ""
+        s.devices[i].team = ""
+        s.devices[i].told = 0
+        if told is .Some(why) { fail Broken { why } }
+    }
+}
+
+/// `GET` and `POST /teams`.
+fn Server.teams(mut s: Server, mut c: Client, method: http.Method, body: Vec<u8>, who: Caller, mut kept: Store) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net } {
+    let claim = who.claims.get_cloned("team") ?? ""
+    try {
+        kept.meet_person(who.user, who.claims.get_cloned("preferred_username") ?? "", claim)?
+        let made: str = ""
+        if method is .Post {
+            let change = std.json.decode_bytes<TeamsChange>(body.view_of()) catch { e => { refuse(mut c, 400, "$e"); return } }
+            match kept.change_teams(mut s.mirror, who, change)? { .Ok(id) => { made = id }, .Err(why) => { refuse(mut c, 403, why); return } }
+            kept.settle_devices(mut s.mirror)?
+            s.cut_strangers(mut kept)?
+        } else if !(method is .Get) { refuse(mut c, 405, "GET or POST"); return }
+        let seen = kept.seen_by(who)?
+        seen.made = made
+        answer(mut c, 200, std.json.encode(seen))
+    } catch { e => refuse(mut c, 500, e.why) }
+}
+
+/// Ends the streams of whoever isn't in the team that is streamed to them any more.
+fn Server.cut_strangers(mut s: Server, mut kept: Store) needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+    for i in 0..s.clients.len() {
+        let c = std.mem.replace<Option<Client>>(mut s.clients[i], .None) ?? continue
+        let trouble: Option<str> = .None
+        if std.mem.replace<Option<Session>>(mut c.session, .None) is .Some(x) {
+            let stays = try { kept.in_team(x.team, x.user)? } catch { e => { trouble = .Some(e.why); false } }
+            if !stays { c.gone = true }
+            c.session = .Some(x)
+        }
+        s.put(i, c)
+        if trouble is .Some(why) { fail Broken { why } }
+    }
+}

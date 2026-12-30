@@ -25,6 +25,12 @@ fn Store.learn_devices(mut s: Store) needs { std.sys.Fs } fails { Broken } {
         let about = std.json.decode<About>(text_at(r, i, 2)) catch { _ => continue }
         s.devices.push(Device { about, secret: text_at(r, i, 0), sid: text_at(r, i, 1), bucket: "", team: "", out: number_at(r, i, 3) > 0, told: 0 })
     }
+    // Which team each was last shown to, so that it can be taken off that list.
+    let shown = s.ask("SELECT bucket, id, data FROM log WHERE op = 'PUT' AND kind = ?", [t(LOGINS)])?
+    for i in 0..shown.len() {
+        let row = std.json.decode<Map<str, std.json.Value>>(text_at(shown, i, 2)) catch { _ => continue }
+        for k in 0..s.devices.len() { if s.devices[k].about.id == text_at(shown, i, 1) { s.devices[k].bucket = text_at(shown, i, 0); s.devices[k].team = who_value(row, "team") } }
+    }
 }
 
 /// Shows device `i` to its team, or takes it away once it is out.
@@ -40,19 +46,27 @@ fn Store.tell(mut s: Store, mut m: sync.core.Mirror, i: u64) needs { std.sys.Fs,
     s.keep(mut m, [Staged { n: s.last + 1, was, bucket, kind: LOGINS, id, key, data: if out { .None } else { .Some(std.json.encode(row)) } }])?
 }
 
+/// Why this caller's device isn't let in, if it isn't.
+fn Store.stranger(s: Store, who: Caller, secret: str) -> Option<str> {
+    let sid = who.claims.get_cloned("sid") ?? ""
+    if secret == "" {
+        // An older app. It can't be told from a device that was signed out and hides it.
+        for d in s.devices { if d.out && d.sid == sid { return .Some("this device was signed out; sign in again") } }
+        return .None
+    }
+    let hash = digest(secret)
+    for d in s.devices { if d.secret == hash { return if d.out || d.about.user != who.user { .Some("this device was signed out; sign in again") } else { .None } } }
+    .Some("this device isn't signed in here; sign in again")
+}
+
 /// Whether this caller may go on: `.Ok` with the device's id, "" for an app that doesn't say which
 /// device it is, or why not.
 fn Store.admit(mut s: Store, mut m: sync.core.Mirror, who: Caller, secret: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Clock } {
-    let (sid, now) = (who.claims.get_cloned("sid") ?? "", seconds())
-    if secret == "" {
-        // An older app. It can't be told from a device that was signed out and hides it.
-        for d in s.devices { if d.out && d.sid == sid { return .Err("this device was signed out; sign in again") } }
-        return .Ok("")
-    }
-    let hash = digest(secret)
+    if s.stranger(who, secret) is .Some(why) { return .Err(why) }
+    if secret == "" { return .Ok("") }
+    let (hash, now) = (digest(secret), seconds())
     for i in 0..s.devices.len() {
         if s.devices[i].secret != hash { continue }
-        if s.devices[i].out || s.devices[i].about.user != who.user { return .Err("this device was signed out; sign in again") }
         let (team, buckets) = (who.claims.get_cloned("team") ?? "", m.rules.buckets_for(who.user, who.claims, Map.new()))
         if buckets.len() != 1 { return .Err("this login has no team") }
         let moved = s.devices[i].bucket != "" && s.devices[i].bucket != buckets[0]
