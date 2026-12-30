@@ -1,10 +1,7 @@
-# The documentation and the blog. The reference comes from the sources, so code changes count too.
+# The documentation and the blog. By hand only.
 # It is built and kept as a download, not published anywhere.
 name: site
-on:
-  pull_request:
-    paths: ["site/**", "docs/**", ".garden/**", "**/*.blood", ".github/workflows/site.yml"]
-  workflow_dispatch:
+on: { workflow_dispatch: }
 concurrency: { group: "site-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }
 permissions: { contents: read }
 
