@@ -26,6 +26,8 @@ struct Session {
     wrote: u64
     told: u64
     device: str
+    user: str
+    team: str
 }
 
 linear struct Client { line: Line, rx: std.bytes.Bytes, tx: std.bytes.Bytes, from: u64, scan: u64, session: Option<Session>, last: bool, writing: bool, gone: bool, since: u64 }
@@ -305,6 +307,18 @@ fn Server.serve(mut s: Server, mut c: Client, req: http.WireRequest, mut sql: Op
     if std.mem.replace<Option<Store>>(mut s.store, .None) is .Some(found) {
         let kept = found
         let secret = said(raw, req.head, "Garden-Device")
+        // Somebody who was taken out of the team they name still gets to hear which teams they have.
+        if path == "/teams" {
+            if kept.stranger(who, secret) is .Some(why) { refuse(mut c, 403, why) } else { s.teams(mut c, req.head.method, body, who, mut kept) }
+            s.keep_store(kept)
+            return
+        }
+        let placed: Result<Option<Caller>, str> = try { .Ok(kept.placed(who, said(raw, req.head, "Garden-Team"))?) } catch { e => .Err(e.why) }
+        match placed {
+            .Ok(.Some(x)) => { who = x }
+            .Ok(.None) => { refuse(mut c, 403, NOT_IN_IT); s.keep_store(kept); return }
+            .Err(why) => { refuse(mut c, 500, why); s.keep_store(kept); return }
+        }
         let ok = path == "/devices" && req.head.method is .Post
         if ok {
             let made: Result<str, str> = try { kept.introduce(mut s.mirror, who, std.json.decode_bytes<Introduction>(body.view_of()) catch { _ => Introduction {} })? } catch { e => .Err(e.why) }
@@ -329,7 +343,7 @@ fn Server.serve(mut s: Server, mut c: Client, req: http.WireRequest, mut sql: Op
             let r = std.json.decode_bytes<sync.core.StreamRequest>(body.view_of()) catch { e => { refuse(mut c, 400, "$e"); return } }
             if !r.raw_data { refuse(mut c, 400, "only raw_data clients are supported"); return }
             let names = s.mirror.names_for(who.user, who.claims, scalars(r.parameters))
-            let session = Session { who: "${who.user}/${r.client_id}", expires: who.expires, names, at: [], sent: [], goal: [], started: false, busy: false, wrote: 0, told: std.sys.Clock.now(), device: device.clone() }
+            let session = Session { who: "${who.user}/${r.client_id}", expires: who.expires, names, at: [], sent: [], goal: [], started: false, busy: false, wrote: 0, told: std.sys.Clock.now(), device: device.clone(), user: who.user.clone(), team: who.claims.get_cloned("team") ?? "" }
             for n in session.names {
                 let at = s.mirror.buckets.find(n)
                 let have: u64 = 0

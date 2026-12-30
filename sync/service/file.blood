@@ -46,7 +46,7 @@ pub fn open_store(folder: str, move rules: sync.core.Rules) -> (Store, sync.core
     let held = std.sys.Fs.try_lock_path(path) catch { e => fail Broken { why: "can't use $folder: $e" } } ?? fail Broken { why: "another server is using $folder" }
     let db = bsqlite.Database.open_rw(path) catch { e => { held.release(); fail db_said(e) } }
     let s = Store { db, held, folder: folder.clone(), rows: Map.new(), last: 0, backed: "", devices: [] }
-    try { for x in SHAPE { s.run_sql(x, [])? }; let m = s.replay(rules)?; s.learn_devices()?; (s, m) } catch { e => { s.close(); fail e } }
+    try { for x in SHAPE { s.run_sql(x, [])? }; for x in TEAMS_SHAPE { s.run_sql(x, [])? }; let m = s.replay(rules)?; s.learn_devices()?; (s, m) } catch { e => { s.close(); fail e } }
 }
 pub fn Store.close(move s: Store) needs { std.sys.Fs } { let Store { db, held, .. } = s; bsqlite.Database.close(move db); held.release() }
 
