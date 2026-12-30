@@ -6,7 +6,14 @@ fn setting(name: str) -> str needs { std.sys.Env } fails { Broken } {
     v
 }
 
-fn ask(mut sql: pg.Conn, text: str) -> Vec<pg.QueryResult> needs { std.sys.Net, std.sys.Poll } fails { Broken } { sql.simple_query(text) catch { e => fail Broken { why: "postgres: $e" } } }
+fn ask(mut sql: Option<pg.Conn>, text: str) -> Vec<pg.QueryResult> needs { std.sys.Net, std.sys.Poll } fails { Broken } {
+    let db = std.mem.replace<Option<pg.Conn>>(mut sql, .None) ?? fail Broken { why: "no Postgres" }
+    let r: Result<Vec<pg.QueryResult>, Broken> = try { .Ok(db.simple_query(text)?) } catch { e => .Err(Broken { why: "postgres: $e" }) }
+    put_back(mut sql, db)
+    match move r { .Ok(rows) => rows, .Err(e) => fail e }
+}
+/// Puts the connection back, which was taken out to use it.
+fn put_back(mut sql: Option<pg.Conn>, move db: pg.Conn) needs { std.sys.Net, std.sys.Poll } { match std.mem.replace<Option<pg.Conn>>(mut sql, .Some(db)) { .Some(old) => old.close(), .None => () } }
 
 /// Copies every table as of one moment, then follows changes from exactly that moment.
 fn start() needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Broken } {
@@ -27,8 +34,8 @@ fn start() needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.
         port: std.num.parse_u16(std.os.env("SYNC_PORT") ?? "8080") catch { _ => fail Broken { why: "SYNC_PORT must be a port number" } }
         host: match std.os.env("SYNC_HOST") ?? "" { "" => .None, h => .Some(std.sys.Ipv4Addr.parse(h) catch { _ => fail Broken { why: "SYNC_HOST must be an IPv4 address" } }) }
     }
-    let sql = pg.connect(pg.Config { host: address.host.clone(), port: address.port, user: address.user.clone(), password: address.password.clone(), database: address.database.clone(), sslmode: .Disable, application_name: "blood-sync" }) catch { e => fail Broken { why: "postgres: $e" } }
-    defer sql.close()
+    let sql: Option<pg.Conn> = .Some(pg.connect(pg.Config { host: address.host.clone(), port: address.port, user: address.user.clone(), password: address.password.clone(), database: address.database.clone(), sslmode: .Disable, application_name: "blood-sync" }) catch { e => fail Broken { why: "postgres: $e" } })
+    defer { match move sql { .Some(c) => c.close(), .None => () } }
     let tables = rules.tables()
     let names: Vec<str> = []
     for t in tables { names.push(quoted(t)) }
@@ -55,9 +62,12 @@ fn start() needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.
         let id = std.num.parse_u32(text_of(shape, 0, 0)) catch { _ => fail Broken { why: "no table called `$t`" } }
         mirror.describe(sync.core.Relation { id, name: t.clone(), columns }) catch { e => fail Broken { why: explain(e) } }
         let trouble: Option<sync.core.Trouble> = .None
-        rows += sql.copy_out("COPY ${quoted(t)} TO STDOUT", |line: [u8]| -> () {
+        let db = std.mem.replace<Option<pg.Conn>>(mut sql, .None) ?? fail Broken { why: "no Postgres" }
+        let copied: Result<u64, Broken> = try { .Ok(db.copy_out("COPY ${quoted(t)} TO STDOUT", |line: [u8]| -> () {
             mirror.set(id, sync.core.copy_row(line)) catch { e => { trouble = .Some(e) } }
-        }) catch { e => fail Broken { why: "postgres: $e" } }
+        })?) } catch { e => .Err(Broken { why: "postgres: $e" }) }
+        put_back(mut sql, db)
+        match copied { .Ok(n) => { rows += n }, .Err(e) => fail e }
         if trouble is .Some(e) { fail Broken { why: explain(e) } }
     }
     let _ = ask(mut sql, "COMMIT")?
@@ -67,9 +77,16 @@ fn start() needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.
     defer std.sys.Net.close_quiet(move listener)
     std.sys.Net.set_nonblocking(listener, true) catch { e => fail Broken { why: "$e" } }
     let applied = position(made[1])?
-    let server = Server.new(settings, mirror, applied, began)?
+    let certificate = std.os.env("SYNC_CERT") ?? ""
+    let secure: Option<tls.TlsServer> = if certificate == "" { .None } else {
+        let file = setting("SYNC_CERT_KEY")?
+        let chain = std.sys.Fs.read_text(certificate) catch { _ => fail Broken { why: "can't read $certificate" } }
+        let key = std.sys.Fs.read_text(file) catch { _ => fail Broken { why: "can't read $file" } }
+        .Some(secure_with(chain, key)?)
+    }
+    let server = Server.new(settings, secure, .None, mirror, applied, began)?
     defer server.close()
-    std.sys.Stdio.eprintln("sync: $rows rows from ${tables.len()} tables in ${(std.sys.Clock.wall().ns.to_u64() / 1000 - began) / 1000} ms; listening on port $port")
+    std.sys.Stdio.eprintln("sync: $rows rows from ${tables.len()} tables in ${(std.sys.Clock.wall().ns.to_u64() / 1000 - began) / 1000} ms; listening on port $port${if certificate == "" { "" } else { ", encrypted" }}")
     server.run(mut stream, mut sql, listener)?
 }
 

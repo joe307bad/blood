@@ -5,9 +5,11 @@ namespace sync.service
 
 /// Once in this long at most: anyone can send a token that names a key nobody has.
 const ASK_AGAIN: u64 = 10_000_000_000
+/// It may only be starting, together with this server.
+const ASK_SOON: u64 = 1_000_000_000
 
 struct Known { id: str, key: [u8; 32] }
-pub struct Login { pub issuer: str, pub client: str, pub keys_at: str, pub own: str = "", priv known: Vec<Known> = [], priv asked: u64 = 0 }
+pub struct Login { pub issuer: str, pub client: str, pub keys_at: str, pub own: str = "", priv known: Vec<Known> = [], priv asked: u64 = 0, priv silent: bool = false }
 
 @derive(std.Json)
 struct KeySet { keys: Vec<Jwk> }
@@ -23,8 +25,9 @@ fn signed_in(token: str) -> Option<str> {
 fn Login.learn(mut l: Login, kid: str) needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     for k in l.known { if k.id == kid { return } }
     let now = std.sys.Clock.now()
-    if l.asked != 0 && now - l.asked < ASK_AGAIN { return }
+    if l.asked != 0 && now - l.asked < (if l.silent { ASK_SOON } else { ASK_AGAIN }) { return }
     l.asked = now
+    l.silent = true
     let known: Vec<Known> = []
     // Everybody waits for this, so it may not take long.
     let req = http.ClientRequest.get(l.keys_at).with_timeout(http.ClientTimeout { connect_ms: 1000, headers_ms: 2000, total_ms: 2000, idle_ms: 2000 })
@@ -42,7 +45,7 @@ fn Login.learn(mut l: Login, kid: str) needs { http.Tls, http.HostLookup, std.sy
         for i in 0..32u64 { key[i] = raw[i] }
         known.push(Known { id: k.kid.clone() ?? "", key })
     }
-    if !known.is_empty() { l.known = known }
+    if !known.is_empty() { l.known = known; l.silent = false }
 }
 
 fn Login.caller(l: Login, token: str, kid: str, audience: Option<str>) -> Option<Caller> needs { std.sys.Clock } {

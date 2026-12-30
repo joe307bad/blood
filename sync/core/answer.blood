@@ -1,0 +1,14 @@
+namespace sync.core
+
+/// What a server said about a request it refused, to put behind its status. The error page of something in front of
+/// it, such as a proxy, is markup that helps nobody who reads the message.
+pub fn said(body: str) -> str {
+    let text = body.trim()
+    if text == "" || text.starts_with("<") { "" } else { ": $text" }
+}
+
+test "an error page isn't pasted into a message, and a server's own words are" {
+    assert said("<!doctype html>\n<h1>Bad Gateway</h1>") == ""
+    assert said(" \n") == ""
+    assert said("{\"error\":\"a valid token is needed\"}\n") == ": {\"error\":\"a valid token is needed\"}"
+}

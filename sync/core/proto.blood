@@ -47,6 +47,9 @@ pub fn push_op(mut out: std.bytes.Bytes, id: u64, kind: str, row: str, key: str,
     out.push_byte(125)
 }
 
+/// An operation that a later one replaced: it only still counts.
+pub fn push_move(mut out: std.bytes.Bytes, id: u64, checksum: u32) { out.push_bytes("{\"op_id\":\"$id\",\"op\":\"MOVE\",\"checksum\":$checksum}") }
+
 /// Lines the client reads.
 @derive(std.Json)
 pub struct Line {

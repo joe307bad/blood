@@ -31,6 +31,9 @@ pub fn Mirror.names_for(m: Mirror, user: str, claims: Map<str, str>, client: Map
     out
 }
 
+/// A bucket as clients know it.
+pub fn Mirror.named(m: Mirror, bucket: str) -> str { "${m.prefix}$bucket" }
+
 /// Every table the rules read.
 pub fn Rules.tables(r: Rules) -> Vec<str> {
     let out: Vec<str> = []
