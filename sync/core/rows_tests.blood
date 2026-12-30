@@ -84,3 +84,22 @@ test "two teams can use the same id" {
     m.apply(.Truncate { relations: [1] })?
     assert m.rows.len() == 0
 }
+
+test "a row that changes all the time doesn't fill the memory, and still adds up" {
+    let (plain, folded) = (Buckets.new(7), Buckets.new(7))
+    folded.fold()
+    let big = std.text.repeat("x", 4000)
+    for n in 0..2000u64 { for which in 0..2u64 { let data = "$n$big"; if which == 0 { plain.put("a", "t", "1", "t/1", data) } else { folded.put("a", "t", "1", "t/1", data) } } }
+    folded.put("a", "t", "2", "t/2", "two")
+    plain.put("a", "t", "2", "t/2", "two")
+    assert plain.last_op() == folded.last_op() && plain.checksum(0) == folded.checksum(0) && plain.count(0) == folded.count(0)
+    let out = std.bytes.Bytes.new()
+    let _ = folded.push_data(0, 0, 2001, 100000000, mut out)
+    assert out.len() < 3 * 1048576 && plain.checksum(0) != 0
+    // What is left still parses, holds the newest of row 1, and its checksums add up.
+    let line = std.json.decode_bytes<Line>(out.view_of()) catch { _ => { assert false; return } }
+    let d = line.data ?? { assert false; return }
+    let sum: u32 = 0
+    for o in d.data { sum = add(sum, (o.checksum & 0xffffffff).to_u32()) }
+    assert d.data.len() == 2001 && sum == plain.checksum(0) && d.data[0].op == "MOVE" && (d.data[1999].data.clone() ?? "").starts_with("1999x")
+}
