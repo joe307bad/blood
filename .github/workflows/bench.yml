@@ -1,8 +1,6 @@
-# The Linux products: their Robot tests, then their benchmarks against their rivals. A pull request measures only what it touches.
+# The Linux products: their Robot tests, then their benchmarks against their rivals. By hand only.
 name: bench
 on:
-  pull_request:
-    paths: ["marrow/**", "sync/**", "vessel/**", "runtime/**", "sys/**", "oci/**", "layer/**", "distribution/**", "store/**", "tools/checks/**", ".garden/*.sh", ".garden/place.resource", ".garden/vessel/**", ".garden/sync/**", ".garden/marrow/**", ".github/workflows/bench.yml"]
   workflow_dispatch:
     inputs: { products: { description: "Products to measure, as a JSON list", default: '["vessel","sync","marrow"]' } }
 concurrency: { group: "bench-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }

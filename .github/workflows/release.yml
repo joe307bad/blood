@@ -1,0 +1,45 @@
+# What a release gets besides the Mac app, which tools/release.sh makes on somebody's Mac: `garden` as one file for Linux and
+# Windows, the server's image, the install scripts, and the sums of all of them. Only this workflow can publish the image.
+name: release
+on:
+  release: { types: [published] }
+  workflow_dispatch: { inputs: { tag: { description: "a release that exists, such as v0.0.8", required: true } } }
+permissions: { contents: write, packages: write }
+env: { TAG: "${{ github.event.release.tag_name || inputs.tag }}", GH_TOKEN: "${{ github.token }}" }
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.TAG }}" }
+      - run: ./.github/blood.ps1
+      - uses: ilammy/msvc-dev-cmd@v1
+      - shell: bash
+        run: |
+          sh garden/version.sh "$TAG"; blood pkg fetch; mkdir -p out
+          blood build garden.cli.main -o out/garden-windows-x86_64.exe
+          [ "$(out/garden-windows-x86_64.exe version | tr -d '\r')" = "${TAG#v}" ]
+          gh release upload "$TAG" out/* --clobber
+
+  linux:
+    needs: windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.TAG }}" }
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - run: |
+          sh garden/version.sh "$TAG"; sh garden/linux.sh; mkdir -p out
+          cp target/linux/garden-x86_64 out/garden-linux-x86_64; cp target/linux/garden-aarch64 out/garden-linux-arm64
+          cp garden/server/install.sh garden/server/install.ps1 out/
+          [ "$(out/garden-linux-x86_64 version)" = "${TAG#v}" ]
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          sh garden/server/image.sh "ghcr.io/joe307bad/garden:${TAG#v}" --push
+          docker buildx imagetools create -t ghcr.io/joe307bad/garden:latest "ghcr.io/joe307bad/garden:${TAG#v}"
+          gh release download "$TAG" -D out -p 'garden-*' --skip-existing
+          (cd out && sha256sum -- * > SHA256SUMS); gh release upload "$TAG" out/* --clobber
