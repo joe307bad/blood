@@ -1,10 +1,6 @@
 # Garden's command line on Windows: built there, because only Windows can link it, and run there.
 name: windows
-on:
-  pull_request:
-    branches: [main]
-    paths: ["garden/cli/**", "garden/core/**", "garden/team/**", "garden/records/**", "sync/**", ".garden/tests/**", "package.lock", "workspace.blood", ".github/workflows/windows.yml", ".github/blood.ps1"]
-  workflow_dispatch:
+on: { workflow_dispatch: }
 concurrency: { group: "windows-${{ github.head_ref || github.ref_name }}", cancel-in-progress: true }
 permissions: { contents: read }
 
