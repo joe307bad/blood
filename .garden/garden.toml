@@ -1,0 +1,510 @@
+# Every open branch's use cases together, for Garden to show at once. Made by a script; never merged.
+[app]
+id = "garden"
+name = "Garden"
+about = "Holds plans, gates and evidence. Agents do the work through MCP; Garden runs nothing."
+
+[[need]]
+id = "blood"
+name = "Blood 0.0.23"
+check = "blood --version"
+expect = "blood 0.0.23"
+install = "sh .garden/blood.sh"
+path = ["~/.garden/tools/blood-0.0.23"]
+help = "Install it from https://github.com/anomalyco/blood/releases/tag/v0.0.23"
+
+[[need]]
+id = "packages"
+name = "The packages package.lock pins"
+check = "blood pkg fetch"
+help = "Needs the network the first time."
+
+[[need]]
+id = "xcode"
+name = "Xcode 26 or newer"
+check = "xcrun --sdk iphonesimulator --show-sdk-version | awk -F. '{ print } $1 >= 26 { ok = 1 } END { exit !ok }'"
+help = "Install Xcode from the Mac App Store and open it once. If it is installed, run: sudo xcode-select -s /Applications/Xcode.app"
+
+[[need]]
+id = "simulator"
+name = "An iOS 26 simulator or newer"
+check = "xcrun simctl list runtimes | grep -E 'iOS (2[6-9]|[3-9][0-9])'"
+help = "Run: xcodebuild -downloadPlatform iOS (several gigabytes)"
+
+[[need]]
+id = "robot"
+name = "Robot Framework, with Quartz to find windows"
+check = "python3 -c 'import robot, Quartz' && command -v robot"
+install = "python3 -m venv ~/.garden/robot-venv && ~/.garden/robot-venv/bin/pip install --quiet robotframework pyobjc-framework-Quartz"
+path = ["~/.garden/robot-venv/bin"]
+help = "Needs Python 3 and the network."
+
+[[need]]
+id = "ffmpeg"
+name = "ffmpeg, to record windows"
+check = "command -v ffmpeg"
+help = "Run: brew install ffmpeg"
+
+[[scenario]]
+id = "agents"
+name = "Agents drive it"
+about = "Everything is done over MCP."
+
+[[scenario.case]]
+id = "plan"
+name = "An agent plans an application and a ticket, and people see it"
+
+[[scenario.case]]
+id = "files"
+name = "A plan edited as a file, or in Garden, is the same in both"
+
+[[scenario.case]]
+id = "refuse"
+name = "A bad call is explained, and changes nothing"
+
+[[scenario.case]]
+id = "together"
+name = "Several agents work at once without losing anything"
+
+[[scenario.case]]
+id = "busy"
+name = "Agents write while others read, and nobody is turned away"
+
+[[scenario.case]]
+id = "live"
+name = "While tests run, everybody sees which step they are at"
+
+[[scenario.case]]
+id = "working"
+name = "An agent says which gate of which ticket it is working on, and everybody sees it"
+
+[[scenario.case]]
+id = "update"
+name = "The Mac app replaces itself with a newer release, and with nothing else"
+
+[[scenario.case]]
+id = "locked"
+name = "A window is recorded while the screen is locked"
+
+[[scenario.case]]
+id = "needs"
+name = "What an application needs is installed, and what can't be is said before a run starts"
+
+[[scenario.case]]
+id = "wrong"
+name = "An agent in the wrong folder, or on an older branch, wipes no results"
+
+[[scenario.case]]
+id = "cloud"
+name = "A headless cloud agent joins its team from its environment"
+
+[[scenario.case]]
+id = "versions"
+name = "Each run keeps the listener of the Garden that started it, whichever other versions are open"
+
+[[scenario]]
+id = "evidence"
+name = "It keeps what the tests saw"
+
+[[scenario.case]]
+id = "record"
+name = "A Robot run is recorded at its commit, with its pictures, and a failure says why"
+
+[[scenario.case]]
+id = "rename"
+name = "Anything can be renamed, and tests tagged with an old id still count"
+
+[[scenario.case]]
+id = "files"
+name = "Pictures and videos reach the team through the hub's store"
+
+[[scenario]]
+id = "gates"
+name = "Nothing is merged before its gates"
+
+[[scenario.case]]
+id = "newest"
+name = "Gates count only results from the pull request's newest commit"
+
+[[scenario.case]]
+id = "number"
+name = "A benchmark is a gate with a number and a limit"
+
+[[scenario.case]]
+id = "branches"
+name = "A ticket keeps its gates while other branches run the same tests, or don't have them"
+
+[[scenario]]
+id = "queue"
+name = "Machines take turns"
+
+[[scenario.case]]
+id = "turns"
+name = "One version of an application runs at a time, and a turn ends with its agent"
+
+[[scenario.case]]
+id = "told"
+name = "Agents hear when to give a turn up, and who waits for it"
+
+[[scenario.case]]
+id = "unused"
+name = "A turn that nobody uses passes to the next agent, and its holder hears it"
+
+[[scenario.case]]
+id = "silent"
+name = "An agent that stops asking holds nobody up, and keeps its place"
+
+[[scenario]]
+id = "team"
+name = "A team shares it"
+
+[[scenario.case]]
+id = "share"
+name = "A team's Gardens share what they know, and a stranger sees nothing"
+
+[[scenario.case]]
+id = "login"
+name = "People sign in, and each sees only their own team"
+
+[[scenario.case]]
+id = "offline"
+name = "Nothing is lost while the hub is away or restarts"
+
+[[scenario.case]]
+id = "marrow"
+name = "One file boots the hub on Marrow; it loses nothing, and devices follow it to a new address"
+
+[[scenario.case]]
+id = "early"
+name = "The hub comes back after its machine restarts"
+
+[[scenario.case]]
+id = "merged"
+name = "A ticket marked as merged in one app leaves the list in the others"
+
+[[scenario.case]]
+id = "source"
+name = "A renamed application's code still builds"
+
+[[scenario]]
+id = "apps"
+name = "People can see it"
+
+[[scenario.case]]
+id = "screens"
+name = "Every screen follows the guidelines on an iPhone, at any text size"
+
+[[scenario.case]]
+id = "mac"
+name = "The Mac app shows Apps and Track, with each test's pictures and video"
+
+[[scenario.case]]
+id = "working"
+name = "In Track, an outline turns around the dot of a gate that an agent is working on"
+
+[[scenario.case]]
+id = "settings"
+name = "Settings has the team, diagnostics for the whole system, and what is new in this version"
+about = "A gear opens it. A Mac has the pages in a sidebar; an iPhone lists them first."
+verify = ["Each page opens on a Mac and an iPhone, and says what it should", "Choosing a row of the iPhone's list opens that page"]
+
+[[scenario.case]]
+id = "phone"
+name = "The iPhone app shows the team's newest results"
+
+[[scenario.case]]
+id = "merged"
+name = "A ticket is marked as merged from its line on Track, and a filter shows it"
+about = "A Mac has it in the menu for the right button. An iPhone uncovers it when the line is dragged to the left."
+
+[[scenario.case]]
+id = "levels"
+name = "A sidebar shows three levels"
+
+[[scenario.case]]
+id = "tabs"
+name = "The app has main views: tabs on an iPhone, a switch on a Mac"
+
+[[scenario.case]]
+id = "only-blood"
+name = "No Swift, Objective-C or C is involved"
+
+[[scenario.case]]
+id = "contrast"
+name = "Text has enough contrast in light, dark and increased contrast"
+
+[[scenario.case]]
+id = "voiceover"
+name = "VoiceOver reads a whole screen in order"
+
+[[scenario.case]]
+id = "keyboard"
+name = "Everything on a Mac can be reached from the keyboard"
+
+[[scenario.case]]
+id = "ipad"
+name = "It fills an iPad with a sidebar"
+
+[[scenario.case]]
+id = "testflight-phone"
+name = "A release puts the iPhone app on TestFlight"
+
+[[scenario.case]]
+id = "testflight-mac"
+name = "A release puts the Mac app on TestFlight"
+
+[[scenario.case]]
+id = "phone-build"
+name = "It builds for a real iPhone"
+
+[[scenario.case]]
+id = "scroll-mac"
+name = "On a Mac, Back and Forward return each page to where it was left"
+about = "Each step of the way keeps its own place, also when the same page was visited twice. A page opened any other way starts at its top."
+
+[[scenario.case]]
+id = "scroll-phone"
+name = "On an iPhone, going back returns to where the page was left"
+about = "Also when it was drawn again while another page was open. A page that got shorter shows its end."
+
+[[scenario.case]]
+id = "pull-request"
+name = "On Track, the dot of a gate about the pull request opens it"
+about = "In the browser, on a Mac and an iPhone. A ticket without a pull request keeps what its dot did."
+
+[[scenario]]
+id = "server"
+name = "A server anywhere"
+about = "What .garden/plans/kyu94-cloud-mcp.md builds: a Linux machine or a Mac runs the server, and agents and apps reach it over a private network."
+
+[[scenario.case]]
+id = "https"
+name = "Agents reach the server over HTTPS, and refuse one that nobody vouches for"
+
+[[scenario.case]]
+id = "phone"
+name = "The iPhone app reaches the server over HTTPS"
+
+[[scenario.case]]
+id = "windows"
+name = "An agent on Windows plans work with garden mcp"
+
+[[scenario.case]]
+id = "script"
+name = "One script on a clean machine with Docker starts Garden and Keycloak, ready to sign in"
+
+[[scenario.case]]
+id = "again"
+name = "Running the script again updates the server and keeps its data"
+
+[[scenario.case]]
+id = "guide"
+name = "The site's instructions are enough to host Garden"
+
+[[scenario.case]]
+id = "file"
+name = "One downloaded file runs the server on a clean Linux machine"
+
+[[scenario.case]]
+id = "restart"
+name = "On Linux, the server starts again by itself, with nothing lost"
+
+[[scenario.case]]
+id = "sign-in"
+name = "The apps connect with an address and a sign-in, and no key"
+
+[[scenario.case]]
+id = "link"
+name = "A new cloud machine gives a link, and goes on once somebody has signed in with it"
+
+[[scenario.case]]
+id = "first"
+name = "A first sign-in gives a person a team of their own, which others can't see into"
+
+[[scenario.case]]
+id = "change"
+name = "Changing the server asks first, then leaves nothing of the old one"
+
+[[scenario.case]]
+id = "systems"
+name = "Agents on Linux and a Mac work with the same server, over a private network"
+
+[[scenario.case]]
+id = "news"
+name = "What an agent does shows in both apps within 10 seconds"
+
+[[scenario.case]]
+id = "results"
+name = "An agent on Linux and one on a Mac each hand in a result with a screenshot"
+
+[[scenario.case]]
+id = "networks"
+name = "The same setup works over a private network"
+
+[[scenario.case]]
+id = "signed-out"
+name = "A machine that was signed out is refused, and the others keep working"
+
+[[scenario.case]]
+id = "away"
+name = "With the server down, work goes on and is sent later"
+
+[[scenario]]
+id = "editor"
+name = "People write in tickets"
+about = "A plan and acceptance criteria are Markdown. The editor is a port of EasyMDE, in the Mac and the iPhone app."
+
+[[scenario.case]]
+id = "look"
+name = "The editor looks as EasyMDE does, with the text styled as it is typed"
+
+[[scenario.case]]
+id = "tools"
+name = "Every tool does its work, and pressed again takes it back"
+
+[[scenario.case]]
+id = "keys"
+name = "EasyMDE's keys work on a Mac, and changes are taken back one at a time"
+
+[[scenario.case]]
+id = "lists"
+name = "Lists go on with Return, end on an empty item, and Tab moves an item"
+
+[[scenario.case]]
+id = "preview"
+name = "A preview shows what the saved page will, beside the text or in its place"
+
+[[scenario.case]]
+id = "full"
+name = "It fills the window or the screen, and leaves again"
+
+[[scenario.case]]
+id = "kept"
+name = "What is typed survives leaving the page and the end of the app"
+
+[[scenario.case]]
+id = "exact"
+name = "Saving keeps every letter, touched or not"
+
+[[scenario.case]]
+id = "both"
+name = "When two write at once, both versions are kept until somebody chooses"
+
+[[scenario.case]]
+id = "page"
+name = "A ticket's page says first what it is and where it stands"
+
+[[scenario.case]]
+id = "copy"
+name = "A ticket's ID, alone or with its title, is copied with one click"
+
+[[scenario.case]]
+id = "shown"
+name = "A ticket's page shows all that Markdown can say"
+
+[[scenario.case]]
+id = "links"
+name = "Links and the pull request open in the browser"
+
+[[scenario.case]]
+id = "names"
+name = "Every button has a name, and nothing is cut at any text size"
+
+[[scenario]]
+id = "speed"
+name = "Moving between pages is instant"
+about = "With 200 tickets and 2,000 results, 95 of 100 clicks show their page within 100 milliseconds."
+
+[[scenario.case]]
+id = "mac"
+name = "Every page of the Mac app shows within a tenth of a second"
+
+[[scenario.case]]
+id = "phone"
+name = "Every page of the iPhone app shows within a tenth of a second"
+
+[[scenario.case]]
+id = "network"
+name = "Both are as quick with a slow server, and with no network"
+
+[[scenario.case]]
+id = "pictures"
+name = "A page opens before its pictures, and each appears when it arrives"
+
+[[scenario.case]]
+id = "place"
+name = "News shows within 10 seconds, and nobody loses their place or what they were writing"
+
+[[scenario]]
+id = "organizations"
+name = "Organizations hold teams"
+about = "What .garden/plans/kkhu9-organizations.md builds: people manage their organizations and teams in the app, and the server keeps each team apart."
+
+[[scenario.case]]
+id = "first"
+name = "A first sign-in gives a person an organization with a team in it, and older teams keep everything"
+
+[[scenario.case]]
+id = "make"
+name = "People make organizations and teams in the app, and rename them"
+
+[[scenario.case]]
+id = "invite"
+name = "Somebody invited by name is in the team once they accept"
+
+[[scenario.case]]
+id = "change"
+name = "A device changes from team to team, and nothing of one is left in the other"
+
+[[scenario.case]]
+id = "out"
+name = "Somebody taken out of a team is refused at once, and stays in their others"
+
+[[scenario.case]]
+id = "rights"
+name = "Only owners manage an organization, and it always has one"
+
+[[scenario.case]]
+id = "delete"
+name = "A deleted team is gone from the server"
+
+[[scenario.case]]
+id = "agent"
+name = "An agent's machine works in the team it was given"
+
+[[scenario.case]]
+id = "pages"
+name = "The Teams page works on a Mac and an iPhone"
+
+[[scenario]]
+id = "elsewhere"
+name = "A server and agents on Windows, and over the internet"
+about = "Not proven at this version: .garden/plans/dzeki-windows-and-internet.md. It needs a Windows machine, and computers on networks of their own."
+
+[[scenario.case]]
+id = "windows"
+name = "An agent on Windows plans work with garden mcp"
+
+[[scenario.case]]
+id = "windows-file"
+name = "One downloaded file runs the server on a clean Windows machine"
+
+[[scenario.case]]
+id = "windows-restart"
+name = "On Windows, the server starts again by itself, with nothing lost"
+
+[[scenario.case]]
+id = "windows-systems"
+name = "An agent on Windows works with the same server as agents on Linux and a Mac"
+
+[[scenario.case]]
+id = "windows-results"
+name = "An agent on Windows hands in a result with a screenshot"
+
+[[scenario.case]]
+id = "internet"
+name = "The same setup works over the internet"
+
+[[scenario.case]]
+id = "computers"
+name = "Agents on separate computers, each on a network of its own, work with the same server"
