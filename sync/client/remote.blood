@@ -3,7 +3,10 @@ namespace sync.client
 /// `insecure` allows plain HTTP, which shows the token to everyone on the way.
 /// `patience` is how many milliseconds any one request may take, 0 for as long as it needs.
 /// `device` is what this device proves itself with, where the service keeps a list of them.
-pub struct Service { pub url: str, pub token: str, pub insecure: bool = false, pub patience: u64 = 0, pub device: str = "" }
+pub struct Service { pub url: str, pub token: str, pub insecure: bool = false, pub patience: u64 = 0, pub device: str = ""
+    /// The team this is about, where a person can be in several. `client` is what the database called
+    /// itself when these were read: if somebody began it anew since, nothing is sent or taken in.
+    pub team: str = "", pub client: str = "" }
 
 @derive(Eq, Show)
 pub struct Report { pub sent: u64, pub shown: u64 }
@@ -11,6 +14,7 @@ pub struct Report { pub sent: u64, pub shown: u64 }
 fn open(s: Service, method: http.Method, path: str, body: str, idle: u64) -> http.HttpStream needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { sync.local.Error } {
     let req = http.ClientRequest.new(method, "${s.url}$path").with_bearer(s.token) catch { _ => fail sync.local.Error { why: "the token can't be sent" } }
     if s.device != "" { req = req.with_header("Garden-Device", s.device) catch { _ => fail sync.local.Error { why: "the device's secret can't be sent" } } }
+    if s.team != "" { req = req.with_header("Garden-Team", s.team) catch { _ => fail sync.local.Error { why: "the team can't be sent" } } }
     if body != "" { req = req.with_json_body(body) }
     req = req.with_timeout(if s.patience > 0 { http.ClientTimeout { connect_ms: s.patience, headers_ms: s.patience, total_ms: s.patience + idle, idle_ms: idle } } else { http.ClientTimeout { total_ms: 0, idle_ms: idle } })
     let r = http.HttpStream.open(req, http.StreamConfig { allow_http: s.insecure, allow_private_ips: true, read_chunk_bytes: 262144 }) catch { e => fail sync.local.Error { why: "${s.url}: $e" } }
@@ -35,6 +39,7 @@ struct WrittenId { write_checkpoint: str }
 pub fn follow(mut db: bsqlite.Database, tables: Vec<sync.local.Table>, s: Service, idle: u64) -> Report needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.sys.Fs, std.sys.Random } fails { sync.local.Error } {
     let report = Report { sent: 0, shown: 0 }
     let client = sync.local.meta(mut db, "client")?
+    if s.client != "" && client != s.client { fail sync.local.Error { why: BEGUN_ANEW } }
     if client == "" {
         let raw = std.sys.Random.bytes(16) catch { _ => fail sync.local.Error { why: "no random numbers" } }
         client = std.enc.base64_str(raw.view_of(), .UrlNoPad)
@@ -42,27 +47,34 @@ pub fn follow(mut db: bsqlite.Database, tables: Vec<sync.local.Table>, s: Servic
     }
     loop {
         let out = sync.local.outgoing(mut db, tables)?
+        still(mut db, client)?
         if out.upto == 0 { break }
         if !out.crud.is_empty() { let _ = call(s, .Post, "/upload", std.json.encode(sync.local.Batch { crud: out.crud.clone() }))? }
         report.sent += out.crud.len()
         // Remember to wait for these before forgetting them: a crash in between sends them twice,
         // which changes nothing.
-        sync.local.set_meta(mut db, "target", "?")?
-        sync.local.sent(mut db, out.upto)?
+        let upto = out.upto
+        let _ = in_one(mut db, |mut t: bsqlite.Database| -> u64 { still(mut t, client)?; sync.local.set_meta(mut t, "target", "?")?; sync.local.sent(mut t, upto)?; 0 })?
         continue
     }
     if sync.local.meta(mut db, "target")? == "?" {
         let answer = call(s, .Get, "/write-checkpoint2.json?client_id=$client", "")?
         let w = std.json.decode<Written>(answer) catch { e => fail sync.local.Error { why: "bad write checkpoint: ${e.format()}" } }
-        sync.local.set_meta(mut db, "target", w.data.write_checkpoint)?
+        let _ = in_one(mut db, |mut t: bsqlite.Database| -> u64 { still(mut t, client)?; sync.local.set_meta(mut t, "target", w.data.write_checkpoint)?; 0 })?
     }
-    let request = sync.core.StreamRequest { buckets: sync.local.buckets(mut db)?, client_id: client, raw_data: true }
+    let request = sync.core.StreamRequest { buckets: sync.local.buckets(mut db)?, client_id: client.clone(), raw_data: true }
     let stream = open(s, .Post, "/sync/stream", std.json.encode(request), if idle > 0 { idle } else { 30000 })?
-    let done: Result<(), sync.local.Error> = try { .Ok(read(mut db, tables, mut stream, idle, mut report)?) } catch { e => .Err(e) }
+    let done: Result<(), sync.local.Error> = try { .Ok(read(mut db, tables, mut stream, idle, client, mut report)?) } catch { e => .Err(e) }
     stream.close()
     if done is .Err(e) { fail e }
     report
 }
+
+pub const BEGUN_ANEW: str = "this device began anew meanwhile"
+
+/// Another program may have changed what this database is about, such as the team, while this one was
+/// talking to the service. What belongs to the old one must not get into the new.
+fn still(mut db: bsqlite.Database, client: str) needs { std.sys.Fs } fails { sync.local.Error } { if sync.local.meta(mut db, "client")? != client { fail sync.local.Error { why: BEGUN_ANEW } } }
 
 /// Runs `work` in a transaction: all of it happens or none does.
 @inline
@@ -76,7 +88,7 @@ fn in_one(mut db: bsqlite.Database, work: |mut bsqlite.Database| -> u64 from { w
     n
 }
 
-fn read(mut db: bsqlite.Database, tables: Vec<sync.local.Table>, mut stream: http.HttpStream, idle: u64, mut report: Report) needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { sync.local.Error } {
+fn read(mut db: bsqlite.Database, tables: Vec<sync.local.Table>, mut stream: http.HttpStream, idle: u64, client: str, mut report: Report) needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { sync.local.Error } {
     let rx = std.bytes.Bytes.new()
     let want: Map<str, u32> = Map.new()
     let wrote: i64 = 0
@@ -101,13 +113,13 @@ fn read(mut db: bsqlite.Database, tables: Vec<sync.local.Table>, mut stream: htt
             for b in c.removed_buckets { let _ = want.remove(b) }
             if c.write_checkpoint is .Some(w) { wrote = sync.local.as_op(w) }
         }
-        if line.data is .Some(d) { let _ = in_one(mut db, |mut t: bsqlite.Database| -> u64 { sync.local.receive(mut t, d)?; 0 })? }
+        if line.data is .Some(d) { let _ = in_one(mut db, |mut t: bsqlite.Database| -> u64 { still(mut t, client)?; sync.local.receive(mut t, d)?; 0 })? }
         if line.checkpoint_complete is .Some(_) {
             let expect = want.clone()
-            let bad = in_one(mut db, |mut t: bsqlite.Database| -> u64 { sync.local.verify(mut t, expect)? })?
+            let bad = in_one(mut db, |mut t: bsqlite.Database| -> u64 { still(mut t, client)?; sync.local.verify(mut t, expect)? })?
             // Until this device's own changes have come back, showing older rows would undo them.
             if bad == 0 && wrote >= target {
-                report.shown += in_one(mut db, |mut t: bsqlite.Database| -> u64 { if sync.local.waiting(mut t)? == 0 { complete = true; sync.local.set_meta(mut t, "target", "0")?; sync.local.publish(mut t, tables)? } else { 0 } })?
+                report.shown += in_one(mut db, |mut t: bsqlite.Database| -> u64 { still(mut t, client)?; if sync.local.waiting(mut t)? == 0 { complete = true; sync.local.set_meta(mut t, "target", "0")?; sync.local.publish(mut t, tables)? } else { 0 } })?
             }
             if bad > 0 { fail sync.local.Error { why: "$bad buckets didn't add up and will be fetched again" } }
             if complete && idle == 0 { return }
