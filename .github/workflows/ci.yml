@@ -1,8 +1,8 @@
-# The checks that need nothing but Linux. Pull requests run them, and `main` calls them.
+# The checks that need nothing but Linux. By hand only: Garden runs the tests, on a Mac or in the cloud.
 name: ci
 on:
-  pull_request: { branches: [main], paths-ignore: ["**/*.md", "site/**", "docs/shots/**"] }
   workflow_call:
+  workflow_dispatch:
 concurrency: { group: "ci-${{ github.head_ref || github.run_id }}", cancel-in-progress: true }
 permissions: { contents: read }
 
