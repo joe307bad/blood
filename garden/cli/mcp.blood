@@ -58,6 +58,10 @@ fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
             r#""app":{"type":"string"},"id":{"type":"string"},"name":{"type":"string"},"about":{"type":"string"},"cases":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"about":{"type":"string"},"uses":{"type":"array","items":{"type":"string"},"description":"other applications it depends on, by id"},"setup":{"type":"array","items":{"type":"string"},"description":"tasks to do before its tests run"},"verify":{"type":"array","items":{"type":"string"},"description":"tasks to check after its tests run"}},"required":["id"],"additionalProperties":false}}"#, "\"app\",\"id\"")?
         tool("sync_app", "Read an application's garden.toml", "Reads `.garden/garden.toml` (or `file`) from a GitHub repository at one commit, through GitHub's API, and makes the application it names exactly as it says: its name, scenarios and use cases, with their dependencies and setup and verification tasks. `at` is a branch, tag or commit; the default branch if left out. Garden keeps which commit and its message, and from then on that application's scenarios change only by changing the file and syncing again. Its tickets and test results stay. $$GITHUB_TOKEN reaches private repositories.",
             "\"repo\":{\"type\":\"string\",\"description\":\"owner/name on GitHub\"},\"at\":{\"type\":\"string\",\"description\":\"a branch, tag or commit\"},\"file\":{\"type\":\"string\",\"description\":\".garden/garden.toml if left out\"}", "\"repo\"")?
+        tool("add_attachment", "Put a screenshot or a recording on a ticket", "Puts a picture or a screen recording on a ticket, to show what the ticket is about, such as a bug: PNG, JPEG, HEIC, GIF, WebP, MP4 or MOV, up to 100 MB. It is never evidence, and no gate looks at it: tests' pictures go in with add_evidence. With `attachment` in place of `ticket` and `file`, it changes that one's note.",
+            "$TICKET,\"file\":{\"type\":\"string\",\"description\":\"path of a file on this machine\"},\"note\":{\"type\":\"string\",\"description\":\"what it shows, such as the steps to see the bug\"},\"attachment\":{\"type\":\"string\",\"description\":\"an attachment's id from show_ticket\"}", "")?
+        tool("show_attachment", "Look at what is attached to a ticket", "Gives you a ticket's attachment, whose id is in show_ticket: a picture as it is, and of a recording still pictures in order, each with its time, and the path of the whole file. `from` and `to` are seconds, for a closer look at a part of a recording.",
+            "\"attachment\":{\"type\":\"string\"},\"from\":{\"type\":\"number\"},\"to\":{\"type\":\"number\"},\"stills\":{\"type\":\"integer\",\"description\":\"how many, from 1 to 20; 8 if left out\"}", "\"attachment\"")?
         tool("rename", "Rename anything", "Gives an application, scenario or use case (`path`), or a ticket (`ticket`), a new name, a new id, or both. Tickets follow, and tests tagged with an old id still count.", "$PATH,$TICKET,\"name\":{\"type\":\"string\"},\"id\":{\"type\":\"string\"}", "")?
         tool("remove", "Remove something", "Takes an application, scenario or use case (`path`), or a ticket (`ticket`), away.", "$PATH,$TICKET", "")?.with_annotations(mcp.Tool.Annotations { destructive_hint: .Some(true) })
         tool("tickets", "All tickets", "Every ticket, how many of its gates it has passed, and what is left.", "", "")?
@@ -103,6 +107,7 @@ fn tell(argv: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
         let left = book.waiting()?
         if left > 0 { return "$left changes haven't reached the server yet." }
         let files = garden.team.send_waiting(mut book, book_path(argv))
+        garden.team.tidy_attachments(mut book, book_path(argv))
         if files > 0 { "The server has it, but not $files of its pictures and videos yet; they go with the next change, or with `garden sync`." } else { "The server has it." }
     } catch { e => "Not at the server yet: ${e.why}" }
 }
@@ -270,6 +275,7 @@ fn describe_ticket(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec
     }
     if !t.cases.is_empty() { out.push("use cases: ${garden.core.joined(t.cases, ", ")}\n") }
     if !t.plan.mockups.is_empty() { out.push("${t.plan.mockups.len()} mockups\n") }
+    out.push(attachments_text(g, i))
     if t.checked != "" { out.push("gates last checked ${t.checked}\n") }
     out
 }
@@ -291,6 +297,7 @@ fn answer(argv: Vec<str>, mut given: Vec<Given>, call: mcp.Tool.Call, me: Begun)
         "end_work" => end_work(argv, call.decode<EndWork>()?.agent)?
         "add_evidence" => { let x = call.decode<Hand>()?; let before = used(argv, mut given, x)?; let said = add_evidence(argv, given, x, me)?; "$before$said${others_wait(argv, x)}" }
         "check_gates" => check_gates(argv, call.decode<Which>()?.ticket)?
+        "add_attachment" => add_attachment(argv, call.decode<Attach>()?)?
         _ => fail garden.core.Invalid { at: call.name.clone(), why: "there is no such tool" }
     }
     if call.name == "save_ticket" { let _ = try plans_once(argv, here()) }
@@ -641,7 +648,9 @@ fn lost_turn(given: Vec<Given>, all: Vec<garden.core.Turn>, app: str, path: str,
 /// Every file that a recording, a ticket or a run that goes on has.
 fn files_needed(mut book: garden.records.Book) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
     let out: Vec<str> = []
-    for t in book.board()?.tickets { for m in t.plan.mockups { out.push(m.name.clone()) }; for e in t.evidence { if e.file is .Some(f) { out.push(f.name.clone()) } } }
+    let g = book.board()?
+    for a in g.attachments { out.push(a.file.name.clone()) }
+    for t in g.tickets { for m in t.plan.mockups { out.push(m.name.clone()) }; for e in t.evidence { if e.file is .Some(f) { out.push(f.name.clone()) } } }
     for r in book.recordings()? { for x in r.tests { for s in x.shots { out.push(s.file.name.clone()) }; if x.video is .Some(v) { out.push(v.name.clone()) } } }
     for t in book.turns()? { for f in t.live.files() { out.push(f.name.clone()) } }
     out
@@ -839,6 +848,7 @@ fn prune(mut book: garden.records.Book, argv: Vec<str>, old: bool) needs { std.s
     if old { return }
     let keep = garden.core.kept_runs(g.tickets, known, all, now())
     let needed: Vec<str> = []
+    for a in g.attachments { needed.push(a.file.name.clone()) }
     for t in g.tickets { for m in t.plan.mockups { needed.push(m.name.clone()) }; for e in t.evidence { if e.file is .Some(f) { needed.push(f.name.clone()) } } }
     for r in all { if garden.core.among(keep, r.id) { for x in r.tests { for s in x.shots { needed.push(s.file.name.clone()) }; if x.video is .Some(v) { needed.push(v.name.clone()) } } } }
     let gone: Vec<str> = []
@@ -1059,7 +1069,7 @@ fn serve(argv: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, s
         while runner.next(mut session)? is .Some(event) {
             match move event {
                 .CallTool(call) => {
-                    let out = try { mcp.Tool.Result.text("${answer(argv, mut given, call, me)?}${if me.replaced() { "\nGarden was updated since this session began, and the session still runs the older one: tell the person to $RECONNECT." } else { "" }}") } catch {
+                    let out = try { if call.name == "show_attachment" { show_attachment(argv, call.decode<ShowAttachment>()?)? } else { mcp.Tool.Result.text("${answer(argv, mut given, call, me)?}${if me.replaced() { "\nGarden was updated since this session began, and the session still runs the older one: tell the person to $RECONNECT." } else { "" }}") } } catch {
                         garden.core.Invalid { at, why } => mcp.Tool.Result.error("$at: $why")
                         std.json.Bad { at, field, expected, .. } => mcp.Tool.Result.error("the arguments don't fit: expected $expected${if field is .Some(f) { " for `$f`" } else { "" }} at byte $at")
                     }

@@ -74,6 +74,7 @@ pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { st
     m.files = files_folder(db)
     m.tracked = try { std.json.decode<garden.app.Tracked>(std.sys.Fs.read_text(view_file(db))?)? } catch { _ => garden.app.Tracked {} }
     m.drafts = written_
+    m.sending = on_their_way(db, m.board)
     m.show_saving()
     if b.team()? is .Some(j) { m.team = garden.app.Team { hub: j.team.host(), waiting: b.waiting()?, synced: j.synced.clone(), trouble: j.trouble.clone(), team: j.team.holder().team ?? (if j.team.holder().sub is .Some(_) { "Your own team" } else { "" }), who: if b.login()? is .Some(_) { j.team.holder().preferred_username ?? "" } else { "" } } }
     m.orgs = b.orgs()?
@@ -235,6 +236,8 @@ fn begins(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option
         garden.app.SAVE | garden.app.SAVE_PLAN => { save_typed(mut b, path, kind, what)?; .None }
         garden.app.TAKE_OTHER => { let (id, plan) = garden.app.edited(what); take_other(mut b, path, id, plan)?; .None }
         garden.app.MERGE => to_merge(mut b, what)?
+        garden.app.GIVEN => attach(mut b, path, what)?
+        garden.app.SAVE_NOTE | garden.app.DETACH => to_attachment(mut b, path, kind, what)?
         _ => .None
     }
 }
@@ -281,6 +284,33 @@ fn to_merge(mut b: garden.records.Book, what: str) -> Option<Done> needs { std.s
     let since = if what[at + 1..] == "" { "" } else { std.time.format_rfc3339(std.sys.Clock.wall()) }
     b.keep(before, before.mark_merged(id, since)?)?
     .Some(Done { changed: true, reached: true })
+}
+
+/// Puts files on a ticket: `what` is its id and their paths, a line each. Those that don't work are named, and the others
+/// are on it. The files themselves go to the server later, on another thread: see `go_on`.
+fn attach(mut b: garden.records.Book, path: str, what: str) -> Option<Done> needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+    let lines = what.split("\n")
+    let g = b.board()?
+    let after = g.clone()
+    let who = if b.team()? is .Some(j) { j.team.holder().preferred_username ?? "" } else { "" }
+    let bad: Vec<str> = []
+    for i in 1..lines.len() {
+        if lines[i] == "" { continue }
+        after = try { after.attach(lines[0], keep_attachment(path, lines[i])?, "", who, std.time.format_rfc3339(std.sys.Clock.wall()))? } catch { garden.core.Invalid { at, why } => { bad.push("${std.path.file_name(at) ?? at} $why"); continue } }
+    }
+    b.keep(g, after)?
+    if bad.is_empty() { .None } else { .Some(Done { changed: true, reached: true, why: garden.core.joined(bad, "; ") }) }
+}
+/// `what` is an attachment's id, and for its note what was typed after a line's end.
+fn to_attachment(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option<Done> needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+    let cut = what.find("\n") ?? what.len()
+    let id = what[..cut].clone()
+    let g = b.board()?
+    if kind == garden.app.SAVE_NOTE { b.keep(g, g.note(id, what[std.num.min(what.len(), cut + 1)..])?)?; return .None }
+    let file = g.attachments[g.attachment(id) ?? fail garden.core.Invalid { at: id, why: "is gone already" }].file.name.clone()
+    b.keep(g, g.detach(id)?)?
+    let_go(path, file)
+    .None
 }
 
 fn ends_sign_in(mut b: garden.records.Book, path: str, kind: u32, about: Named) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {

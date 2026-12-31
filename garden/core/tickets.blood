@@ -178,7 +178,9 @@ pub fn Board.rename_ticket(g: Board, id: str, name: str, now: str, code: str = "
     if now != "" {
         if out.ticket(now) is .Some(n) { if n != i { fail bad(now, "is another ticket's id") } }
         let had = parted(out.tickets[i].id).0
+        let was = out.tickets[i].id.clone()
         out.tickets[i].id = coded(if had == "" { code.clone() } else { had }, now)
+        out.move_attachments(was, out.tickets[i].id.clone())
     }
     out.check()?
     out
@@ -206,7 +208,9 @@ pub fn Board.moved_text(g: Board, i: u64) -> str requires i < g.tickets.len() {
 }
 pub fn Board.remove_ticket(g: Board, id: str) -> Board fails { Invalid } {
     let out = g.clone()
-    let _ = try out.tickets.remove(g.ticket(id) ?? fail bad(id, "there is no such ticket"))
+    let i = g.ticket(id) ?? fail bad(id, "there is no such ticket")
+    let _ = try out.tickets.remove(i)
+    out.move_attachments(g.tickets[i].id, "")
     out
 }
 

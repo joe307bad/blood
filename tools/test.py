@@ -36,6 +36,8 @@ GROUPS = [
     ('editor', 'page says first|Lists go on|Every tool|as EasyMDE does'),
     ('apps', 'on a Mac, '),
     ('server', "The site's instructions"),
+    ('attachments', 'waits for the network|An agent'),
+    ('attachments', 'on an iPhone'),
     ('speed', 'on an? iPhone'),
     ('apps', 'iPhone'),
     ('team', "An agent's step shows"),
@@ -46,6 +48,7 @@ GROUPS = [
     ('speed', ''),
     ('organizations', ''),
     ('team', ''),
+    ('attachments', ''),
     ('systems', ''),
     ('code', ''),
 ]
@@ -54,7 +57,7 @@ GROUPS = [
 # keeps several processors busy while it starts.
 IPHONES = 4
 PHONES, MACHINES = threading.Semaphore(IPHONES), threading.Semaphore(2)
-NEEDS = [(PHONES, r'^(apps|editor|team)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches'),
+NEEDS = [(PHONES, r'^(apps|editor|team|attachments)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches'),
          (MACHINES, r'^server .*(One script|site\'s|clean|cloud machine|private network)')]
 
 
