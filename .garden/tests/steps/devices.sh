@@ -18,7 +18,7 @@ log_in_app() { phonelog="$(xcrun simctl get_app_container "$phone" "$id" data)/t
 keep_log() { [ -z "$phonelog" ] || cp "$phonelog" "$out/team-phone.log" 2>/dev/null || echo "the simulator didn't write the iPhone app's log; it should be at $phonelog"; }
 mac_quit() { [ -z "$macpid" ] || { kill "$macpid"; wait "$macpid" || true; } 2>/dev/null; macpid=; }
 # Each step is tried even if one before it fails, so that nothing is left running.
-stop() { set +e; mac_quit; keep_log; [ -z "$phone" ] || xcrun simctl delete "$phone"; [ -z "$service" ] || kill "$service" $other $keycloak; "$pg/pg_ctl" -D "$work/pg" -m immediate stop; rm -rf "$work"; }
+stop() { set +e; mac_quit; keep_log; [ -z "$phone" ] || python3 "$here/iphone.py" give "$phone"; [ -z "$service" ] || kill "$service" $other $keycloak; "$pg/pg_ctl" -D "$work/pg" -m immediate stop; rm -rf "$work"; }
 trap 'stop >/dev/null 2>&1' EXIT; other= keycloak=
 fail() { echo "FAILED: $1"; keep_log; tail -5 "$work/sync.log" "$work/other.log" "$out"/team-*.log 2>/dev/null; exit 1; }
 wait_for() { n=0; until [ "$(sqlite3 -cmd '.timeout 3000' "$2" "$3" 2>/dev/null)" = "$4" ]; do n=$((n+1)); [ $n -lt "$5" ] || fail "$1: $(sqlite3 "$2" "$3" 2>&1) $(sqlite3 "$2" "${state:-select 1}" 2>&1)"; sleep 1; done; echo "$1: ok"; }
@@ -57,8 +57,7 @@ mac_open() {
 mac_shot() { python3 "$here/screen.py" "$macpid" "$out/$1.png" || fail "no picture of the Mac app"; }
 
 if [ "$only" = working ]; then
-  runtime=$(xcrun simctl list runtimes ios | awk '/^iOS (2[6-9]|[3-9][0-9])/ && !/unavailable/{id=$NF} END{print id}')
-  phone=$(xcrun simctl create Team "iPhone 17 Pro" "$runtime"); xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b >/dev/null; xcrun simctl install "$phone" "$app"
+  phone=$(python3 "$here/iphone.py" take); xcrun simctl install "$phone" "$app"
   phonedb="$(xcrun simctl get_app_container "$phone" "$id" data)/Library/Application Support/garden.db"; mkdir -p "$(dirname "$phonedb")"; log_in_app
   mkfifo "$work/ask"; desk mcp < "$work/ask" > "$work/said" 2>&1 & exec 3> "$work/ask"
   tell() { echo "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":$3}}" >&3; }
@@ -84,8 +83,7 @@ if [ "$only" = working ]; then
   echo "devices: ok"; exit 0
 fi
 if [ "$only" = merged ]; then
-  runtime=$(xcrun simctl list runtimes ios | awk '/^iOS (2[6-9]|[3-9][0-9])/ && !/unavailable/{id=$NF} END{print id}')
-  phone=$(xcrun simctl create Team "iPhone 17 Pro" "$runtime"); xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b >/dev/null; xcrun simctl install "$phone" "$app"
+  phone=$(python3 "$here/iphone.py" take); xcrun simctl install "$phone" "$app"
   phonedb="$(xcrun simctl get_app_container "$phone" "$id" data)/Library/Application Support/garden.db"; mkdir -p "$(dirname "$phonedb")"; log_in_app
   { echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}'; echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
     echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"save_app","arguments":{"id":"shop","name":"Shop"}}}'
@@ -163,8 +161,7 @@ wait_for "what their team has is on the Mac" "$logindb" "select count(*) from ap
 sleep 2; mac_shot garden-mac-signed-in; mac_quit
 
 # --- the iPhone app
-runtime=$(xcrun simctl list runtimes ios | awk '/^iOS (2[6-9]|[3-9][0-9])/ && !/unavailable/{id=$NF} END{print id}')
-phone=$(xcrun simctl create Team "iPhone 17 Pro" "$runtime"); xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b >/dev/null; xcrun simctl install "$phone" "$app"
+phone=$(python3 "$here/iphone.py" take); xcrun simctl install "$phone" "$app"
 log_in_app
 launch() { for _ in 1 2 3 4 5 6; do xcrun simctl launch --stderr="$phonelog" "$phone" "$id" "$@" && return 0; sleep 5; done; fail "the iPhone app doesn't start"; }
 # iOS asks whether to open a link in the app; this simulator is told yes beforehand.

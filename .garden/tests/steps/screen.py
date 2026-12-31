@@ -7,6 +7,8 @@ from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import iphone
 
 
 def run(*args, timeout=180, **more):
@@ -201,13 +203,10 @@ class screen:
 
     @keyword
     def start_iphone(self, app, bundle_id, database):
-        """A new simulated iPhone with the app in it, which finds `database` as its own."""
+        """A simulated iPhone that has nothing but the app, which finds `database` as its own."""
         self.app = bundle_id
-        runtimes = [l.split()[-1] for l in run('xcrun', 'simctl', 'list', 'runtimes', 'ios').splitlines()
-                    if l.startswith('iOS ') and 'unavailable' not in l and int(l.split()[1].split('.')[0]) >= 26]
-        self.phone = run('xcrun', 'simctl', 'create', 'GardenTest', 'iPhone 17 Pro', runtimes[-1]).strip()
-        run('xcrun', 'simctl', 'boot', self.phone)
-        run('xcrun', 'simctl', 'bootstatus', self.phone, '-b', timeout=300)
+        self.delete_iphone()
+        self.phone = iphone.take()
         run('xcrun', 'simctl', 'install', self.phone, app)
         home = run('xcrun', 'simctl', 'get_app_container', self.phone, bundle_id, 'data').strip()
         self.home = home
@@ -317,7 +316,7 @@ class screen:
     @keyword
     def delete_iphone(self):
         if self.phone:
-            subprocess.run(['xcrun', 'simctl', 'delete', self.phone], capture_output=True)
+            iphone.give(self.phone)
             self.phone = None
 
 
