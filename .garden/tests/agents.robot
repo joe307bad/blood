@@ -107,6 +107,26 @@ A benchmark is a gate with a number and a limit
     [Tags]    case:garden/gates/number
     Check    check.sh    number
 
+An agent is told how a ticket is done, and what to do next
+    [Tags]    case:garden/guided/next    AC-1    AC-2
+    ${said}=    Check    check.sh    next
+    Picture Of    An agent is told how a ticket is done, and what to do next    guided-next    What the agent is told    ${said}
+
+A turn for a ticket runs only the tests that are left, where its commit is
+    [Tags]    case:garden/guided/left    AC-3
+    ${said}=    Check    check.sh    left
+    Picture Of    A turn for a ticket runs only the tests that are left    guided-left    What the agent is told    ${said}
+
+No result is filed under a commit that isn't there, or that isn't what ran
+    [Tags]    case:garden/guided/commit    AC-4
+    ${said}=    Check    check.sh    commit
+    Picture Of    No result is filed under a commit that isn't there    guided-commit    What the agent is told    ${said}
+
+A run in several parts is handed in as one
+    [Tags]    case:garden/guided/folder    AC-5
+    ${said}=    Check    check.sh    folder
+    Picture Of    A run in several parts is handed in as one    guided-folder    What the agent is told    ${said}
+
 One version of an application runs at a time, and a turn ends with its agent
     [Tags]    case:garden/queue/turns
     ${said}=    Check    check.sh    queue

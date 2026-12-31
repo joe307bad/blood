@@ -79,6 +79,8 @@ db.commit()
 assert found == 1, '%d turns of %s' % (found, agent)
 P
 }
+# The text of the last answer in what an agent got, up to PATTERN if there is one.
+answer() { printf '%s\n' "$1" | tail -1 | python3 -c 'import json, sys; t = json.loads(sys.stdin.read())["result"]["content"][0]["text"]; print(t.split(sys.argv[1])[0] if sys.argv[1:] else t)' ${2+"$2"}; }
 # What the picture of a test shows: a heading, then what was said, without this machine's folders.
 told() { echo; echo "== $1"; echo "$2" | sed "s|/private$work|~/shop|g; s|$work|~/shop|g; s|$root/||g"; }
 
@@ -414,6 +416,45 @@ T
     # Another application's checkout runs none of it.
     git init -q "$work/other"; cd "$work/other"; mkdir .garden; sed 's/"shop"/"blog"/; s/till --version/touch ran; false/' ../.garden/garden.toml > .garden/garden.toml
     agent 'diagnose {"app":"shop"}' >/dev/null; [ ! -e ran ] || fail "ran another application's commands" ;;
+  next) # An agent hears how a ticket is done when it connects, and what comes next whenever it looks.
+    how=$(hello | garden mcp | python3 -c 'import json, sys; print(json.loads(sys.stdin.readline())["result"]["instructions"])')
+    for x in "do what its line \`next:\` says" "names the tests that are left" "whole folder with add_evidence" "stack the pull requests" "Never stop a run halfway"; do has "$how" "$x"; done
+    told "When it connects" "$how"
+    next() { agent 'check_gates {"ticket":"go"}' > said; has "$(cat said)" "next: $1"; told "$2" "$(garden ticket go | grep "^next:")"; }
+    agent 'save_app {"id":"shop","name":"Shop","tests":{"folder":"tests"}}' 'save_scenario {"app":"shop","id":"buy","name":"Buy","cases":[{"id":"pay","name":"Pay"}]}' 'save_ticket {"id":"go","name":"It sells","app":"shop","branch":"main"}' >/dev/null
+    next "write its acceptance criteria" "A new ticket"
+    agent 'save_ticket {"id":"go","criteria":["People can pay"]}' >/dev/null; next "choose its use cases" "It has criteria"
+    agent 'save_ticket {"id":"go","cases":["shop/buy/pay"]}' >/dev/null; next "call start_run with ticket" "It has use cases"
+    ran PASS ""; agent 'start_run {"app":"shop","ticket":"go"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'end_run {}' >/dev/null; next "open its pull request" "Its test passed"
+    agent 'save_ticket {"id":"go","pr":"https://example.org/pull/1"}' >/dev/null; next "show the screenshots" "It has a pull request"
+    agent 'add_evidence {"ticket":"go","gate":"shots","link":"https://example.org/pull/1#c"}' >/dev/null; next "nothing for an agent: a person reviews" "The screenshots are there" ;;
+  left) # A turn names the ticket's tests that haven't passed at its commit, and the folder that has it.
+    shop; printf 'It refunds [all]?\n    [Tags]    case:shop/buy/pay\n    Log    refunded\nIt ships\n    Log    shipped\n' >> tests/shop.robot; git commit -qam more
+    out=$(agent 'start_run {"app":"shop","ticket":"go"}'); has "$out" "3 tests in"; has "$out" "2 of the 2 tests of"; has "$out" "“It pays” in shop.robot"; has "$out" "“It refunds [all]?”"; hasnt "$out" "“It ships”"; has "$out" "--argumentfile"
+    agent 'end_run {}' >/dev/null; ran PASS ""; out=$(agent 'start_run {"app":"shop","ticket":"go"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'start_run {"app":"shop","ticket":"go"}')
+    has "$out" "1 of the 2 tests of"; told "One of its two tests has passed" "$(answer "$(agent 'start_run {"app":"shop","ticket":"go"}')" "Run them")"
+    list=$(find "$work/runs" -name tests.txt | sort | tail -1); [ "$(cat "$list")" = "--test It refunds [[]all]?" ] || [ "$(cat "$list")" = "--test It refunds [[]all][?]" ] || fail "the list holds: $(cat "$list")"
+    # Robot itself takes the list, and runs only that one.
+    dry=$(robot --dryrun --output NONE --log NONE --report NONE --argumentfile "$list" tests); has "$dry" "It refunds [all]?"; hasnt "$dry" "It pays"; hasnt "$dry" "It ships"; told "Robot, given that list" "$(echo "$dry" | grep PASS | head -1; echo "$dry" | grep "tests\{0,1\}," | head -1)"
+    # Another checkout of the same repository has the ticket's branch: the command goes there.
+    git worktree add -q -b go "$work/there"; ( cd "$work/there"; git commit -q --allow-empty -m "its work" ); at=$(git rev-parse --short=7 go)
+    out=$(agent 'save_ticket {"id":"go","branch":"go"}' 'start_run {"app":"shop","ticket":"go"}'); has "$out" "at go, $at"; has "$out" "/there' && "; hasnt "$out" "STOP"; hasnt "$out" "CAREFUL"
+    told "Its branch is checked out in another folder" "$(answer "$out" "Run them"; answer "$out" " && " | tail -1)"
+    # Once the main branch has its work, what is checked out there counts.
+    git merge -q --no-ff -m merged go; has "$(agent 'start_run {"app":"shop","ticket":"go"}')" "at main, $(git rev-parse --short=7 main)" ;;
+  commit) # A commit nobody has is refused, and an agent hears when a folder isn't what it says it tests.
+    shop; out=$(agent 'start_run {"app":"shop","commit":"0123456789012345678901234567890123456789"}'); has "$out" "there is no commit 0123456"; hasnt "$out" "It is your turn"; hasnt "$(garden status)" "tests since"
+    told "A commit that isn't there" "$(answer "$out" "Run them")"
+    # The first part of a commit is enough, and is kept whole.
+    out=$(agent "start_run {\"app\":\"shop\",\"commit\":\"$(git rev-parse --short=7 HEAD)\"}"); has "$out" "It is your turn"
+    python3 -c 'import json, os, sqlite3, sys; t = [json.loads(x[0]) for x in sqlite3.connect(os.environ["GARDEN_DB"]).execute("select turn from turns")]; assert not t or t[0]["commit"] == sys.argv[1], t' "$(git rev-parse HEAD)"
+    echo "# more" >> tests/shop.robot; out=$(agent 'start_run {"app":"shop"}'); has "$out" "CAREFUL: 1 file has changes"; told "A file was changed and not committed" "$(answer "$out" "Run them")"
+    git commit -qam two; out=$(agent "start_run {\"app\":\"shop\",\"commit\":\"$(git rev-parse HEAD~1)\"}"); has "$out" "STOP: "; has "$out" "git worktree add --detach"; told "No folder is at the commit" "$(answer "$out" "Run them")" ;;
+  folder) # Each part of a run leaves an output.xml in a folder of its own.
+    shop; for x in one two; do ran PASS ""; mkdir -p "run/$x"; sed "s/It pays/It pays $x/" output.xml > "run/$x/output.xml"; cp shot.png "run/$x/"; done; mkdir run/three; echo "<robot" > run/three/output.xml
+    out=$(agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"run"}'); has "$out" "NOT RECORDED: run/three/output.xml"; told "Three parts, of which one was stopped" "$(answer "$out")"
+    [ "$(echo "$out" | grep -o "Recorded 1 tests" | wc -l | tr -d ' ')" = 2 ] || fail "two parts were to be recorded"
+    mkdir empty; has "$(agent 'add_evidence {"app":"shop","output":"empty"}')" "has no output.xml" ;;
   number) # A benchmark is a gate with a number and a limit.
     shop; agent 'save_ticket {"id":"go","gates":[{"id":"fast","name":"Pays in under 10 ms","needs":"number","unit":"ms","under":10}]}' >/dev/null
     agent 'add_evidence {"ticket":"go","gate":"fast","number":25}' >/dev/null; has "$(agent 'check_gates {"ticket":"go"}')" "not passed: Pays in under 10 ms"
