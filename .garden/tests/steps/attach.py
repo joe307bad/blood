@@ -10,6 +10,8 @@ import device, pretend_hub, screen
 from servers import Machine
 
 ATTACH, ATTACHED, SAVE_NOTE, DETACH, PHOTOS, FILES = 70, 72, 73, 74, 103, 104  # garden/app/attachments.blood, garden/phone/main.blood
+RECORD, END, ALLOW, VIEW, QUEUES = 75, 77, 78, 3, 2  # garden/app/record.blood, garden/app/screens.blood
+FILM = 'Screen recording.mov'
 TICKET = 'blog-003'
 SCROLL = {'mac': '0', 'phone': 'scroll'}
 # One pixel of WebP: nothing on a Mac makes one.
@@ -267,6 +269,129 @@ class attach:
         if words not in text:
             raise AssertionError(f'{name} shows {text!r}, not {words!r}')
 
+    # Recording part of the screen.
+
+    def _film(self, d, *then, film='seconds', area='300 250 640 400', to=None, **more):
+        """Opens the ticket, presses Record, and what stands in for the pointer drags over `area`."""
+        d.start('track/' + TICKET, self._down('mac', (800, RECORD, 0), *then), DYLD_INSERT_LIBRARIES=os.path.join(ROOT, 'target', 'film.dylib'), AREA=area, FILM=film, **more)
+
+    def _heard(self, d, *words, seconds=40):
+        for w in words:
+            until(repr(w), lambda: w in '\n'.join(d.said()), seconds)
+
+    def _recorded(self, d, n=1):
+        """The films on the ticket, by now whole and no longer where they were written: each with its seconds."""
+        until(f'{n} recordings', lambda: len([r for r in self._rows(d) if r['file']['about'] == FILM]) == n)
+        until('empty folder', lambda: not self._left(d), 10)
+        out = []
+        for r in self._rows(d):
+            path = os.path.join(d.folder, 'files', r['file']['name'])
+            said = screen.run('ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type:format=duration', '-of', 'default=nw=1:nk=1', path).split()
+            assert said[0] == 'video' and len(said) == 2 and r['file']['name'].endswith('.mov'), said
+            out.append((path, float(said[1])))
+        return out
+
+    def _left(self, d):
+        at = os.path.join(d.folder, 'recordings')
+        return [os.path.join(a, f) for a, _, files in os.walk(at) for f in files]
+
+    @keyword
+    def a_part_of_the_screen_goes_on_the_ticket(self):
+        d = self._device('mac')
+        veil = screen.screen()._picture('mac-record-choose')
+        self._film(d, VEIL=veil)
+        self._heard(d, 'pointer crosshair', 'leaves out 2 windows', 'x800, at most 15 a second, without sound' if self._scale() == 2 else 'x400, at most 15 a second, without sound')
+        logger.info('<img src="shots/mac-record-choose.png" width="700px">', html=True)
+        self._says(d, 'mac', 'mac-record-on-ticket', 'Recording part of the screen', 'of 100 MB', 'Stop Recording')
+        # The button that floats over everything, with Garden hidden.
+        os.kill(d.process.pid, signal.SIGHUP)
+        self._heard(d, 'film: hides')
+        time.sleep(2)
+        os.kill(d.process.pid, signal.SIGUSR1)
+        self._heard(d, 'presses Stop Recording')
+        (path, seconds), = self._recorded(d)
+        assert seconds > 2, seconds
+        # From another page, with Garden's own button: it is on the ticket where it was begun.
+        self._film(d, (5000, VIEW, QUEUES), (6000, END, 0), (3000, VIEW, QUEUES))
+        d.wait_for(3)
+        self._says(d, 'mac', 'mac-record-elsewhere', 'Queues', 'Stop Recording', without=['Attachments'])
+        self._heard(d, 'film: stopped')
+        assert len(self._recorded(d, 2)) == 2
+        d.start('track/' + TICKET, self._down('mac'))
+        self._says(d, 'mac', 'mac-record-made', FILM, 'Added', 'Record Part of Screen', without=['Stop Recording'])
+        r = self._rows(d)[0]
+        d.start('track/' + r['ticket'] + '/' + r['file']['name'][:12])
+        self._says(d, 'mac', 'mac-record-plays', 'Recording', 'SECOND')
+        # An agent sees what happens in it.
+        s = self._machine(d).session()
+        try:
+            a = s.send('tools/call', {'name': 'show_attachment', 'arguments': {'attachment': r['ticket'] + '/' + r['file']['name'][:12], 'stills': 2}})['result']['content']
+            assert len([c for c in a if c['type'] == 'image']) == 2, a
+        finally:
+            s.close()
+
+    def _scale(self):
+        import AppKit
+        return AppKit.NSScreen.screens()[0].backingScaleFactor()
+
+    @keyword
+    def nothing_is_recorded_that_nobody_wants(self):
+        d = self._device('mac')
+        for area in ('escape', '300 300 0 0'):
+            self._film(d, area=area)
+            self._heard(d, 'pointer crosshair')
+            time.sleep(2)
+            self._says(d, 'mac', 'mac-record-not', 'Record Part of Screen', without=['Stop Recording', 'Nothing was recorded'])
+            assert 'records' not in '\n'.join(d.said()) and not self._left(d) and not self._rows(d), d.said()
+        self._film(d, (1500, SCROLL['mac'], 9000), (4000, ALLOW, 0), ALLOWED='no')
+        self._says(d, 'mac', 'mac-record-leave', 'macOS has to let Garden record the screen', 'Screen & System Audio Recording', 'Open System Settings')
+        self._heard(d, 'plasma: asks to record the screen')
+        assert 'crosshair' not in '\n'.join(d.said()) and not self._left(d), d.said()
+        self._film(d, (4000, SCROLL['mac'], 9000), film='refused')
+        self._says(d, 'mac', 'mac-record-refused', 'Nothing was recorded: The stream failed to start.')
+        assert not self._left(d) and not self._rows(d)
+
+    @keyword
+    def what_was_recorded_is_never_lost(self):
+        d = self._device('mac')
+        self._film(d, (9000, SCROLL['mac'], 9000), film='noise', GARDEN_FILM='20000000')
+        self._says(d, 'mac', 'mac-record-full', 'stopped near 100 MB', FILM)
+        (path, _), = self._recorded(d)
+        assert os.path.getsize(path) <= 20_000_000
+        self._film(d, (9000, SCROLL['mac'], 9000), film='broken')
+        self._says(d, 'mac', 'mac-record-broken', 'ended early', 'The display was disconnected.')
+        self._recorded(d, 2)
+        # Its window is closed.
+        self._film(d)
+        self._heard(d, 'film: records')
+        time.sleep(4)
+        os.kill(d.process.pid, signal.SIGUSR2)
+        d.process.wait(30)
+        assert min(s for _, s in self._recorded(d, 3)) > 1.5
+        # It is killed. Nobody can tell at once whether another Garden still records it, so that is when it has been quiet.
+        self._film(d)
+        self._heard(d, 'film: records')
+        time.sleep(8)
+        d.stop()
+        left, = self._left(d)
+        # One that had no picture yet is nothing.
+        empty = os.path.join(d.folder, 'recordings', TICKET, '1', FILM)
+        os.makedirs(os.path.dirname(empty))
+        open(empty, 'w').close()
+        for f in (left, empty):
+            os.utime(f, (time.time() - 60,) * 2)
+        # A file that is just on its way to a ticket isn't tidied away, and one that no ticket has is.
+        coming, lost = (os.path.join(d.folder, 'files', c * 64 + '.png') for c in 'ab')
+        for f in (coming, lost):
+            for tail in ('', '.attached'):
+                open(f + tail, 'w').close()
+        os.utime(lost + '.attached', (time.time() - 3600,) * 2)
+        d.start('track/' + TICKET, self._down('mac', (6000, SCROLL['mac'], 9000)))
+        assert min(s for _, s in self._recorded(d, 4)) > 1.5
+        until('tidy folder', lambda: not os.path.exists(lost))
+        assert os.path.exists(coming)
+        self._says(d, 'mac', 'mac-record-found-again', FILM)
+
     @keyword
     def they_reach_the_team_when_they_can(self):
         """Without a network it waits; then it goes, part by part, while the app does other work; the other devices have it
@@ -304,4 +429,4 @@ class attach:
         until('removal', lambda: not self._rows(mac))
         until('removal on the iPhone', lambda: not self._rows(phone), 15)
         until('removal on the server', lambda: name not in hub.parts, 20)
-        self._says(phone, 'phone', 'iphone-attached-gone', 'Add a File', without=['long.png'])
+        self._says(phone, 'phone', 'iphone-attached-gone', 'Add a File', without=['long.png', 'Record Part'])  # an iPhone can't

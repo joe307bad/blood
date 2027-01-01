@@ -102,26 +102,26 @@ Lock {
       name: "plasma"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "0c34a5d0508b3abcea5b712b74724a520df26995"
-      hash: "blake3:b9fb10e784523a476185d0ece11aace8a146676963079abb74463f659b7cf0d6"
+      commit: "638a89683ff1c043c12cf4728e20d40d20c14a5d"
+      hash: "blake3:440f1e583ef553334bc7f3c82f9159d7309b06950469836f0f0914c1da4a438a"
       path: "core"
     }
     LockedDep {
       name: "plasma.mac"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "0c34a5d0508b3abcea5b712b74724a520df26995"
-      hash: "blake3:5a7f0cff42180140a3c592e5083a5e5462909b4b0be7e8f3eca5172ee05e2bb5"
+      commit: "638a89683ff1c043c12cf4728e20d40d20c14a5d"
+      hash: "blake3:230998193126b168c80b467028349418929558de32eeab036590fb362a3b0755"
       path: "mac"
       deps: ["plasma"]
       allow_ffi: true
-      allow_callbacks: ["plasma_dragged", "plasma_draw", "plasma_dropped", "plasma_idle", "plasma_ink", "plasma_links", "plasma_list_cell", "plasma_list_count", "plasma_pasted", "plasma_point", "plasma_row_count", "plasma_row_view", "plasma_tool_item", "plasma_tool_names", "plasma_yes"]
+      allow_callbacks: ["plasma_dragged", "plasma_draw", "plasma_dropped", "plasma_idle", "plasma_ink", "plasma_links", "plasma_list_cell", "plasma_list_count", "plasma_pasted", "plasma_point", "plasma_row_count", "plasma_row_view", "plasma_screen_again", "plasma_screen_begun", "plasma_screen_ended", "plasma_screen_found", "plasma_screen_frame", "plasma_screen_stopped", "plasma_tool_item", "plasma_tool_names", "plasma_yes"]
     }
     LockedDep {
       name: "plasma.phone"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "0c34a5d0508b3abcea5b712b74724a520df26995"
+      commit: "638a89683ff1c043c12cf4728e20d40d20c14a5d"
       hash: "blake3:4e20f4e41d59f57b31662f4b6a6dfc5d150146cda2d7ffe006e869cd085d0a00"
       path: "phone"
       deps: ["plasma"]
