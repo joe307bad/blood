@@ -64,12 +64,14 @@ An agent in the wrong folder, or on an older branch, wipes no results
 An agent in another project's folder changes none of an application's tests, and is told where to work
     [Documentation]    The application was synced from a repository, and names no project. What GitHub says of a pull request counts from any folder.
     [Tags]    case:garden/agents/elsewhere    AC-1    AC-2    AC-3    AC-4    AC-5
-    Check    check.sh    elsewhere
+    ${said}=    Check    check.sh    elsewhere
+    Picture Of    An agent in another project's folder changes none of an application's tests, and is told where to work    gates-elsewhere    What the agent was told, and what everybody sees    ${said}
 
 Robot files in any language are read whole, and their results are recorded
     [Documentation]    Names, tags, steps and a file's own name in Arabic, French and Japanese. The agent's session goes on.
     [Tags]    case:garden/evidence/languages    AC-1    AC-2
-    Check    check.sh    languages
+    ${said}=    Check    check.sh    languages
+    Picture Of    Robot files in any language are read whole, and their results are recorded    evidence-languages    What everybody sees    ${said}
 
 A Robot run is recorded at its commit, with its pictures, and a failure says why
     [Tags]    case:garden/evidence/record
