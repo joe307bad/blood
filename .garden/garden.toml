@@ -604,11 +604,35 @@ name = "A page opens before its pictures, and each appears when it arrives"
 id = "place"
 name = "News shows within 10 seconds, and nobody loses their place or what they were writing"
 
+[[scenario]]
+id = "iphone"
+name = "The iPhone app lines up, and nothing in it jumps"
+about = "Where things are on the screen, measured in the app itself in a simulator."
+
+[[scenario.case]]
+id = "rows"
+name = "Tickets in Track have a title of two lines at most, and their dots stand in columns"
+about = "The ID is below the title, with the dots at the right of it. The last one opens the pull request."
+
+[[scenario.case]]
+id = "fold"
+name = "An app's name stays where it is when its tickets fold"
+
+[[scenario.case]]
+id = "parts"
+name = "The parts of a use case are one line of links that slides sideways"
+about = "The part that shows is marked and in sight."
+
+[[scenario.case]]
+id = "slides"
+name = "A sort or a filter leaves its line where it was slid to"
+
 # How fast and small the Mac app must be, next to apps Apple ships: `sh .garden/bench.sh garden`, on a
 # Mac with macOS 26 or newer that nobody is using, because windows open in front of everything.
 # `checks` (tools/checks) runs these; Garden leaves them be.
 
 # From `open` to a window on screen, against apps Apple ships.
+
 [[benchmark]]
 name = "launch to window"
 metric = "printed"
