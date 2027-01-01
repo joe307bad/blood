@@ -1011,7 +1011,10 @@ fn recorded(m: Model, name: str, video: Option<garden.core.File>, no_video: str,
         .Some(v) => items.push(.Video { file: kept(m, v), spoken: .Says { text: "A video of “$name”" } })
         .None => if no_video != "" { items.push(plasma.note("No video: $no_video")) }
     }
-    for shot in shots { items.push(.Picture { file: kept(m, shot.file), spoken: .Says { text: if shot.step == "" { "A screenshot of “$name”" } else { "After “${shot.step}”" } } }) }
+    // Small, side by side, in the order they were taken: one that is pressed shows large, with the others beside it.
+    let photos: Vec<plasma.Photo> = []
+    for shot in shots { photos.push(plasma.Photo { file: kept(m, shot.file), says: if shot.step == "" { "A screenshot of “$name”" } else { "After “${shot.step}”" } }) }
+    if photos.len() > 0 { items.push(.Photos { items: photos }) }
 }
 
 /// Every ticket in one list: a column for each gate any of them has, with a dot for how the ticket

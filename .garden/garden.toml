@@ -681,6 +681,18 @@ setup = ["Install Blood 0.0.23", "Xcode 26 or newer, with an iPhone simulator"]
 verify = ["Typing in the box leaves only the tickets that have the words", "Emptying it brings everything back, with the same applications folded", "A ticket opened and the way back leave the words and the place"]
 
 [[scenario.case]]
+id = "viewer-mac"
+name = "What a test recorded can be looked at closely on a Mac"
+about = "Screenshots stand side by side, and one that is pressed fills the window with the others an arrow away. A video fills the window or the whole screen and goes on from the same moment."
+verify = ["Screenshots wrap to the window's width, in the order they were taken", "One that is pressed is as large as fits, with its step and which one it is", "A video goes to the window, the screen and back without beginning again", "Afterwards the page is where it was scrolled to"]
+
+[[scenario.case]]
+id = "viewer-phone"
+name = "What a test recorded can be looked at closely on an iPhone"
+about = "A screenshot fills the screen with the others a swipe away, and a video plays over the whole screen."
+verify = ["One that is pressed is as large as fits, with its step and which one it is", "Close leads back to the page"]
+
+[[scenario.case]]
 id = "track-filled"
 name = "On an iPhone, Track has its tickets from the first moment"
 about = "Whichever tab was open before, and after Back."

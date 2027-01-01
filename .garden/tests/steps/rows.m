@@ -113,6 +113,13 @@ static NSString *does(NSString *order) {
     UIScrollView *s = page();
     return [NSString stringWithFormat:@"%.1f", s.contentOffset.y + s.adjustedContentInset.top];
   }
+  // The pictures that are looked at, one beside the other: as a swipe leaves them.
+  if ([p[0] isEqual:@"page"]) {
+    __block UIScrollView *s = nil;
+    each(window(), ^(UIView *v) { if ([v isKindOfClass:UIScrollView.class] && ((UIScrollView *)v).pagingEnabled) s = (UIScrollView *)v; });
+    [s setContentOffset:CGPointMake(p[1].doubleValue * s.bounds.size.width, 0) animated:NO];
+    return s ? @"there" : @"no pages";
+  }
   if ([p[0] isEqual:@"back"]) {
     for (UIViewController *c = window().rootViewController; c; c = [c isKindOfClass:UITabBarController.class] ? ((UITabBarController *)c).selectedViewController : nil)
       if ([c isKindOfClass:UINavigationController.class]) return [(UINavigationController *)c popViewControllerAnimated:NO] ? @"back" : @"at the first";

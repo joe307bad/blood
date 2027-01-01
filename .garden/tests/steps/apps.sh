@@ -22,6 +22,6 @@ plutil -replace CFBundleIdentifier -string "$APP_ID.test" "target/open/$APP_NAME
 codesign -s - --force --deep "target/open/$APP_NAME.app"
 # What clicks in that copy.
 xcrun --sdk macosx clang -fobjc-arc -dynamiclib -framework AppKit .garden/tests/steps/click.m -o target/click.dylib
-xcrun --sdk macosx clang -fobjc-arc -dynamiclib -framework AppKit -framework ApplicationServices .garden/tests/steps/voice.m -o target/voice.dylib
+xcrun --sdk macosx clang -fobjc-arc -dynamiclib -framework AppKit -framework ApplicationServices -framework AVKit -framework AVFoundation -framework CoreMedia .garden/tests/steps/voice.m -o target/voice.dylib
 # What looks how much of its stack the iPhone app uses.
 xcrun --sdk iphonesimulator clang -target "$(uname -m)-apple-ios17.0-simulator" -fobjc-arc -dynamiclib -framework UIKit -framework Foundation .garden/tests/steps/stack.m -o target/stack.dylib
