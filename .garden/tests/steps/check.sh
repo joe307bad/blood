@@ -354,6 +354,18 @@ M
     has "$(GARDEN_PROJECT_SHOP=$home agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"; same "start_run with GARDEN_PROJECT_SHOP"
     cd "$home"; git remote set-url origin git@github.com:somebody/shop.git; git remote add upstream git@github.com:example/shop.git
     has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"; same "a fork" ;;
+  languages) # A Robot file in any language is read whole, and its results are recorded, in one session that goes on.
+    command -v robot >/dev/null || { echo "languages: skipped, it needs Robot Framework"; exit 0; }
+    printf '*** Test Cases ***\nالدفع يعمل مرتين\n    [Tags]    case:shop/buy/pay    AC-1    دفع    café\n    Log    تم الدفع    \n    Log\tété 支払い\nL’été est payé\n    [Tags]    case:shop/buy/pay\n    Fail    pas d’argent à la caisse\n' > "tests/متجر.robot"
+    git rm -q --cached tests/shop.robot; rm tests/shop.robot; git add .; git commit -qm "Im Büro"; shop; session 3
+    said=$(ask 3 'start_run {"app":"shop","agent":"Zoë"}'); has "$said" "It is your turn"
+    sh -c "$(echo "$said" | grep -o "cd '.*robot --listener .*" | head -1)" > robot.log 2>&1 || true
+    out=$(find "$work" -name output.xml | head -1); [ -n "$out" ] || fail "Robot wrote nothing: $(tail -3 robot.log)"
+    said=$(ask 3 "add_evidence {\"app\":\"shop\",\"ticket\":\"go\",\"output\":\"$out\"}"); has "$said" "1 passed, 1 failed"
+    ask 3 'end_run {}' >/dev/null; gates=$(ask 3 'check_gates {"ticket":"go"}'); has "$gates" "“الدفع يعمل مرتين” in متجر.robot: passed at"; has "$gates" "“L’été est payé” failed: pas d’argent à la caisse"
+    told "The gates, in the same session" "$gates"
+    all=$(ask 3 'show {"path":"shop/buy/pay"}'); for line in "Log    تم الدفع" "Log    été 支払い" "Fail    pas d’argent à la caisse"; do has "$all" "$line"; done; told "The tests, with their steps" "$all"
+    has "$(sqlite3 "$GARDEN_DB" "select json_extract(test, '$.tags') from tests")" '"دفع","café"' ;;
   kept) # A session from before an update hands in other results, and what tickets need is still there.
     # Garden 0.0.7, as people had it: it threw away every run that wasn't the last of any test.
     old="$root/target/old-garden/garden"

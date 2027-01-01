@@ -77,20 +77,19 @@ pub fn present(known: Vec<Test>) -> Vec<Test> { let out: Vec<Test> = []; for t i
 /// Cells are split by two or more spaces, or a tab.
 fn cells(line: str) -> Vec<str> {
     let out: Vec<str> = []
-    let now: str = ""
-    let i: u64 = 0
+    // A cell is cut out whole, between two separators: a letter may be several bytes, and no part of one is text.
+    let (from, i): (u64, u64) = (0, 0)
     while i < line.len() {
         let b = line.byte(i)
         if b == 9 || (b == 32 && i + 1 < line.len() && line.byte(i + 1) == 32) {
-            if now.trim() != "" { out.push(now.trim().clone()) }
-            now = ""
+            if line[from..i].trim() != "" { out.push(line[from..i].trim().clone()) }
             while i < line.len() && (line.byte(i) == 32 || line.byte(i) == 9) { i += 1 }
+            from = i
             continue
         }
-        now.push(line[i..i + 1])
         i += 1
     }
-    if now.trim() != "" { out.push(now.trim().clone()) }
+    if line[from..].trim() != "" { out.push(line[from..].trim().clone()) }
     out
 }
 
@@ -264,6 +263,15 @@ test "tests are read from a file, with the file's tags and their own" {
 
 fn ran_before(name: str, passed: bool) -> Test { Test { id: test_id("shop", "shop.robot", name), app: "shop", name: name.clone(), file: "shop.robot", last: .Some(Outcome { passed, commit: "abc", recording: "r1", shots: [Shot { file: File { name: "a.png" } }] }) } }
 fn read(name: str) -> Test { let t = ran_before(name, true); t.last = .None; t }
+
+test "a Robot file may be in any language" {
+    let text = "*** Test Cases ***\nالدفع يعمل مرتين\n    [Tags]    case:shop/buy/pay    دفع    café\n    Log    تم الدفع\tété\n    ...    支払い  👍🏽\nÉtats d’âme\n\tLog  ü\n"
+    let all = tests_in("shop", "متجر.robot", text)
+    assert all.len() == 2 && all[0].name == "الدفع يعمل مرتين" && all[0].tags == ["case:shop/buy/pay", "دفع", "café"]
+    assert all[0].steps == ["Log    تم الدفع    été", "...    支払い    👍🏽"] && all[1].name == "États d’âme" && all[1].steps == ["Log    ü"]
+    assert cells("é") == ["é"] && cells("  é  ") == ["é"] && cells("a b") == ["a b"] && cells("").is_empty() && cells("   ").is_empty()
+    assert cells("ي\tي") == ["ي", "ي"] && cells("a ") == ["a"]
+}
 
 test "reading a folder with no tests is refused, so a run started in the wrong folder wipes nothing" {
     let refused = match try look_again("shop", [ran_before("pays", true), ran_before("refunds", false)], []) { .Ok(_) => "", .Err(e) => e.why.clone() }

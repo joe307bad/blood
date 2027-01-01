@@ -117,6 +117,10 @@ id = "evidence"
 name = "It keeps what the tests saw"
 
 [[scenario.case]]
+id = "languages"
+name = "Robot files in any language are read whole, and their results are recorded"
+
+[[scenario.case]]
 id = "record"
 name = "A Robot run is recorded at its commit, with its pictures, and a failure says why"
 

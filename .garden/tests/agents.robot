@@ -66,6 +66,11 @@ An agent in another project's folder changes none of an application's tests, and
     [Tags]    case:garden/agents/elsewhere    AC-1    AC-2    AC-3    AC-4    AC-5
     Check    check.sh    elsewhere
 
+Robot files in any language are read whole, and their results are recorded
+    [Documentation]    Names, tags, steps and a file's own name in Arabic, French and Japanese. The agent's session goes on.
+    [Tags]    case:garden/evidence/languages    AC-1    AC-2
+    Check    check.sh    languages
+
 A Robot run is recorded at its commit, with its pictures, and a failure says why
     [Tags]    case:garden/evidence/record
     Check    check.sh    evidence
