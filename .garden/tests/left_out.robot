@@ -39,7 +39,7 @@ A failing test that is deleted is forgotten
     [Tags]    case:garden/left-out/green    AC-2    AC-3
     Shown    deleted-test
 
-A criterion that is taken out is forgotten
+A criterion that is taken out leaves no trace on the ticket
     [Tags]    case:garden/left-out/green    AC-2    AC-3
     Shown    criteria-gone
 

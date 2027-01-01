@@ -128,6 +128,8 @@ case $1 in
     whole=$(garden tickets | sed -n 's/.*(\([a-z0-9]*-viewer\)).*/\1/p'); before=$(garden ticket viewer || true; garden tickets); has "$before" "It fills the window"
     same() { [ "$before" = "$(garden ticket viewer || true; garden tickets)" ] || fail "$1 changed it: $(garden ticket viewer)"; }
     out=$(answer "$(agent 'save_ticket {"id":"viewer","name":"Play a film","app":"till","goal":"Films","criteria":["It plays"],"plan":"# Film"}')"); for x in "$whole" "Look at a picture" "of Shop" "Nothing was changed"; do has "$out" "$x"; done; same "a new ticket of another application"
+    # Its plan, written as a file first as agents are told to, takes nobody else's place either.
+    printf '# Film\n\nA player.\n' > .garden/plans/viewer.md; out=$(answer "$(agent 'save_ticket {"id":"viewer","name":"Play a film","app":"till"}')"); has "$out" "Nothing was changed"; same "the new ticket's plan file"; has "$(cat .garden/plans/viewer.md)" "A player"; rm .garden/plans/viewer.md
     told "A new ticket for Till, whose words a ticket of Shop has" "$out"
     out=$(answer "$(agent 'save_ticket {"id":"viewer","name":"Play a film","criteria":["It plays"]}')"); has "$out" "$whole"; has "$out" "To change that ticket, give its whole id"; same "another name"
     told "Another name, for one of the same application" "$out"

@@ -69,6 +69,13 @@ pub fn Board.planned(g: Board, file: str) -> Option<u64> {
     if code == "" { .None } else { g.ticket(code) }
 }
 
+/// Whether a plan's file says by its name that it is this ticket's and no other's. One with only its words, as `go.md`, may be
+/// the plan of a new ticket that is called alike.
+pub fn Ticket.surely(t: Ticket, file: str) -> bool {
+    let code = parted(t.id).0
+    code == "" || parted(file).0 == code || file == "$code.md"
+}
+
 /// The board with another plan for one ticket.
 pub fn Board.replan(g: Board, i: u64, text: str) -> Board requires i < g.tickets.len() { let out = g.clone(); out.tickets[i].plan.text = text.clone(); out }
 
@@ -95,5 +102,7 @@ test "a plan's file is found by the ticket's id, its words or its code" {
     let g = Board { apps: [App { id: "shop", name: "Shop" }], tickets: [Ticket { id: "abcd6-go", name: "Go", app: "shop" }] }
     assert g.planned("abcd6-go.md") == .Some(0) && g.planned("go.md") == .Some(0) && g.planned("abcd6-was.md") == .Some(0)
     assert g.planned("abcd6-go.txt") is .None && g.planned("abcd6-go.garden.md") is .None && g.planned("README.md") is .None
+    let t = g.tickets[0]
+    assert t.surely("abcd6-go.md") && t.surely("abcd6-was.md") && t.surely("abcd6.md") && !t.surely("go.md")
     assert g.replan(0, "how").tickets[0].plan.text == "how"
 }

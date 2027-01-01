@@ -57,6 +57,11 @@ fn plans_pass(argv: Vec<str>, at: Here, act: bool) -> (bool, bool) needs { std.s
             let had = git(["show", "HEAD:$path"], at.top)
             if had.code == 0 { known.agree(at.top, t.id, had.output) }
         }
+        // Only its words say that the file is this ticket's, and nothing here ever did: it may be a new one's. Both stay.
+        if !committed && !t.surely(name) && t.plan.text.trim() != "" && known.last(at.top, t.id) is .None {
+            let _ = filed.pop()
+            continue
+        }
         let what = known.decide(at.top, t.id, text, t.plan.text, committed)
         if what == .Leave { continue }
         todo = true

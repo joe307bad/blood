@@ -157,7 +157,8 @@ pub fn Board.meant(g: Board, x: TicketChange) fails { Invalid } {
         let (code, words) = parted(t.id)
         if code == "" || words != x.id { continue }
         same.push("${t.id} (“${t.name}”, of ${match g.app(t.app) { .Some(i) => g.apps[i].name.clone(), .None => t.app.clone() }})")
-        if x.app is .Some(v) { if v != t.app { other = true } }
+        // An application is found by the ids it had before, too.
+        if x.app is .Some(v) { if v != t.app && (g.app(v) is .None || g.app(v) != g.app(t.app)) { other = true } }
         if x.name is .Some(v) { if v != t.name { other = true } }
     }
     if same.len() > 1 { fail bad(x.id, "these are the words of ${joined(same, " and ")}. Nothing was changed: give the whole id of the one you mean") }
@@ -171,9 +172,11 @@ pub fn Ticket.replaced(now: Ticket, was: Ticket) -> str {
     for (what, old, new) in [("name", was.name.clone(), now.name.clone()), ("app", was.app.clone(), now.app.clone()), ("goal", a.goal.clone(), b.goal.clone()), ("users_see", a.users_see.clone(), b.users_see.clone()), ("pr", was.pr.clone(), now.pr.clone()), ("branch", was.branch.clone(), now.branch.clone())] {
         if old != "" && old != new { out.push("\n$what: $old") }
     }
-    if a.criteria != b.criteria && !a.criteria.is_empty() {
-        out.push("\ncriteria:")
-        for c in a.criteria { out.push("\n- ${c.text}") }
+    // As it was written: it can have more in it than the list.
+    if a.ac_text() != b.ac_text() && a.ac_text().trim() != "" { out.push("\ncriteria:\n${a.ac_text()}") }
+    if a.mockups != b.mockups && !a.mockups.is_empty() {
+        out.push("\nmockups:")
+        for m in a.mockups { out.push("\n- ${if m.address != "" { m.address.clone() } else { m.name.clone() }}") }
     }
     if was.cases != now.cases && !was.cases.is_empty() { out.push("\ncases: ${joined(was.cases, ", ")}") }
     if was.gates != now.gates && !was.gates.is_empty() {
@@ -206,6 +209,18 @@ test "words that a ticket has don't change it under another name or application,
     let said = after.tickets[0].replaced(g.tickets[0])
     assert said == "\ngoal: See it\ncriteria:\n- It shows\nplan:\n# How"
     assert g.tickets[0].replaced(g.tickets[0]) == ""
+    // Criteria with words around them, which the same list takes away, and pictures.
+    let long = g.clone()
+    long.tickets[0].plan.ac = "# Look\n\nAs Ann said:\n- It shows"
+    long.tickets[0].plan.mockups = [File { address: "https://example.org/a.png" }, File { name: "b.png" }]
+    let bare = long.save_ticket(TicketChange { id: "viewer", criteria: .Some(["It shows"]) }, .Some([]))?
+    assert bare.tickets[0].replaced(long.tickets[0]) == "\ncriteria:\n# Look\n\nAs Ann said:\n- It shows\nmockups:\n- https://example.org/a.png\n- b.png"
+    // An application's old id is no other application.
+    let moved = g.clone()
+    moved.apps[0].id = "store"
+    moved.apps[0].was = ["shop"]
+    moved.tickets[0].app = "store"
+    assert asked(moved, TicketChange { id: "viewer", app: .Some("shop") }) == "" && asked(moved, TicketChange { id: "viewer", app: .Some("till") }) != ""
 }
 
 /// `mockups`, when given, replace the old ones; they are already in the store.
