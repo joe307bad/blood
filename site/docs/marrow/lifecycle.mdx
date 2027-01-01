@@ -15,7 +15,7 @@ A service gets a fresh writable layer over its read-only image. Its container is
 
 ## In a container
 
-When `/etc/services.toml` is there from the start, Marrow knows that it isn't on a machine of its own. It mounts no disks, leaves the clock and network alone, and sends every service's output to its own. `/var` is whatever the system outside put there. [Garden's hub](/docs/garden/team/) runs this way.
+When `/etc/services.toml` is there from the start, Marrow knows that it isn't on a machine of its own. It mounts no disks, leaves the clock and network alone, and sends every service's output to its own. `/var` is whatever the system outside put there. A system that [`marrow up`](/docs/marrow/up/) boots as a container runs this way.
 
 ## The supervisor
 

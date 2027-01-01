@@ -5,8 +5,8 @@ description: "The boot benchmark, and how a boot is timed from outside."
 ---
 
 ```sh
-sh .garden/linux.sh marrow   # builds it for Linux
-sh .garden/bench.sh marrow
+sh quality/linux.sh marrow   # builds it for Linux
+sh quality/bench.sh marrow
 ```
 
 Both systems boot **the same kernel** on the same virtual machine. The script wants `/dev/kvm`; without it everything is emulated and slow.

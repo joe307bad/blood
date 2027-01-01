@@ -1,0 +1,14 @@
+namespace sync.server
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let argv = std.os.args()
+        if argv.len() > 0 && argv[0] == "token" {
+            let made = sync.service.token(argv) catch { e => { std.sys.Stdio.eprintln("sync: ${e.why}"); return 1 } }
+            std.sys.Stdio.write_out("$made\n") ?? ()
+            return 0
+        }
+        provide { http.DnsLookup, http.tls.Live } { sync.service.serve() catch { e => { std.sys.Stdio.eprintln("sync: ${e.why}"); return 1 } } }
+        0
+    }
+}

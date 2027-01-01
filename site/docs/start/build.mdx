@@ -6,9 +6,9 @@ description: "Compile every program, run the tests, and measure against the riva
 
 ## What you need
 
-Linux on x86-64 with Docker is enough for everything except the Apple apps. Those need a Mac with macOS 26 and Xcode 26.
+Linux on x86-64 with Docker is enough for everything. On a Mac, Docker runs what needs Linux.
 
-The compiler is pinned to Blood 0.0.23. You don't need to install it on Linux: the [toolchain image](/docs/toolchain/) holds it.
+The compiler is pinned to Blood 0.0.23. You don't need to install it: the [toolchain image](/docs/toolchain/) holds it. On a Mac with Apple silicon, `sh quality/blood.sh` installs the same release.
 
 ```sh
 docker build -t blood-toolchain toolchain
@@ -30,8 +30,8 @@ No test needs root or a real container. The container runtime is tested on a [si
 
 ```sh
 mkdir -p target
-for p in garden.cli:garden vessel.cli:vessel vessel.runc:vessel-runc \
-         sync.service:sync-service sync.load:sync-load \
+for p in vessel.cli:vessel vessel.runc:vessel-runc \
+         sync.server:sync-service sync.load:sync-load \
          marrow.init:marrow-init marrow.net:marrow-net marrow.watch:marrow-watch; do
   blood build "${p%:*}.main" --target x86_64-unknown-linux-musl -o "target/${p#*:}"
 done
@@ -41,34 +41,24 @@ Each is one static file with nothing to install beside it.
 
 ## Measure
 
-Vessel, Sync and Marrow each have a folder in `.garden`: `garden.toml` with their use cases and benchmarks, the Robot tests that prove the use cases, and `place.sh`, which prepares a place in Docker with the product and its rivals. Sync and Marrow work on Linux and on a Mac. Vessel needs an x86-64 processor, and its tests are skipped elsewhere:
+Vessel, Sync and Marrow each have a folder in [`quality`](/docs/quality/): `product.toml` with their use cases and benchmarks, the Robot tests that prove the use cases, and `place.sh`, which prepares a place in Docker with the product and its rivals. Sync and Marrow work on Linux and on a Mac. Vessel needs an x86-64 processor, and its tests are skipped elsewhere:
 
 ```sh
-sh .garden/linux.sh vessel                    # build it for Linux, in the toolchain's image
-robot --variable BUILD:no .garden/vessel/tests   # every use case
-robot --variable BUILD:no --include 'case:vessel/isolate/*' .garden/vessel/tests   # one scenario
-sh .garden/bench.sh vessel                    # every benchmark, into target/records/
-sh .garden/bench.sh vessel --only "run --rm"  # one benchmark
+sh quality/linux.sh vessel                       # build it for Linux, in the toolchain's image
+robot --variable BUILD:no quality/vessel/tests   # every use case
+robot --variable BUILD:no --include 'case:vessel/isolate/*' quality/vessel/tests   # one scenario
+sh quality/bench.sh vessel                       # every benchmark, into target/records/
+sh quality/bench.sh vessel --only "run --rm"     # one benchmark
 ```
 
 The scripts take `CPUS` to limit how much of the machine they use, and `SRC` when Docker sees this folder at another path than you do.
 
-## On a Mac
-
-```sh
-blood build garden.mac.main -o target/garden-mac
-target/garden-mac
-```
-
-This runs the app without a bundle. [Shipping an app](https://plasma.joebad.com/shipping/) explains bundles, signing and TestFlight.
-
 ## What runs when
 
-| Pipeline | Starts on | Does |
-|---|---|---|
-| `ci.yml` | pull requests | checks, unit tests, and Garden's Robot tests, a trial rename among them |
-| `bench.yml` | pull requests that touch a Linux product | that product's Robot tests, then its benchmarks against its rivals |
-| `robot .garden/tests` | you or an agent, on a Mac, before a change to the apps reaches `main` | every use case of Garden, the layout of every screen, and the apps in a team. Windows stay behind yours, so you can go on working |
-| `site.yml` | pull requests that touch code or docs | builds this site |
-| `main.yml` | merges to `main` | the checks once more |
-| `tools/release.sh` | you, on a Mac, after a merge | the GitHub release with the Mac app, and both apps to TestFlight |
+No pipeline starts by itself. Tests and benchmarks run on your machine, before a pull request. These can be started by hand on GitHub:
+
+| Pipeline | Does |
+|---|---|
+| `ci.yml`, `main.yml` | checks, unit tests and a trial [rename](/docs/tools/) |
+| `bench.yml` | each product's Robot tests, then its benchmarks against its rivals |
+| `site.yml` | builds this site, as a download |

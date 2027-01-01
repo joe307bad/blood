@@ -6,7 +6,7 @@ description: "Keeps a SQLite database on every device in step with one Postgres 
 
 Sync is a port of [PowerSync](https://www.powersync.com) to Blood. An app reads and writes its own SQLite database, so it works the same with or without a network. Sync carries changes to and from Postgres when it can.
 
-Garden uses it to share runs in a team. Nothing in it is specific to Garden.
+Any Blood app can use it, and [gives it its own name](/docs/sync/service/#in-your-own-program).
 
 ## How it works
 
@@ -26,16 +26,17 @@ app --> SQLite --> queue ---- uploads ---> sync service --> Postgres
 | Package | Job |
 |---|---|
 | [`sync.core`](/docs/sync/reference/sync-core/) | Rules, buckets, checksums and messages, with `caps: []` |
-| [`sync.service`](/docs/sync/reference/sync-service/) | The server: one program |
+| [`sync.service`](/docs/sync/reference/sync-service/) | The server, as a library |
+| [`sync.server`](/docs/sync/reference/sync-server/) | `sync-service`: the program around it |
 | [`sync.local`](/docs/sync/reference/sync-local/) | The device's half, which can't reach the network |
 | [`sync.client`](/docs/sync/reference/sync-client/) | Connects a device to the service |
 | [`sync.load`](/docs/sync/reference/sync-load/) | The benchmark's clients |
 
 ## Limits
 
-- Buckets are held in memory. After a restart the service reads the tables again and clients download again.
+- With Postgres, buckets are held in memory. After a restart the service reads the tables again and clients download again.
 - Every table needs an `id` column.
-- There is no compaction, and no TLS. Run it on a private network or behind a proxy.
+- There is no compaction, and no TLS to Postgres. Keep the two on a private network.
 - The official PowerSync SDKs haven't been tried against it.
 
 ## Licence

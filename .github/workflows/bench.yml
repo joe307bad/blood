@@ -19,7 +19,7 @@ jobs:
         run: |
           if [ -n "$ASKED" ]; then echo "products=$ASKED" >> "$GITHUB_OUTPUT"; exit; fi
           changed=$(git diff --name-only "$BASE...HEAD"); list=
-          touches() { echo "$changed" | grep -qE "^(\.garden/)?($1)/|^\.github/workflows/bench\.yml$|^\.garden/(linux|bench)\.sh$|^\.garden/place\.resource$"; }
+          touches() { echo "$changed" | grep -qE "^(quality/)?($1)/|^\.github/workflows/bench\.yml$|^quality/(linux|bench)\.sh$|^quality/place\.resource$"; }
           if touches 'vessel|runtime|sys|oci|layer|distribution|store|tools/checks'; then list='"vessel",'; fi
           if touches 'sync|tools/checks'; then list="$list\"sync\","; fi
           if touches 'marrow|vessel|runtime|sys|oci|tools/checks'; then list="$list\"marrow\","; fi
@@ -36,16 +36,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
-        run: sh .garden/linux.sh ${{ matrix.product }}
+        run: sh quality/linux.sh ${{ matrix.product }}
       - name: Every use case
         run: |
           [ ! -e /dev/kvm ] || sudo chmod 666 /dev/kvm
           python3 -m venv "$RUNNER_TEMP/robot"; "$RUNNER_TEMP/robot/bin/pip" install -q robotframework==7.5.1
-          CPUS=$(nproc) "$RUNNER_TEMP/robot/bin/robot" --variable BUILD:no --outputdir target/records/robot .garden/${{ matrix.product }}/tests
+          CPUS=$(nproc) "$RUNNER_TEMP/robot/bin/robot" --variable BUILD:no --outputdir target/records/robot quality/${{ matrix.product }}/tests
       - name: Benchmarks against its rivals
         if: success() || failure()
         env: { CHECKS_INSTANCE: github-ubuntu-24.04 }
-        run: CPUS=$(nproc) sh .garden/bench.sh ${{ matrix.product }}
+        run: CPUS=$(nproc) sh quality/bench.sh ${{ matrix.product }}
       - if: always()
         run: sudo chown -R "$USER" target
       - if: always()

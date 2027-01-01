@@ -1,2 +1,0 @@
-/// Draws Garden's app icon and writes it as a PNG.
-Package { name: "garden.icon", src: ".", entry: "garden.icon.main", caps: [.Env, .Fs, .Stdio], deps: [Dep { name: "image", source: .Blood }] }

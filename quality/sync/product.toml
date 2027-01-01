@@ -1,0 +1,184 @@
+# What Sync must do, and how fast and small it must be next to the official PowerSync service.
+# The Robot tests in tests/ prove each use case: `robot quality/sync/tests`. `sh quality/bench.sh sync`
+# runs the benchmarks at the end. Both work in the place that place.sh prepares, in Docker.
+# Change this file in the same pull request as the code it is about.
+
+[app]
+id = "sync"
+name = "Sync"
+about = "Keeps a local database on every device in step with a shared Postgres, offline first."
+
+[[need]]
+id = "docker"
+name = "Docker, running"
+check = "docker info"
+help = "Start Docker, or install it from https://docs.docker.com/get-started/get-docker"
+
+[[need]]
+id = "robot"
+name = "Robot Framework"
+check = "python3 -c 'import robot' && command -v robot"
+install = "python3 -m venv ~/.cache/blood-workspace/robot-venv && ~/.cache/blood-workspace/robot-venv/bin/pip install --quiet robotframework"
+path = ["~/.cache/blood-workspace/robot-venv/bin"]
+help = "Needs Python 3 and the network."
+
+[[scenario]]
+id = "copy"
+name = "A device gets its data"
+about = "A new device ends up with exactly the rows it may see."
+
+[[scenario.case]]
+id = "complete"
+name = "A copy of 100,000 rows adds up"
+
+[[scenario.case]]
+id = "same"
+name = "The official service sends the same rows"
+
+[[scenario.case]]
+id = "many"
+name = "100 devices connect at once"
+
+[[scenario.case]]
+id = "large"
+name = "Data larger than memory can be served"
+
+[[scenario]]
+id = "isolation"
+name = "Nobody sees what isn't theirs"
+
+[[scenario.case]]
+id = "own"
+name = "A team sees only its own rows"
+
+[[scenario.case]]
+id = "none"
+name = "A team without rows gets none"
+
+[[scenario.case]]
+id = "no-token"
+name = "Without a token there is no data"
+
+[[scenario.case]]
+id = "forged"
+name = "A forged token is refused"
+
+[[scenario]]
+id = "live"
+name = "Changes arrive by themselves"
+
+[[scenario.case]]
+id = "insert"
+name = "A commit reaches 100 connected devices"
+
+[[scenario.case]]
+id = "delete"
+name = "A deleted row disappears everywhere"
+
+[[scenario.case]]
+id = "resume"
+name = "A device that was away gets only what it missed"
+
+[[scenario]]
+id = "offline"
+name = "Work goes on without a network"
+about = "Edits are queued on the device and sent later, once."
+
+[[scenario.case]]
+id = "queue"
+name = "Edits made offline arrive after reconnecting"
+
+[[scenario.case]]
+id = "two"
+name = "Two devices that were both offline end up the same"
+
+[[scenario.case]]
+id = "refused"
+name = "An edit the server refuses is undone on the device"
+
+[[scenario]]
+id = "operate"
+name = "It can be left running"
+
+[[scenario.case]]
+id = "restart"
+name = "A restart loses nothing and copies nothing again"
+
+[[scenario.case]]
+id = "tls"
+name = "The connection to Postgres is encrypted"
+
+[[scenario.case]]
+id = "sdk"
+name = "The official PowerSync SDKs work against it"
+
+[[scenario.case]]
+id = "compaction"
+name = "Old changes are compacted"
+
+# How fast and small it must be. `checks` (tools/checks) runs these.
+
+# A new device: 100,000 rows.
+[[benchmark]]
+name = "first copy"
+metric = "printed"
+run = "sync-load copy sync-bench-blood:8080 red 1"
+samples = 20
+warmup = 2
+
+[[benchmark.baseline]]
+name = "powersync"
+run = "sync-load copy sync-bench-official:8080 red 1"
+
+[[guardrail]]
+benchmark = "first copy"
+of = "powersync"
+
+# 100 devices at once, 1,000 rows each.
+[[benchmark]]
+name = "100 clients connect"
+metric = "printed"
+run = "sync-load copy sync-bench-blood:8080 blue 100"
+samples = 20
+warmup = 2
+
+[[benchmark.baseline]]
+name = "powersync"
+run = "sync-load copy sync-bench-official:8080 blue 100"
+
+[[guardrail]]
+benchmark = "100 clients connect"
+of = "powersync"
+
+# From sending a commit to Postgres until all 100 connected devices have the row.
+[[benchmark]]
+name = "a change reaches 100 clients"
+metric = "printed"
+run = "sync-load change sync-bench-blood:8080 blue 100"
+samples = 30
+warmup = 2
+
+[[benchmark.baseline]]
+name = "powersync"
+run = "sync-load change sync-bench-official:8080 blue 100"
+
+[[guardrail]]
+benchmark = "a change reaches 100 clients"
+of = "powersync"
+
+# After the load above. The official service also needs MongoDB, which isn't counted.
+[[benchmark]]
+name = "memory"
+metric = "printed"
+unit = "MB"
+run = "sh quality/sync/place/memory.sh '[^ ]*sync-service'"
+samples = 5
+warmup = 0
+
+[[benchmark.baseline]]
+name = "powersync"
+run = "sh quality/sync/place/memory.sh node"
+
+[[guardrail]]
+benchmark = "memory"
+of = "powersync"

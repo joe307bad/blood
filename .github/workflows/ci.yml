@@ -1,4 +1,4 @@
-# The checks that need nothing but Linux. By hand only: Garden runs the tests, on a Mac or in the cloud.
+# The checks that need nothing but Linux. By hand only.
 name: ci
 on:
   workflow_call:
@@ -20,13 +20,6 @@ jobs:
             blood pkg fetch
             blood check
             blood test
-            mkdir -p target
-            mkdir -p target/bin; for p in vessel.runc:vessel-runc garden.cli:garden sync.service:sync-service marrow.init:marrow-init marrow.cli:bin/marrow; do blood build "${p%:*}.main" --target x86_64-unknown-linux-musl -o "target/${p#*:}"; done'
-      - name: Garden's own use cases, and that everything can be renamed
-        run: |
-          sudo chown -R "$USER" target
-          mkdir -p target/linux; cp target/garden target/linux/garden-x86_64  # what a clean machine downloads
-          mkdir -p "$RUNNER_TEMP/bin"; printf '#!/bin/sh\nexec docker run --rm -v "%s:/src" -w "/src${PWD#%s}" -e HOME=/tmp/home -v blood-home:/tmp/home blood-toolchain blood "$@"\n' "$PWD" "$PWD" > "$RUNNER_TEMP/bin/blood"; chmod +x "$RUNNER_TEMP/bin/blood"
-          export PATH="$PWD/target:$RUNNER_TEMP/bin:$PATH"
-          blood pkg fetch; python3 -m venv "$RUNNER_TEMP/robot"; "$RUNNER_TEMP/robot/bin/pip" install -q robotframework==7.5.1; export PATH="$RUNNER_TEMP/robot/bin:$PATH"
-          robot --variable BUILD:no --outputdir target/robot .garden/tests
+            mkdir -p target/bin; for p in vessel.runc:vessel-runc sync.server:sync-service marrow.init:marrow-init marrow.cli:bin/marrow; do blood build "${p%:*}.main" --target x86_64-unknown-linux-musl -o "target/${p#*:}"; done'
+      - name: Everything can be renamed
+        run: docker run --rm -v "$PWD:/src" -e HOME=/tmp blood-toolchain sh -euc 'git config --global --add safe.directory /src; sh tools/rename.sh --check'

@@ -11,7 +11,8 @@ pub struct Settings { pub login: Option<Login> = .None, pub key: jwt.VerifyingKe
     /// With a certificate of its own making: that certificate, for people to compare and trust.
     pub own: str = ""
     /// Said to clients, which then may send a login unencrypted. Whoever starts the service decides.
-    pub plain: bool = false }
+    pub plain: bool = false
+    pub product: sync.core.Product = sync.core.Product {} }
 
 /// What a client is being sent: for each bucket, how far it has got and how far this checkpoint goes.
 struct Session {
@@ -129,7 +130,7 @@ pub fn Server.run_alone(mut s: Server, listener: std.os.Fd) needs { http.Tls, ht
             beat = now
             s.sweep(now)
             let kept = std.mem.replace<Option<Store>>(mut s.store, .None) ?? continue
-            try { kept.back_up()? } catch { e => std.sys.Stdio.eprintln("garden: ${e.why}") }
+            try { kept.back_up()? } catch { e => std.sys.Stdio.eprintln("${s.settings.product.id}: ${e.why}") }
             s.keep_store(kept)
         }
     }
@@ -306,14 +307,14 @@ fn Server.serve(mut s: Server, mut c: Client, req: http.WireRequest, mut sql: Op
     let device = ""
     if std.mem.replace<Option<Store>>(mut s.store, .None) is .Some(found) {
         let kept = found
-        let secret = said(raw, req.head, "Garden-Device")
+        let secret = said(raw, req.head, s.settings.product.device_header())
         // Somebody who was taken out of the team they name still gets to hear which teams they have.
         if path == "/teams" {
             if kept.stranger(who, secret) is .Some(why) { refuse(mut c, 403, why) } else { s.teams(mut c, req.head.method, body, who, mut kept) }
             s.keep_store(kept)
             return
         }
-        let placed: Result<Option<Caller>, str> = try { .Ok(kept.placed(who, said(raw, req.head, "Garden-Team"))?) } catch { e => .Err(e.why) }
+        let placed: Result<Option<Caller>, str> = try { .Ok(kept.placed(who, said(raw, req.head, s.settings.product.team_header()))?) } catch { e => .Err(e.why) }
         match placed {
             .Ok(.Some(x)) => { who = x }
             .Ok(.None) => { refuse(mut c, 403, NOT_IN_IT); s.keep_store(kept); return }

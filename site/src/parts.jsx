@@ -1,12 +1,12 @@
 import { parse } from 'smol-toml'
 import { highlight } from './highlight.js'
 
-// Each product's use cases are in its folder under .garden, proved by the Robot tests tagged with them.
-const files = import.meta.glob(['../../.garden/garden.toml', '../../.garden/*/garden.toml'], { eager: true, query: '?raw', import: 'default' })
-const robot = Object.values(import.meta.glob('../../.garden/**/*.robot', { eager: true, query: '?raw', import: 'default' })).join('\n').split(/\s+/)
+// Each product's use cases are in its folder in quality/, proved by the Robot tests tagged with them.
+const files = import.meta.glob('../../quality/*/product.toml', { eager: true, query: '?raw', import: 'default' })
+const robot = Object.values(import.meta.glob('../../quality/**/*.robot', { eager: true, query: '?raw', import: 'default' })).join('\n').split(/\s+/)
 const tested = new Set(robot.filter((w) => w.startsWith('case:')))
-const builtOn = { garden: ['sync'], marrow: ['vessel'] }
-const order = ['vessel', 'marrow', 'sync', 'garden']
+const builtOn = { marrow: ['vessel'] }
+const order = ['vessel', 'marrow', 'sync']
 const catalog = Object.values(files).map((text) => parse(text)).map(({ app, scenario }) => ({
   ...app, needs: builtOn[app.id], scenario: scenario.map((s) => ({ ...s, case: (s.case ?? []).map((c) => ({ ...c, run: tested.has(`case:${app.id}/${s.id}/${c.id}`) })) })),
 })).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
@@ -20,7 +20,7 @@ function state(app, scenario, c) {
   return passed === undefined ? 'untested' : passed ? 'passes' : 'fails'
 }
 
-/// Every application's scenarios and use cases, from .garden, and how the newest recorded runs went.
+/// Every application's scenarios and use cases, from quality/, and how the newest recorded runs went.
 export function Finished() {
   return catalog.map((app) => {
     const scenarios = app.scenario.map((s) => ({ ...s, cases: (s.case ?? []).map((c) => ({ ...c, state: state(app, s, c) })) }))
@@ -58,7 +58,7 @@ export function Shot({ src, alt, children, narrow }) {
   )
 }
 
-/// Medians from one of Garden's records, straight from docs/records: ours first, then the rivals.
+/// Medians from a product's record, straight from docs/records: ours first, then the rivals.
 export function Bars({ record, benchmark, title }) {
   const b = record.benchmarks.find((x) => x.name === benchmark)
   if (!b) throw new Error(`${record.product} has no benchmark called ${benchmark}`)

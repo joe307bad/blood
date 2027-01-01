@@ -1,0 +1,60 @@
+---
+title: "quality"
+order: 0
+description: "What each product must do, the tests that prove it, and how fast and small it must be."
+---
+
+Vessel, Sync and Marrow each have a folder in `quality/`:
+
+| File | Is |
+|---|---|
+| `product.toml` | The product's use cases, what a machine needs to test it, its benchmarks and its limits |
+| `tests/` | Robot Framework tests, each tagged with the use case it proves |
+| `place.sh` | Prepares a place in Docker with the product and its rivals |
+
+They change in the same pull request as the code.
+
+## Use cases
+
+A scenario is one of a product's main features, and a use case is one thing that must work:
+
+```toml
+[[scenario]]
+id = "run"
+name = "Run a program"
+
+[[scenario.case]]
+id = "output"
+name = "What the program prints comes out"
+```
+
+A test proves it when it is tagged `case:vessel/run/output`. A use case without a test counts as missing, and [the list](/blog/from-the-database-to-the-boot/#what-finished-would-take) shows it.
+
+## Benchmarks and limits
+
+```toml
+[[benchmark]]
+name = "run --rm"
+run = "vessel run --rm alpine true"
+samples = 40
+
+[[benchmark.baseline]]
+name = "docker"
+run = "docker run --rm --net host alpine true"
+
+[[guardrail]]
+benchmark = "run --rm"
+of = "docker"
+```
+
+A `[[guardrail]]` names a `benchmark` and either `under`, a number the median must stay below, or `of`, a rival it must be no worse than. `within = 10` allows it to be 10% worse. [checks](/docs/tools/#measure) says how they are judged.
+
+## Run them
+
+```sh
+sh quality/linux.sh sync                       # build it for Linux, in the toolchain's image
+robot --variable BUILD:no quality/sync/tests   # every use case
+sh quality/bench.sh sync                       # every benchmark, into target/records/
+```
+
+`quality/cases.py` turns a run's `output.xml` into the results this site shows.

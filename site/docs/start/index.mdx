@@ -4,12 +4,10 @@ order: 0
 description: "What is in this workspace, what works today, and where to begin."
 ---
 
-This workspace rebuilds five kinds of software in one language, [Blood](https://github.com/anomalyco/blood), and measures each against what it would replace.
+This workspace rebuilds three kinds of software in one language, [Blood](https://github.com/anomalyco/blood), and measures each against what it would replace.
 
 | Product | What it is | Measured against |
 |---|---|---|
-| [Plasma](https://plasma.joebad.com) | Native Mac and iPhone apps, with Apple's guidelines enforced | TextEdit, Calculator, Activity Monitor |
-| [Garden](/docs/garden/) | Says whether software is finished and fast enough | |
 | [Sync](/docs/sync/) | Keeps local SQLite databases in step with Postgres | PowerSync |
 | [Vessel](/docs/vessel/) | Runs containers, with no daemon | Docker, Podman, runc, crun |
 | [Marrow](/docs/marrow/) | A small operating system where every service is a container | BurmillaOS |
@@ -26,7 +24,8 @@ Everything here is an experiment. Blood is pre-alpha, and its TLS and cryptograp
 
 - To build and test everything, read [Build and test](/docs/start/build/).
 - To see how the parts fit together, read [How it fits together](/docs/start/architecture/).
-- To know what is missing, run `garden status`, or read the list in [the blog post](/blog/from-the-button-to-the-boot/#what-finished-would-take).
+- To know what is missing, read the list in [the blog post](/blog/from-the-database-to-the-boot/#what-finished-would-take).
+- To see how each product is tested and measured, read [quality](/docs/quality/).
 
 ## How these pages are made
 

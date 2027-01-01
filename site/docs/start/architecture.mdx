@@ -15,7 +15,6 @@ That leads to one pattern in every product: **code that reads untrusted input ca
 | [layer](/docs/layer/): a stranger's archive | `caps: []` | [store](/docs/store/), which writes files beneath one folder |
 | [oci](/docs/oci/): a container's config | `caps: []` | [runtime](/docs/runtime/) |
 | `sync.core`: rules, tokens' claims and Postgres's changes | `caps: []` | `sync.service` |
-| `garden.core`: catalogues, records and test output | `caps: []` | `garden.cli` |
 | `marrow.core`: the services file | `caps: []` | `marrow.init` |
 
 ## One door to the kernel
@@ -32,17 +31,13 @@ vessel.cli   vessel.runc   marrow.init
              +--- sys --+        the only package that calls Linux
 ```
 
-## One door to Apple
-
-On a Mac or iPhone the same idea holds. Only `plasma.mac` and `plasma.phone` call AppKit and UIKit. An app describes a screen with [types that can't express a guideline violation](https://plasma.joebad.com/guidelines/), and can't go around them.
-
 ## Values that must be used once
 
-Some values are *linear*: code that forgets them doesn't compile. A running container, its cgroup, its mounted file tree and an unpacking in progress are all linear. So is a screen's main action, which is how "at most one main button" is enforced.
+Some values are *linear*: code that forgets them doesn't compile. A running container, its cgroup, its mounted file tree and an unpacking in progress are all linear.
 
 ## Who uses whom
 
-- Garden's apps are built with Plasma.
-- Garden shares runs between machines with Sync.
 - Marrow starts its services with Vessel's runtime, linked in.
-- Garden judges all of them, itself included.
+- Vessel's image store and the planned Bank share [distribution](/docs/distribution/).
+- Sync stands alone: it shares no code with the others.
+- [checks](/docs/tools/) measures all of them against their rivals.

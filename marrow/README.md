@@ -18,7 +18,7 @@ See the [workspace plan](../README.md) for the shared architecture and phases.
 
 [`services.toml`](image/services.toml) lists what runs. A service starts as soon as everything it waits for is ready. A property test puts the supervisor through random services, exits, failures and shutdowns, and checks that none starts early, twice or during a shutdown, and that none is forgotten.
 
-`robot .garden/marrow/tests` proves its [use cases](../.garden/marrow/garden.toml). `sh .garden/bench.sh marrow` boots Marrow and BurmillaOS 3.0.0-beta5 on the same virtual machine **with the same kernel** (BurmillaOS's). Medians on a GitHub runner with KVM ([record](../docs/records/marrow.json)):
+`robot quality/marrow/tests` proves its [use cases](../quality/marrow/product.toml). `sh quality/bench.sh marrow` boots Marrow and BurmillaOS 3.0.0-beta5 on the same virtual machine **with the same kernel** (BurmillaOS's). Medians on a GitHub runner with KVM ([record](../docs/records/marrow.json)):
 
 | | Marrow | BurmillaOS |
 |---|---|---|
@@ -75,7 +75,7 @@ A crash in PID 1 takes the machine down, so `marrow-init` is held to a stricter 
 1. `marrow-init` boots in QEMU with a stock kernel and starts one container.
 2. System services (udev, networking, NTP, SSH) as containers from a boot graph, plus a console container.
 3. BurmillaOS-compatible `cloud-config` support for the common keys.
-4. Garden's runner, Vessel and Bank run as Marrow system containers.
+4. Vessel and Bank run as Marrow system containers.
 5. Benchmarks against BurmillaOS on the same VM: kernel-to-console time, idle memory, image size.
 6. Atomic A/B upgrades.
 

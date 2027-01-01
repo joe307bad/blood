@@ -1,5 +1,4 @@
-# The checks, on main. By hand only: a merge starts nothing. Releases and TestFlight's
-# builds come from somebody's own Mac, with tools/release.sh: GitHub's are too seldom free.
+# The checks, on main. By hand only: a merge starts nothing.
 name: main
 on: { workflow_dispatch: }
 concurrency: { group: main, cancel-in-progress: false }
