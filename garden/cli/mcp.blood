@@ -1024,7 +1024,7 @@ fn wanted(argv: Vec<str>) -> str needs { std.sys.Env } { option(argv, "--server"
 fn go_on(argv: Vec<str>, mut book: garden.records.Book, url: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { garden.records.Error } {
     let held = std.sys.Fs.lock_path_within("${book_path(argv)}.login.lock", std.time.seconds(40)) catch { e => fail garden.records.Error { why: "$e" } }
     defer held.release()
-    if book.signing_in()? is .Some(_) { return garden.team.finish(mut book, 8000)? }
+    if book.signing_in()? is .Some(_) { return garden.team.finish(mut book, book_path(argv), 8000)? }
     if book.team()? is .Some(j) { j.team.url == url && !garden.team.needs_login(j.trouble) } else { false }
 }
 

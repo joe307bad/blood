@@ -47,6 +47,7 @@ pub fn wipe(db: str) needs { std.sys.Fs, std.sys.Clock } {
     std.sys.Fs.remove(view_file(db)) ?? ()
     std.sys.Fs.remove("$db.plans.json") ?? ()
     forget_drafts(db)
+    forget_agreed(db)
     let folder = files_folder(db)
     for e in std.sys.Fs.list(folder) ?? [] {
         let name = e.name[..e.name.find(".") ?? e.name.len()].clone()
@@ -187,7 +188,6 @@ pub fn save(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sy
 /// `go` is the page of the app to show next, if not the same.
 pub struct Done { pub changed: bool, pub reached: bool, pub why: str = "", pub page: str = "", pub go: str = "", pub sent: u64 = 0, pub received: u64 = 0 }
 
-fn same_place(mut b: garden.records.Book, url: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } { if b.team()? is .Some(j) { j.team.url == url } else { false } }
 
 /// Signs another device of this person out.
 fn put_out(mut b: garden.records.Book, id: str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
@@ -244,7 +244,7 @@ fn begins(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option
 
 fn answer_link(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
     if kind == garden.app.JOIN { if b.offer()? is .Some(t) { if b.join(t)? { wipe(path) } }; return .None }
-    if kind == garden.app.LINK { b.offered(garden.core.Team.parse(what)?)? } else { b.decline()?; b.no_pins()?; b.move_to("")?; b.begin_login(.None)? }
+    if kind == garden.app.LINK { b.offered(garden.core.Team.parse(what)?)? } else { b.decline()?; b.no_pins()?; b.move_to("")?; b.begin_login(.None)?; forget_agreed(path) }
     .Some(Done { changed: true, reached: true })
 }
 
@@ -262,7 +262,7 @@ fn to_other(mut b: garden.records.Book, path: str, kind: u32) -> Option<Done> ne
     let url: str = ""
     if kind == garden.app.MOVE { url = b.moving()? } else { let (stranger, _) = b.unpinned()?; url = stranger }
     if url == "" { return .Some(Done { changed: true, reached: true }) }
-    if kind == garden.app.MOVE { b.move_to("")? } else { b.trust(url)? }
+    if kind == garden.app.MOVE { agree(mut b, path)?; b.move_to("")? } else { b.trust(url)? }
     .Some(Done { changed: true, reached: true, page: sign_in(mut b, path, url, true)? })
 }
 
@@ -316,8 +316,8 @@ fn to_attachment(mut b: garden.records.Book, path: str, kind: u32, what: str) ->
 fn ends_sign_in(mut b: garden.records.Book, path: str, kind: u32, about: Named) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
     if b.signing_in()? is .None { return .None }
     // An answer that is given up on is lost: the login can be fetched only once.
-    let from = if b.team()? is .Some(j) { j.team.url.clone() } else { "" }
-    if finish(mut b, 8000, about)? { if from != "" && !same_place(mut b, from)? { wipe(path) }; let _ = meet(mut b, 8000, 0)?; let _ = look_at_teams(mut b, 8000)?; return .Some(Done { changed: true, reached: true }) }
+    let done = finish(mut b, path, 8000, about) catch { e => { if b.moving()? == "" { fail e }; return .Some(Done { changed: true, reached: true, why: e.why }) } }
+    if done { let _ = meet(mut b, 8000, 0)?; let _ = look_at_teams(mut b, 8000)?; return .Some(Done { changed: true, reached: true }) }
     if kind == garden.app.TICK { .Some(Done { changed: false, reached: true }) } else { .None }
 }
 

@@ -36,6 +36,10 @@ pub fn change_drafts(db: str, had: Vec<garden.app.Draft>, now: Vec<garden.app.Dr
     if had == now { return true }
     let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(TURN)) catch { _ => return false }
     defer held.release()
+    merge_drafts(db, had, now)
+}
+fn merge_drafts(db: str, had: Vec<garden.app.Draft>, now: Vec<garden.app.Draft>) -> bool needs { std.sys.Fs } {
+    if had == now { return true }
     let out: Vec<garden.app.Draft> = []
     for d in drafts(db) {
         let touched = false
@@ -53,6 +57,71 @@ fn forget_drafts(db: str) needs { std.sys.Fs, std.sys.Clock } {
     try { let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(TURN))?; remove_drafts(db); held.release() } catch { _ => remove_drafts(db) }
 }
 fn remove_drafts(db: str) needs { std.sys.Fs } { for x in ["", ".new"] { std.sys.Fs.remove("${drafts_file(db)}$x") ?? () } }
+
+/// What somebody agreed to lose by changing the server: each text that was on this device then, by its kind and name,
+/// and as it was. Whatever is written later nobody has agreed to.
+@derive(std.Json)
+struct Agreed { texts: Vec<At> = [] }
+@derive(Eq, std.Json)
+struct At { kind: str, name: str, text: str }
+const WRITTEN: str = "written"
+const SAVED: str = "saved"
+fn agreed_file(db: str) -> str { "$db.agreed.json" }
+
+/// The texts that changing the server deletes, and that nobody else has: what is written in an editor, also in one
+/// that was only opened, and what was saved but not sent. Or with `all`, every ticket's.
+fn at_stake(mut b: garden.records.Book, db: str, all: bool = false) -> Vec<At> needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let out: Vec<At> = []
+    for d in drafts(db) { out.push(At { kind: WRITTEN, name: garden.app.editor_name(d.ticket, d.plan), text: d.text.clone() }) }
+    let waiting: Vec<str> = []
+    for (kind, id) in b.waiting_rows()? { if kind == "ticket" { waiting.push(id.clone()) } }
+    if !all && waiting.is_empty() { return out }
+    for t in b.board()?.tickets {
+        if !all && !garden.core.among(waiting, t.id) { continue }
+        for plan in [false, true] { out.push(At { kind: SAVED, name: garden.app.editor_name(t.id, plan), text: garden.app.written(t, plan) }) }
+    }
+    out
+}
+
+/// Somebody has read what changing the server deletes, and wants it.
+pub fn agree(mut b: garden.records.Book, db: str) needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(TURN)) catch { _ => fail garden.records.Error { why: "what is written can't be looked at right now; try again" } }
+    defer held.release()
+    std.sys.write_text(agreed_file(db), std.json.encode(Agreed { texts: at_stake(mut b, db, true)? })) catch { _ => fail garden.records.Error { why: "what you agreed to can't be kept on this device" } }
+}
+fn forget_agreed(db: str) needs { std.sys.Fs } { std.sys.Fs.remove(agreed_file(db)) ?? () }
+fn agreed(db: str) -> Vec<At> needs { std.sys.Fs } {
+    let all = try { std.json.decode<Agreed>(std.sys.Fs.read_text(agreed_file(db))?)? } catch { _ => Agreed {} }
+    all.texts.clone()
+}
+
+/// Whether something would be lost that nobody agreed to. What was agreed on as a draft may have been saved since.
+fn lost_unasked(mut b: garden.records.Book, db: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let known = agreed(db)
+    for x in at_stake(mut b, db)? {
+        let found = false
+        for k in known { if k.name == x.name && k.text == x.text && (k.kind == x.kind || x.kind == SAVED) { found = true } }
+        if !found { return true }
+    }
+    false
+}
+
+/// An editor opens: keeps its draft, as `change_drafts` does, and takes back what was agreed about its text, as more is
+/// written there now. Answers whether it may open. A sign-in to another server looks at the drafts and deletes the
+/// old data in one turn, so an editor opens before that, and is asked about, or after it, when its ticket is gone.
+pub fn open_text(db: str, ticket: str, plan: bool, had: Vec<garden.app.Draft>, now: Vec<garden.app.Draft>) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    {
+        let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(TURN)) catch { _ => return false }
+        defer held.release()
+        let here = try { let b = garden.records.Book.open_to_read(db)?; defer b.close(); b.has_ticket(ticket)? } catch { garden.records.Error { .. } => true }
+        if !here { return false }
+        let (all, left): (Vec<At>, Vec<At>) = (agreed(db), [])
+        for x in all { if x.kind != WRITTEN || x.name != garden.app.editor_name(ticket, plan) { left.push(x.clone()) } }
+        if left.len() != all.len() { std.sys.write_text(agreed_file(db), std.json.encode(Agreed { texts: left })) catch { _ => forget_agreed(db) } }
+        let _ = merge_drafts(db, had, now)
+    }
+    true
+}
 
 /// What would be lost for good with this device's data, in sentences for a command line, or "".
 pub fn lost(mut b: garden.records.Book, db: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
@@ -371,6 +440,41 @@ test "changing the server names what isn't saved, and deletes it only when someb
         assert (b.team()? ?? return assert false).team.url == other.url && b.board()?.tickets.is_empty() && drafts(db).is_empty() && !(std.sys.Fs.exists(drafts_file(db)) ?? true)
         for x in ["", "-wal", "-shm"] { std.sys.Fs.remove("$db$x") ?? () }
     } }
+}
+
+test "what is written after somebody agreed to change the server isn't agreed to" {
+    provide { std.sys.Host } {
+        let db = "/tmp/garden-agreed-${std.sys.Clock.wall().ns}.db"
+        let b = garden.records.Book.open(db)?
+        defer b.close()
+        writing_in_a_team(mut b, db)?
+        let id = drafts(db)[0].ticket.clone()
+        let mine = drafts(db)
+        assert lost_unasked(mut b, db)?
+        agree(mut b, db)?
+        assert !lost_unasked(mut b, db)?
+        // Opening the editor again is enough, before a letter is typed, and so is one letter.
+        assert open_text(db, id, true, mine, mine) && lost_unasked(mut b, db)?
+        agree(mut b, db)?
+        assert keep_typed(db, garden.app.editor_name(id, true), "mine too") && lost_unasked(mut b, db)?
+        // What was agreed on may be saved meanwhile, or given up; anything else that is saved may not.
+        agree(mut b, db)?
+        save_text(mut b, db, id, true, "mine too")?
+        assert drafts(db).is_empty() && b.waiting()? > 0 && !lost_unasked(mut b, db)?
+        save_text(mut b, db, id, true, "newer")?
+        assert lost_unasked(mut b, db)?
+        // Another text that is only opened counts too, until it is closed.
+        all_went(mut b)?
+        agree(mut b, db)?
+        let other = garden.app.Draft { ticket: id.clone(), plan: false, text: "", base: "" }
+        assert open_text(db, id, false, [], [other.clone()]) && lost_unasked(mut b, db)?
+        assert change_drafts(db, [other], []) && !lost_unasked(mut b, db)?
+        // Once its ticket is gone, no editor opens.
+        b.leave(true)?
+        wipe(db)
+        assert !open_text(db, id, true, [], mine) && drafts(db).is_empty() && agreed(db).is_empty()
+        for x in ["", "-wal", "-shm", ".drafts.lock"] { std.sys.Fs.remove("$db$x") ?? () }
+    }
 }
 
 test "showing another team names what isn't saved, and deletes it only when somebody agreed and it worked" {

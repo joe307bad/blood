@@ -104,8 +104,14 @@ pub fn main() {
                     _ => {
                         if garden.app.copied(m, msg) is .Some(words) { plasma.mac.copy(words) }
                         let had = m.drafts.clone()
+                        let was = m.editing
                         garden.app.on(mut m, msg)
-                        let _ = garden.team.change_drafts(path, had, m.drafts)
+                        if !m.opens(msg.kind) { let _ = garden.team.change_drafts(path, had, m.drafts) } else if !garden.team.open_text(path, m.ticket_id(), m.planning, had, m.drafts) {
+                            // Its server has just been changed, or its text is busy: nothing may be written that could be lost.
+                            m.editing = was
+                            m.drafts = had
+                            let _ = asks.try_send(Job { kind: READ, what: "" })
+                        }
                         if garden.app.filters(msg.kind) { garden.team.keep_view(path, m.tracked) }
                         fetch(mut m, path, files)
                         // What came while somebody was writing hasn't been shown yet.
