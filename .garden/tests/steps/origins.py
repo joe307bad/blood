@@ -35,7 +35,7 @@ class Session:
         self.p.stdin.write(json.dumps({'jsonrpc': '2.0', 'method': method, **more}) + '\n')
         self.p.stdin.flush()
 
-    def call(self, name, **arguments):
+    def call(self, name, /, **arguments):
         self.asked += 1
         self._say('tools/call', id=self.asked, params={'name': name, 'arguments': arguments})
         for line in self.p.stdout:
