@@ -162,6 +162,27 @@ id = "number"
 name = "A benchmark is a gate with a number and a limit"
 
 [[scenario]]
+id = "guided"
+name = "An agent is told what to do next"
+about = "What an agent would have to remember or work out, Garden says: how a ticket is done, what is left, and where to run it."
+
+[[scenario.case]]
+id = "next"
+name = "An agent is told how a ticket is done, and what to do next"
+
+[[scenario.case]]
+id = "left"
+name = "A turn for a ticket runs only the tests that are left, where its commit is"
+
+[[scenario.case]]
+id = "commit"
+name = "No result is filed under a commit that isn't there, or that isn't what ran"
+
+[[scenario.case]]
+id = "folder"
+name = "A run in several parts is handed in as one"
+
+[[scenario]]
 id = "queue"
 name = "Machines take turns"
 
@@ -361,6 +382,35 @@ id = "pages"
 name = "The Teams page works on a Mac and an iPhone"
 
 [[scenario]]
+id = "attachments"
+name = "Screenshots and recordings on a ticket show what it is about"
+
+[[scenario.case]]
+id = "mac"
+name = "On a Mac, a person attaches files by choosing, dropping or pasting them"
+
+[[scenario.case]]
+id = "record"
+name = "A Robot run is recorded at its commit, with its pictures, and a failure says why"
+
+[[scenario.case]]
+id = "phone"
+name = "On an iPhone, a person attaches files from Photos or Files"
+
+[[scenario.case]]
+id = "shown"
+name = "A picture opens large, a recording plays, and each has a note, apart from the evidence"
+
+[[scenario.case]]
+id = "agents"
+name = "An agent attaches files, and gets the pictures of what others attached"
+
+[[scenario.case]]
+id = "team"
+name = "Attachments reach the ticket's team, and only them, when they can"
+about = "They wait on the device without a network, and once removed they are gone everywhere."
+
+[[scenario]]
 id = "tests"
 name = "Its own tests are quick and to be trusted"
 
@@ -368,6 +418,14 @@ name = "Its own tests are quick and to be trusted"
 id = "side-by-side"
 name = "All tests run side by side, each once and in nobody's way"
 about = "tools/test.py. A group that is missing or didn't finish counts as failed."
+
+[[scenario.case]]
+id = "only-left"
+name = "Garden's own tests build and start only what the ones that are left need"
+
+[[scenario.case]]
+id = "pictures"
+name = "A run's screenshots are put in the pull request by one command"
 
 [[scenario]]
 id = "apps"
@@ -550,11 +608,35 @@ name = "A page opens before its pictures, and each appears when it arrives"
 id = "place"
 name = "News shows within 10 seconds, and nobody loses their place or what they were writing"
 
+[[scenario]]
+id = "iphone"
+name = "The iPhone app lines up, and nothing in it jumps"
+about = "Where things are on the screen, measured in the app itself in a simulator."
+
+[[scenario.case]]
+id = "rows"
+name = "Tickets in Track have a title of two lines at most, and their dots stand in columns"
+about = "The ID is below the title, with the dots at the right of it. The last one opens the pull request."
+
+[[scenario.case]]
+id = "fold"
+name = "An app's name stays where it is when its tickets fold"
+
+[[scenario.case]]
+id = "parts"
+name = "The parts of a use case are one line of links that slides sideways"
+about = "The part that shows is marked and in sight."
+
+[[scenario.case]]
+id = "slides"
+name = "A sort or a filter leaves its line where it was slid to"
+
 # How fast and small the Mac app must be, next to apps Apple ships: `sh .garden/bench.sh garden`, on a
 # Mac with macOS 26 or newer that nobody is using, because windows open in front of everything.
 # `checks` (tools/checks) runs these; Garden leaves them be.
 
 # From `open` to a window on screen, against apps Apple ships.
+
 [[benchmark]]
 name = "launch to window"
 metric = "printed"
