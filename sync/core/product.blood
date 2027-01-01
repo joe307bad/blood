@@ -1,0 +1,36 @@
+/// The product that Sync is part of. People and files meet its name, not Sync's. A device and its
+/// server must use the same one: it is in what they say to each other.
+namespace sync.core
+
+/// `name` is what people read, and begins the headers. `id` is for files, logs and logins: lower-case
+/// letters, digits and hyphens. A product in use can't change either without losing touch with both.
+@derive(Eq, Show)
+pub struct Product { pub name: str = "Sync", pub id: str = "sync" }
+
+/// The header in which a device proves itself.
+pub fn Product.device_header(p: Product) -> str { "${p.name}-Device" }
+/// The header that says which of a person's teams a request is about.
+pub fn Product.team_header(p: Product) -> str { "${p.name}-Team" }
+/// The name in a certificate that a server made itself. It is the same everywhere: people type an
+/// address that the server can't know, and compare the fingerprint, which says which server it is.
+pub fn Product.own_name(p: Product) -> str { "${p.id}-server.internal" }
+/// Who vouches for that certificate.
+pub fn Product.authority(p: Product, server: str) -> str { "${p.name} server $server" }
+/// The file that a server without Postgres keeps everything in.
+pub fn Product.file(p: Product) -> str { "${p.id}.db" }
+/// That file's copy of one day, and whether a file is such a copy.
+pub fn Product.backup(p: Product, day: str) -> str { "${p.id}-$day.db" }
+pub fn Product.is_backup(p: Product, file: str) -> bool { file.starts_with("${p.id}-") && file.ends_with(".db") }
+
+fn names(p: Product) -> Vec<str> { [p.device_header(), p.team_header(), p.own_name(), p.authority("10.0.0.1"), p.file(), p.backup("2026-12-31")] }
+
+test "a product that says nothing is called Sync" {
+    assert names(Product {}) == ["Sync-Device", "Sync-Team", "sync-server.internal", "Sync server 10.0.0.1", "sync.db", "sync-2026-12-31.db"]
+}
+
+test "everything that people and files meet has the product's own name" {
+    let p = Product { name: "Orchard", id: "orchard" }
+    assert names(p) == ["Orchard-Device", "Orchard-Team", "orchard-server.internal", "Orchard server 10.0.0.1", "orchard.db", "orchard-2026-12-31.db"]
+    assert p.is_backup("orchard-2026-12-31.db")
+    for other in ["sync-2026-12-31.db", "orchard.db", "orchard-2026-12-31.db.new"] { assert !p.is_backup(other) }
+}

@@ -6,15 +6,17 @@ namespace sync.client
 pub struct Service { pub url: str, pub token: str, pub insecure: bool = false, pub patience: u64 = 0, pub device: str = ""
     /// The team this is about, where a person can be in several. `client` is what the database called
     /// itself when these were read: if somebody began it anew since, nothing is sent or taken in.
-    pub team: str = "", pub client: str = "" }
+    pub team: str = "", pub client: str = ""
+    /// Whose service it is. It must be the one that the service was started with.
+    pub product: sync.core.Product = sync.core.Product {} }
 
 @derive(Eq, Show)
 pub struct Report { pub sent: u64, pub shown: u64 }
 
 fn open(s: Service, method: http.Method, path: str, body: str, idle: u64) -> http.HttpStream needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { sync.local.Error } {
     let req = http.ClientRequest.new(method, "${s.url}$path").with_bearer(s.token) catch { _ => fail sync.local.Error { why: "the token can't be sent" } }
-    if s.device != "" { req = req.with_header("Garden-Device", s.device) catch { _ => fail sync.local.Error { why: "the device's secret can't be sent" } } }
-    if s.team != "" { req = req.with_header("Garden-Team", s.team) catch { _ => fail sync.local.Error { why: "the team can't be sent" } } }
+    if s.device != "" { req = req.with_header(s.product.device_header(), s.device) catch { _ => fail sync.local.Error { why: "the device's secret can't be sent" } } }
+    if s.team != "" { req = req.with_header(s.product.team_header(), s.team) catch { _ => fail sync.local.Error { why: "the team can't be sent" } } }
     if body != "" { req = req.with_json_body(body) }
     req = req.with_timeout(if s.patience > 0 { http.ClientTimeout { connect_ms: s.patience, headers_ms: s.patience, total_ms: s.patience + idle, idle_ms: idle } } else { http.ClientTimeout { total_ms: 0, idle_ms: idle } })
     let r = http.HttpStream.open(req, http.StreamConfig { allow_http: s.insecure, allow_private_ips: true, read_chunk_bytes: 262144 }) catch { e => fail sync.local.Error { why: "${s.url}: $e" } }

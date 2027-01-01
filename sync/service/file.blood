@@ -14,7 +14,7 @@ const TOO_MANY: u64 = 200000
 const KEPT_BACKUPS: u64 = 14
 
 /// `rows` says which operation holds each row now, by bucket and key.
-pub linear struct Store { priv db: bsqlite.Database, priv held: std.sys.Fs.Lock, priv folder: str, priv rows: Map<str, u64>, priv last: u64, priv backed: str, priv devices: Vec<Device> }
+pub linear struct Store { priv db: bsqlite.Database, priv held: std.sys.Fs.Lock, priv folder: str, priv product: sync.core.Product, priv rows: Map<str, u64>, priv last: u64, priv backed: str, priv devices: Vec<Device> }
 
 struct Staged { n: u64, was: u64, bucket: str, kind: str, id: str, key: str, data: Option<str> }
 
@@ -39,13 +39,13 @@ fn Store.in_one(mut s: Store, work: |mut Store| -> () from { work } fails E) nee
 }
 
 /// Opens the file in `folder`, or begins it, and fills a mirror with what clients were sent.
-pub fn open_store(folder: str, move rules: sync.core.Rules) -> (Store, sync.core.Mirror) needs { std.sys.Fs, std.sys.Clock } fails { Broken } {
+pub fn open_store(folder: str, product: sync.core.Product, move rules: sync.core.Rules) -> (Store, sync.core.Mirror) needs { std.sys.Fs, std.sys.Clock } fails { Broken } {
     std.sys.Fs.make_dir_all(folder) catch { e => fail Broken { why: "can't make $folder: $e" } }
-    let path = "$folder/garden.db"
+    let path = "$folder/${product.file()}"
     // Two servers on one file would each send what the other doesn't know of.
     let held = std.sys.Fs.try_lock_path(path) catch { e => fail Broken { why: "can't use $folder: $e" } } ?? fail Broken { why: "another server is using $folder" }
     let db = bsqlite.Database.open_rw(path) catch { e => { held.release(); fail db_said(e) } }
-    let s = Store { db, held, folder: folder.clone(), rows: Map.new(), last: 0, backed: "", devices: [] }
+    let s = Store { db, held, folder: folder.clone(), product: product.clone(), rows: Map.new(), last: 0, backed: "", devices: [] }
     try { for x in SHAPE { s.run_sql(x, [])? }; for x in TEAMS_SHAPE { s.run_sql(x, [])? }; let m = s.replay(rules)?; s.learn_devices()?; (s, m) } catch { e => { s.close(); fail e } }
 }
 pub fn Store.close(move s: Store) needs { std.sys.Fs } { let Store { db, held, .. } = s; bsqlite.Database.close(move db); held.release() }
@@ -155,15 +155,31 @@ fn Store.back_up(mut s: Store) needs { std.sys.Fs, std.sys.Clock } fails { Broke
     if s.backed == day { return }
     s.backed = day.clone()
     let into = "${s.folder}/backups"
-    let to = "$into/garden-$day.db"
+    let to = "$into/${s.product.backup(day)}"
     try {
         std.sys.Fs.make_dir_all(into)?
         if std.sys.Fs.exists(to)? { return }
-        let _ = std.sys.Fs.copy_file("${s.folder}/garden.db", "$to.new")?
+        let _ = std.sys.Fs.copy_file("${s.folder}/${s.product.file()}", "$to.new")?
         std.sys.Fs.rename("$to.new", to)?
         let names: Vec<str> = []
-        for e in std.sys.Fs.list(into)? { if e.name.starts_with("garden-") && e.name.ends_with(".db") { names.push(e.name.clone()) } }
+        for e in std.sys.Fs.list(into)? { if s.product.is_backup(e.name) { names.push(e.name.clone()) } }
         names.sort()
         for i in 0..names.len() { if i + KEPT_BACKUPS < names.len() { std.sys.Fs.remove("$into/${names[i]}")? } }
     } catch { e => fail Broken { why: "no backup today: $e" } }
+}
+
+test "the file and its daily copy have the product's name" {
+    provide { std.sys.MemFs, std.sim.SimClockStore, std.sim.SimClock } {
+        for (product, file) in [(sync.core.Product {}, "sync"), (sync.core.Product { name: "Orchard", id: "orchard" }, "orchard")] {
+            let folder = "/data-$file"
+            try {
+                let (s, _) = open_store(folder, product, sync.core.Rules.parse("bucket_definitions:\n  all:\n    data:\n      - SELECT * FROM runs\n")?)?
+                defer s.close()
+                s.back_up()?
+                assert std.sys.Fs.exists("$folder/$file.db")?
+                let kept = std.sys.Fs.list("$folder/backups")?
+                assert kept.len() == 1 && product.is_backup(kept[0].name)
+            } catch { Broken { why } => assert why == "", _ => assert false }
+        }
+    }
 }
