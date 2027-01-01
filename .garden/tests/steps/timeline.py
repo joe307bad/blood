@@ -33,12 +33,13 @@ class Links(HTMLParser):
 class Host(http.server.SimpleHTTPRequestHandler):
     """Static files as any host serves them: also a part of one, which Safari wants of a video. Beside them, for the test alone,
     the page that measures the others, and what it found."""
-    measure, said = '', None
+    measure, said, seen = '', None, []
 
     def log_message(self, *_):
         pass
 
     def do_GET(self):
+        Host.seen.append(self.path)
         part = re.match(r'bytes=(\d+)-(\d*)$', self.headers.get('Range', ''))
         at = self.translate_path(self.path)
         if self.path == '/measure':
@@ -309,8 +310,16 @@ class timeline:
 
     @keyword
     def safari_opens(self, address):
-        phone = BuiltIn().get_library_instance('screen').phone
-        subprocess.run(['xcrun', 'simctl', 'openurl', phone, address], check=True, capture_output=True, timeout=60)
+        """Until it has fetched the page: a Safari that was just installed may show its welcome first, and forget the address."""
+        phone, path = BuiltIn().get_library_instance('screen').phone, urllib.parse.urlsplit(address).path
+        for _ in range(3):
+            Host.seen = []
+            subprocess.run(['xcrun', 'simctl', 'openurl', phone, address], check=True, capture_output=True, timeout=60)
+            try:
+                return servers.until('Safari to fetch ' + address, lambda: path in Host.seen, seconds=20)
+            except AssertionError as e:
+                logger.info(str(e))
+        raise AssertionError('Safari never fetched ' + address)
 
     # What is chosen, and what isn't.
 
@@ -412,3 +421,71 @@ class timeline:
         with open(mine, 'w') as f:
             f.write('mine')
         assert 'mine.txt' in self._garden('site', 'remove', top, entry) and open(mine).read() == 'mine'
+
+    @keyword
+    def what_stops_halfway_can_be_done_again(self, folder):
+        """A file that can't be deleted stops a correction before anything of it shows, and the same again finishes it. So does
+        taking an entry down that somebody had begun to delete by hand."""
+        top, entry = self._folder(folder), self._id('card')
+        self.publish(folder, '--ticket', 'card')
+        here = os.path.join(top, 'entries', entry)
+        was = {f: open(os.path.join(top, f), 'rb').read() for f in every_file(top)}
+        _, code = self.draft(folder, '--ticket', 'card', '--leave-out', 'picture-2', '--about', 'Corrected.')
+        secret = os.path.join(here, 'picture-2.png')
+        subprocess.run(['chflags', 'uchg', secret], check=True)
+        try:
+            said = self._garden('site', 'publish', code, ok=False)
+        finally:
+            subprocess.run(['chflags', 'nouchg', secret], check=True)
+        assert "picture-2.png: can't be taken away" in said, said
+        assert {f: open(os.path.join(top, f), 'rb').read() for f in every_file(top)} == was, every_file(top)
+        self._garden('site', 'publish', code)
+        assert not os.path.exists(secret) and 'Corrected.' in self._page(folder, entry) and not [f for f in every_file(top) if f.endswith('.new')]
+        os.remove(os.path.join(here, 'index.html')), os.remove(os.path.join(here, 'picture-1.png'))
+        self._garden('site', 'remove', top, entry)
+        assert not os.path.exists(here) and entry not in open(os.path.join(top, 'index.html')).read()
+
+    @keyword
+    def a_video_that_is_missing_can_be_left_out(self, folder):
+        """Its file is gone from this Mac, and no server has it. The draft says which it is, and does without it."""
+        kept = os.path.join(self.work, 'data', 'files')
+        film = next(f for f in os.listdir(kept) if f.endswith('.mov'))
+        os.rename(os.path.join(kept, film), os.path.join(self.work, film))
+        try:
+            said = self._garden('site', 'draft', self._folder(folder), '--ticket', 'card', ok=False)
+            assert "video-1: isn't on this machine" in said and '--leave-out video-1' in said, said
+            self.draft(folder, '--ticket', 'card', '--leave-out', 'video-1.mp4')
+        finally:
+            os.rename(os.path.join(self.work, film), os.path.join(kept, film))
+
+    @keyword
+    def two_versions_never_share_an_address(self, folder):
+        said = self._garden('site', 'draft', self._folder(folder), '--release', '1.2-0', '--app', 'shop', ok=False)
+        assert 'would have the address of 1.2.0' in said, said
+        notes = os.path.join(self.work, 'better.md')
+        with open(notes, 'w') as f:
+            f.write('“Übersicht”: a better text.\n')
+        # A file can correct a ticket's text as well, and the database may be named without its folder.
+        self.env, had = dict(self.env, GARDEN_DB=os.path.relpath(self.env['GARDEN_DB'], self.shop)), self.env
+        try:
+            self.publish(folder, '--ticket', 'card', '--notes', notes)
+        finally:
+            self.env = had
+        page = self._page(folder, self._id('card'))
+        assert '<p>“Übersicht”: a better text.</p>' in page and 'contactless' not in page, page
+
+    @keyword
+    def drafts_go_when_somebody_signs_out(self, folder):
+        """They hold a team's pictures and texts. In a copy of the data, as the other tests need it; the site itself stays."""
+        data, copy = os.path.join(self.work, 'data'), os.path.join(self.work, 'signed-out')
+        shutil.copytree(data, copy)
+        self.env, had = dict(self.env, GARDEN_DB=os.path.join(copy, 'garden.db')), self.env
+        try:
+            self.draft(folder, '--ticket', 'shelf')
+            drafts = os.path.join(copy, 'garden.db.site-drafts')
+            assert [f for f in every_file(drafts) if f.endswith('.png')], every_file(drafts)
+            self._garden('logout', '--anyway')
+            assert every_file(drafts) == [], every_file(drafts)
+        finally:
+            self.env = had
+        assert os.path.exists(os.path.join(self._folder(folder), 'index.html'))

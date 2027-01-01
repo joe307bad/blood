@@ -20,7 +20,7 @@ pub struct Download { pub name: str, pub address: str }
 @derive(Eq, Show, std.Json)
 pub struct Entry {
     pub id: str, pub kind: str = "result", pub app: str = "", pub title: str, pub about: str = "", pub posted: str = "", pub corrected: str = ""
-    pub commit: str = "", pub tests: Vec<Shown> = [], pub unseen: u64 = 0, pub left_out: Vec<str> = [], pub downloads: Vec<Download> = []
+    pub commit: str = "", pub tests: Vec<Shown> = [], pub unseen: u64 = 0, pub left_out: Vec<str> = [], pub version: str = "", pub downloads: Vec<Download> = []
 }
 pub fn Entry.media(e: Entry) -> Vec<Media> {
     let out: Vec<Media> = []
@@ -28,6 +28,7 @@ pub fn Entry.media(e: Entry) -> Vec<Media> {
     for t in e.tests { for m in t.media { if !among(names, m.file) { names.push(m.file.clone()); out.push(m.clone()) } } }
     out
 }
+pub fn Entry.files(e: Entry) -> Vec<str> { let out: Vec<str> = []; for m in e.media() { out.push(m.file.clone()) }; out }
 /// Whether an entry from a file can be used: its names go into paths and addresses.
 pub fn Entry.check(e: Entry) fails { Invalid } {
     if !is_id(e.id) { fail bad(e.id, "can't be an entry's id: use lower-case letters, digits and hyphens") }
@@ -59,8 +60,10 @@ pub fn release_id(app: str, version: str) -> str {
 }
 
 /// What a ticket's results show, with every picture and video under the name it gets, and the file it is now. Those that are
-/// the same are there once. A name's number stays when others are left out. Fails if no test has a result at its commit.
+/// the same are there once. A name's number stays when others are left out. Fails if no test has a result at its commit, and
+/// for a ticket without use cases: a criterion's number alone is every ticket's, so its tests could be another's.
 pub fn result_of(t: Ticket, app: str, tests: Vec<Test>) -> (Entry, Vec<(str, File)>) fails { Invalid } {
+    if t.cases.is_empty() { fail bad(t.id, "names no use cases, so nobody can tell which tests are its own: an agent adds them with `save_ticket`") }
     let head = head_of(t, tests)
     let e = Entry { id: t.id.clone(), app: app.clone(), title: t.name.clone(), about: t.plan.users_see.clone(), commit: head.clone() }
     let files: Vec<(str, File)> = []
@@ -89,16 +92,17 @@ pub fn result_of(t: Ticket, app: str, tests: Vec<Test>) -> (Entry, Vec<(str, Fil
         }
         e.tests.push(s)
     }
-    if t.cases.is_empty() || e.tests.is_empty() { fail bad(t.id, "has no results at its commit${if head == "" { "" } else { ", ${short(head)}" }}: there is nothing to publish") }
+    if e.tests.is_empty() { fail bad(t.id, "has no results at its commit${if head == "" { "" } else { ", ${short(head)}" }}: there is nothing to publish") }
     (e, files)
 }
 
-/// The same without some pictures and videos, each named with what follows the dot or without. Fails for one it doesn't have.
+/// The same without some pictures and videos, each named with what follows the dot or without: that is another once a video
+/// was converted. Fails for one it doesn't have.
 pub fn Entry.without(e: Entry, names: Vec<str>) -> Entry fails { Invalid } {
     let out = e.clone()
     for n in names {
         let found: str = ""
-        for m in e.media() { if m.file == n || stem(m.file) == n { found = m.file.clone() } }
+        for m in e.media() { if stem(m.file) == stem(n) { found = m.file.clone() } }
         if found == "" { fail bad(n, "isn't a picture or a video of this entry") }
         for i in 0..out.tests.len() { let kept: Vec<Media> = []; for m in out.tests[i].media { if m.file != found { kept.push(m.clone()) } }; out.tests[i].media = kept }
         if !among(out.left_out, stem(found)) { out.left_out.push(stem(found)) }
@@ -137,6 +141,15 @@ fn between(text: str, mark: str) -> Option<(str, str)> {
     if end == 0 { return .None }
     .Some((rest[..end].clone(), rest[end + mark.len()..].clone()))
 }
+/// Where the bracket that opens at `from` is closed, past any others within it, or 0.
+fn closed(text: str, from: u64, open: u8, close: u8) -> u64 {
+    let deep: u64 = 0
+    for i in from..text.len() {
+        let b = text.byte(i)
+        if b == open { deep += 1 } else if b == close { deep -= 1; if deep == 0 { return i } }
+    }
+    0
+}
 /// `code`, **bold** and [links](https://…) in a line; all else is text. A link that isn't https stays as it was written.
 fn inline(text: str) -> str {
     let out: str = ""
@@ -147,15 +160,17 @@ fn inline(text: str) -> str {
         if between(rest, "`") is .Some(p) { made = "<code>${escaped(p.0)}</code>"; rest = p.1.clone() }
         else if between(rest, "**") is .Some(p) { made = "<strong>${inline(p.0)}</strong>"; rest = p.1.clone() }
         else if rest.starts_with("[") {
-            let close = rest.find("](") ?? 0
-            let end = if close == 0 { 0 } else { close + (rest[close..].find(")") ?? 0) }
+            let close = closed(rest, 0, 91, 93)
+            let end = if close > 1 && close + 1 < rest.len() && rest.byte(close + 1) == 40 { closed(rest, close + 1, 40, 41) } else { 0 }
             let (words, to): (str, str) = if end > close + 2 { (rest[1..close].clone(), rest[close + 2..end].clone()) } else { ("", "") }
             if is_web(to) { made = "<a href=\"${escaped(to)}\">${escaped(words)}</a>"; rest = rest[end + 1..].clone() }
         }
         if made != "" { out.push(escaped(plain)); plain = ""; out.push(made); continue }
         // Up to the next mark, which can't be this very one.
+        let one: u64 = 1
+        while one < rest.len() && rest.byte(one) >= 128 && rest.byte(one) < 192 { one += 1 }
         let next = rest.len()
-        for mark in ["`", "**", "["] { let i = (rest[1..].find(mark) ?? rest.len()) + 1; if i < next { next = i } }
+        for mark in ["`", "**", "["] { let i = one + (rest[one..].find(mark) ?? rest.len()); if i < next { next = i } }
         plain.push(rest[..next])
         rest = rest[next..].clone()
     }
@@ -185,7 +200,7 @@ pub fn html_of(text: str) -> str {
         if l == "" { continue }
         if fence { code = true; kept = ""; continue }
         if heading { let h = std.num.min(level + 2, 6); out.push("<h$h>${inline(l[level..].trim())}</h$h>\n"); continue }
-        if kind != "" { if list == "" { list = kind.clone(); out.push("<$list>\n") }; now = [item]; continue }
+        if kind != "" { if list == "" { list = kind.clone(); let first: str = ""; while kind == "ol" && first.len() < l.len() && l.byte(first.len()) >= 48 && l.byte(first.len()) <= 57 { first = l[..first.len() + 1].clone() }; out.push(if first == "1" || first == "" { "<$list>\n" } else { "<$list start=\"${escaped(first)}\">\n" }) }; now = [item]; continue }
         now.push(l.clone())
     }
     if code { out.push("<pre><code>${escaped(kept)}</code></pre>\n") }
@@ -336,7 +351,11 @@ test "a result has each picture once, under a name of its own, and nothing about
     assert less.media().len() == 2 && less.left_out == ["picture-1", "video-2"] && less.tests[1].media[0].file == "picture-2.jpg"
     assert (match try e.without(["picture-9"]) { .Ok(_) => "", .Err(x) => x.at.clone() }) == "picture-9"
     t.cases = []
+    assert (match try result_of(t, "Shop", []) { .Ok(_) => "", .Err(x) => x.why.clone() }).contains("names no use cases")
+    t.cases = ["shop/buy/pay"]
     assert (match try result_of(t, "Shop", []) { .Ok(_) => "", .Err(x) => x.why.clone() }).contains("nothing to publish")
+    // By the name it has in a draft, where it was converted.
+    assert e.without(["video-1.mp4"])?.left_out == ["video-1"]
 }
 
 test "text from a ticket can't become anything but text" {
@@ -344,6 +363,11 @@ test "text from a ticket can't become anything but text" {
     assert html_of("[a](javascript:x) [b](https://e.org/?a=1&b=2)") == "<p>[a](javascript:x) <a href=\"https://e.org/?a=1&amp;b=2\">b</a></p>\n"
     assert html_of("# One\n\n- a\n  goes on\n- **b** `c`\n\n1. x\n\nThen") == "<h3>One</h3>\n<ul>\n<li>a goes on</li>\n<li><strong>b</strong> <code>c</code></li>\n</ul>\n<ol>\n<li>x</li>\n</ol>\n<p>Then</p>\n"
     assert html_of("```\n<a>\n  b\n```") == "<pre><code>&lt;a&gt;\n  b\n</code></pre>\n" && html_of("`open ** [") == "<p>`open ** [</p>\n" && html_of("") == ""
+    // Letters of more than one byte, wherever a mark may begin.
+    assert html_of("“Pay” é") == "<p>“Pay” é</p>\n" && html_of("- Über `a`… **b**é [ü](https://e.org)é") == "<ul>\n<li>Über <code>a</code>… <strong>b</strong>é <a href=\"https://e.org\">ü</a>é</li>\n</ul>\n"
+    assert html_of("[x] see [the docs](https://e.org/d)") == "<p>[x] see <a href=\"https://e.org/d\">the docs</a></p>\n"
+    assert html_of("([a](https://e.org/O_(c)))") == "<p>(<a href=\"https://e.org/O_(c)\">a</a>)</p>\n" && html_of("[a] [b](") == "<p>[a] [b](</p>\n"
+    assert html_of("1. a\n\n```\nx\n```\n\n2. b.c") == "<ol>\n<li>a</li>\n</ol>\n<pre><code>x\n</code></pre>\n<ol start=\"2\">\n<li>b.c</li>\n</ol>\n"
 }
 
 test "the newest entry is first, and an entry that leads out of its folder is refused" {

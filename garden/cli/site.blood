@@ -4,7 +4,7 @@
 namespace garden.cli
 
 const SITE_USAGE: str = """
-usage: garden site draft FOLDER --ticket ID [--title TEXT] [--about TEXT] [--leave-out PICTURE]...
+usage: garden site draft FOLDER --ticket ID [--title TEXT] [--about TEXT | --notes FILE] [--leave-out PICTURE]...
        garden site draft FOLDER --release VERSION --app APP --notes FILE [--download NAME=ADDRESS]... [--title TEXT]
                                           shows what would be public, and publishes nothing
        garden site publish CODE           puts exactly that draft into its folder
@@ -73,8 +73,7 @@ fn drop_entry_files(folder: str, e: garden.core.Entry, keep: Vec<str>) needs { s
     for m in e.media() { let at = "$folder/entries/${e.id}/${m.file}"; if !garden.core.among(keep, m.file) && there(at) { std.sys.Fs.remove(at) catch { x => fail wrong(at, "can't be taken away: $x") } } }
 }
 
-/// Where drafts are: never in the site's own folder, which may be uploaded as it is.
-fn drafts_folder(argv: Vec<str>) -> str needs { std.sys.Env } { "${std.path.parent(book_path(argv)) ?? "."}/site-drafts" }
+fn drafts_folder(argv: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs } { garden.team.site_drafts(forward(whole(book_path(argv)))) }
 
 /// A draft's code comes from all that is in it, so `publish` puts out what was shown or nothing.
 fn draft_code(d: Draft, at: str) -> str needs { std.sys.Fs } fails { garden.core.Invalid } {
@@ -103,34 +102,25 @@ fn take_in(from: str, to: str, name: str) -> (str, str) needs { std.sys.Fs, std.
         if r.code == 0 { return (film, "") }
         std.sys.Fs.remove("$to/$film") ?? ()
         let _ = std.sys.Fs.copy_file(from, "$to/$name") catch { e => fail wrong(from, "can't be copied: $e") }
-        return (name.clone(), if r.code == -1 { "ffmpeg isn't installed, so videos are as they were recorded, which some browsers can't play" } else { "ffmpeg couldn't read $name, so it is as it was recorded" })
+        return (name.clone(), "${if r.code == -1 { "ffmpeg isn't installed, so videos are as they were recorded" } else { "ffmpeg couldn't read $name, so it is as it was recorded" }}: some browsers can't play them, and what the recorder noted in the file, such as a name, a device or a place, is public too")
     }
     let _ = std.sys.Fs.copy_file(from, "$to/$name") catch { e => fail wrong(from, "can't be copied: $e") }
     (name.clone(), "")
 }
 
-/// What is to be taken from Garden: the entry, and for each name the file it is here.
-fn from_ticket(argv: Vec<str>, id: str) -> (garden.core.Entry, Vec<(str, str)>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
-    let book = open(argv)?
-    defer book.close()
+/// What is to be taken from Garden: the entry, and for each name the file it is there.
+fn from_ticket(mut book: garden.records.Book, id: str) -> (garden.core.Entry, Vec<(str, garden.core.File)>) needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
     let g = book.board() catch { e => fail sorry(e) }
     let t = g.tickets[g.ticket(id) ?? fail wrong(id, "there is no such ticket")]
     let a = g.apps[g.app(t.app) ?? fail wrong(id, "has no application")]
-    let (e, files) = garden.core.result_of(t, a.name, garden.core.own_tests(t, book.known_tests() catch { x => fail sorry(x) }, book.recordings() catch { x => fail sorry(x) }))?
-    let out: Vec<(str, str)> = []
-    for (name, f) in files { out.push((name.clone(), garden.team.fetch_file(mut book, book_path(argv), f) catch { x => fail wrong(f.name, "isn't on this machine, and can't be fetched: ${x.why}") })) }
-    (e, out)
+    garden.core.result_of(t, a.name, garden.core.own_tests(t, book.known_tests() catch { x => fail sorry(x) }, book.recordings() catch { x => fail sorry(x) }))?
 }
-fn from_release(argv: Vec<str>, version: str) -> garden.core.Entry needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
+fn from_release(argv: Vec<str>, mut book: garden.records.Book, version: str) -> garden.core.Entry needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
     let app = option(argv, "--app", "")
     if app == "" { fail wrong("--app", "says which application the release is of") }
-    let book = open(argv)?
-    defer book.close()
     let g = book.board() catch { e => fail sorry(e) }
     let a = g.apps[g.app(app) ?? fail wrong(app, "there is no such application")]
-    let notes = option(argv, "--notes", "")
-    let text = if notes == "" { option(argv, "--about", "") } else { std.sys.Fs.read_text(notes) catch { _ => fail wrong(notes, "can't be read") } }
-    let e = garden.core.Entry { id: garden.core.release_id(a.id, version), kind: "release", app: a.name.clone(), title: "${a.name} $version", about: text }
+    let e = garden.core.Entry { id: garden.core.release_id(a.id, version), kind: "release", app: a.name.clone(), title: "${a.name} $version", version: version.clone() }
     for d in options(argv, "--download") {
         let at = d.find("=") ?? fail wrong(d, "give a download as NAME=ADDRESS")
         e.downloads.push(garden.core.Download { name: d[..at].trim().clone(), address: d[at + 1..].trim().clone() })
@@ -142,13 +132,26 @@ fn draft(argv: Vec<str>, folder: str) -> str needs { std.sys.Env, std.sys.Fs, st
     let (ticket, version) = (option(argv, "--ticket", ""), option(argv, "--release", ""))
     if (ticket == "") == (version == "") { fail wrong("garden site draft", "give either --ticket ID or --release VERSION") }
     let site = site_or_new(folder, option(argv, "--name", ""))?
-    let (e, files): (garden.core.Entry, Vec<(str, str)>) = if ticket != "" { from_ticket(argv, ticket)? } else { (from_release(argv, version)?, []) }
+    let (title, file, out) = (option(argv, "--title", ""), option(argv, "--notes", ""), options(argv, "--leave-out"))
+    let about = option(argv, "--about", "")
+    if file != "" {
+        if about != "" { fail wrong("garden site draft", "give either --about TEXT or --notes FILE") }
+        about = std.sys.Fs.read_text(file) catch { _ => fail wrong(file, "can't be read") }
+        if about.trim() == "" { fail wrong(file, "is empty") }
+    }
+    let notes: Vec<str> = []
+    let book = open(argv)?
+    defer book.close()
+    // The newest results may be from another machine.
+    let trouble = try { garden.team.meet(mut book, 10000, 0)?.trouble } catch { garden.records.Error { why } => why }
+    if trouble != "" { notes.push("the team's server didn't answer ($trouble), so this is what this machine knew before; newer results may be missing") }
+    let (e, files): (garden.core.Entry, Vec<(str, garden.core.File)>) = if ticket != "" { from_ticket(mut book, ticket)? } else { (from_release(argv, mut book, version)?, []) }
     let before = entry_at(folder, e.id)?
-    let (title, about, out) = (option(argv, "--title", ""), option(argv, "--about", ""), options(argv, "--leave-out"))
     if before is .Some(b) {
         if b.kind != e.kind { fail wrong(e.id, "is a ${b.kind} on the site already") }
+        if b.version != "" && b.version != e.version { fail wrong(e.version, "would have the address of ${b.version}, which is on the site already, at entries/${e.id}/: give it a version that differs in more than its signs") }
         e.title = b.title.clone()
-        if about == "" && option(argv, "--notes", "") == "" { e.about = b.about.clone() }
+        e.about = b.about.clone()
         if e.kind == "release" && e.downloads.is_empty() { e.downloads = b.downloads.clone() }
         // New results number their pictures anew, so nobody can tell for them which one was meant.
         if !b.left_out.is_empty() && out.is_empty() { fail wrong(e.id, "left out ${garden.core.joined(b.left_out, ", ")} when it was published. Say again what to leave out, or `--leave-out none`; look at the pictures first if its tests ran again since") }
@@ -163,10 +166,10 @@ fn draft(argv: Vec<str>, folder: str) -> str needs { std.sys.Env, std.sys.Fs, st
     defer { std.sys.Fs.remove_tree(making) ?? () }
     let inside = "$making/entries/${e.id}"
     make_folder(inside)?
-    let notes: Vec<str> = []
     for m in e.media() {
-        for (name, path) in files {
+        for (name, f) in files {
             if name != m.file { continue }
+            let path = garden.team.fetch_file(mut book, book_path(argv), f) catch { x => fail wrong(garden.core.stem(name), "isn't on this machine, and can't be fetched: ${x.why}. Draft it again with --leave-out ${garden.core.stem(name)} to do without it") }
             let (now_, why) = take_in(path, inside, name)?
             if why != "" && !garden.core.among(notes, why) { notes.push(why) }
             for i in 0..e.tests.len() { for j in 0..e.tests[i].media.len() { if e.tests[i].media[j].file == name { e.tests[i].media[j].file = now_.clone() } } }
@@ -235,18 +238,24 @@ fn publish(argv: Vec<str>, code: str) -> str needs { std.sys.Env, std.sys.Fs, st
     let _ = entries_in(folder)?
     let e = dated(d.entry, before, now())
     let to = "$folder/entries/${e.id}"
+    // First what makes the folder a site, so that one that stops halfway can be done again.
+    make_folder(folder)?
+    put("$folder/site.json", "${std.json.encode(site)}\n")?
     make_folder(to)?
+    // Everything is copied before anything that is there changes.
     let names: Vec<str> = []
-    for m in e.media() {
-        names.push(m.file.clone())
-        let _ = std.sys.Fs.copy_file("$at/entries/${e.id}/${m.file}", "$to/${m.file}.new") catch { x => fail wrong(m.file, "can't be copied: $x") }
-        std.sys.Fs.rename("$to/${m.file}.new", "$to/${m.file}") catch { x => fail wrong(m.file, "can't be put in its place: $x") }
-    }
-    write_entry(folder, site, e)?
+    for m in e.media() { names.push(m.file.clone()) }
+    defer { for x in std.sys.Fs.list(to) ?? [] { if x.name.ends_with(".new") && garden.core.among(d.entry.files(), x.name[..x.name.len() - 4]) { std.sys.Fs.remove("$to/${x.name}") ?? () } } }
+    for n in names { let _ = std.sys.Fs.copy_file("$at/entries/${e.id}/$n", "$to/$n.new") catch { x => fail wrong(n, "can't be copied, and the site is as it was: $x") } }
+    // What was left out goes while the entry still names it: if that fails, doing it again finds it.
     if before is .Some(b) { drop_entry_files(folder, b, names)? }
+    for n in names { std.sys.Fs.rename("$to/$n.new", "$to/$n") catch { x => fail wrong(n, "can't be put in its place: $x") } }
+    write_entry(folder, site, e)?
+    let others: Vec<str> = []
+    for x in std.sys.Fs.list(to) ?? [] { if x.name != "index.html" && x.name != "entry.json" && !garden.core.among(names, x.name) { others.push(x.name.clone()) } }
     write_pages(folder, site)?
     std.sys.Fs.remove_tree(at) ?? ()
-    "Published in $folder/entries/${e.id}/index.html, and in the timeline, $folder/index.html.\nIt is only in that folder: it is online once you copy the folder to a web server."
+    "Published in $folder/entries/${e.id}/index.html, and in the timeline, $folder/index.html.${if others.is_empty() { "" } else { "\nAlso in the entry's folder, and public with it, though the entry doesn't show it: ${garden.core.joined(others, ", ")}." }}\nIt is only in that folder: it is online once you copy the folder to a web server."
 }
 
 fn take_down(folder: str, id: str) -> str needs { std.sys.Fs } fails { garden.core.Invalid } {
@@ -256,7 +265,7 @@ fn take_down(folder: str, id: str) -> str needs { std.sys.Fs } fails { garden.co
     let e = entry_at(folder, id)? ?? fail wrong(id, "there is no such entry: `garden site list $folder` has them all")
     let at = "$folder/entries/$id"
     drop_entry_files(folder, e, [])?
-    for x in ["index.html", "entry.json"] { std.sys.Fs.remove("$at/$x") catch { y => fail wrong("$at/$x", "can't be taken away: $y") } }
+    for x in ["index.html", "entry.json"] { if there("$at/$x") { std.sys.Fs.remove("$at/$x") catch { y => fail wrong("$at/$x", "can't be taken away: $y") } } }
     // What somebody else put there stays, and is named.
     let left: Vec<str> = []
     for x in std.sys.Fs.list(at) ?? [] { left.push(x.name.clone()) }

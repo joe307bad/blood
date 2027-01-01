@@ -18,6 +18,7 @@ A ticket's results become an entry, with its name, commit, tests, screenshots an
     ${said}=    A Result Becomes An Entry    one    ${COMMIT}
     A Failed Test Says So    one
     A Ticket Without Results Is Refused    one
+    A Video That Is Missing Can Be Left Out    one-less
     ${at}=    Serve    one
     Picture In Chrome    ${at}/index.html    site-result-timeline    1100    900
     ${entry}=    Newest Of    one    card
@@ -29,6 +30,7 @@ A release is on the same timeline, with its version, notes and downloads
     A Release Becomes An Entry    two
     ${at}=    Serve    two
     The Timeline Is    ${at}    The Shop 1.2.0    People can pay by card
+    Two Versions Never Share An Address    two
     Picture In Chrome    ${at}/entries/shop-1-2-0/    site-release    1100    700
 
 The newest entry is first, and each has an address of its own
@@ -66,6 +68,7 @@ Nothing is published by itself, and somebody sees first what will be public
     ${said}=    A Draft Publishes Nothing    five
     Only What Was Chosen Is There    five
     Another Folder Is Left Alone
+    Drafts Go When Somebody Signs Out    five
     Picture Of    What somebody sees before anything is public    site-draft    garden site draft FOLDER --ticket card    ${{$said.replace($WORK, '~')}}
 
 An entry is corrected at its address, or taken down with its pictures and videos
@@ -79,6 +82,7 @@ An entry is corrected at its address, or taken down with its pictures and videos
     ${gone}=    An Entry Is Taken Down    six    ${at}
     The Timeline Is    ${at}    See what is on the shelf
     What Somebody Put There Stays    six
+    What Stops Halfway Can Be Done Again    seven
     Picture Of    Correcting an entry, and taking it down    site-correct    The draft of a correction    ${{$corrected.replace($WORK, '~')}}    Taking it down    ${{$gone.replace($WORK, '~')}}
 
 *** Keywords ***
