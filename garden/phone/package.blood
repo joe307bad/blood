@@ -3,10 +3,11 @@ Package {
     name: "garden.phone"
     src: "."
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
-    ffi: Ffi { symbols: ["garden_*"] }
+    ffi: Ffi { symbols: ["garden_*", "objc_*", "dlopen", "getpid", "alloc", "init", "count", "objectAtIndex:", "arrayWithObject:", "stringWithUTF8String:", "UTF8String", "fileURLWithPath:", "dictionary", "string", "duration", "initWithURL:options:", "initWithCGImage:options:", "performRequests:error:", "results", "topCandidates:", "boundingBox", "setRecognitionLevel:", "setUsesLanguageCorrection:", "URLAssetWithURL:options:", "assetImageGeneratorWithAsset:", "setAppliesPreferredTrackTransform:", "setRequestedTimeToleranceBefore:", "setRequestedTimeToleranceAfter:", "copyCGImageAtTime:actualTime:error:", "CFRelease", "CFEqual", "CGImageGetDataProvider", "CGDataProviderCopyData", "release"] }
     deps: [
         Dep { name: "garden.app" }
         Dep { name: "garden.core" }
+        Dep { name: "garden.eyes", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "garden.records", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "garden.team", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "plasma", source: .Git { url: "https://github.com/joe307bad/plasma.git", rev: "160a797a31cc913e4e7ad8422bfece2c0c2da650", path: "core" } }

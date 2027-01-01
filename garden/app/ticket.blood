@@ -263,6 +263,7 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
         for f in t.plan.mockups { if f.address != "" { items.push(.Rich { words: [plasma.Words { text: if f.about == "" { f.address.clone() } else { f.about.clone() }, link: if garden.core.is_link(f.address) || f.address.starts_with("https://") { f.address.clone() } else { "" } }], style: .Body, color: .Label }) } else { items.push(.Picture { file: kept(m, f), spoken: .Says { text: if f.about == "" { "A mockup" } else { f.about.clone() } } }) } }
         s.body.push(.Group { title: "Mockups", items })
     }
+    if !m.editing { if to_promote(m, t.id) is .Some((_, shows)) { if shows { s.body.push(.Group { title: "Share", items: [promote_link(t.id)] }) } } }
     // What is seldom looked for, small and last.
     let small: Vec<str> = []
     if t.branch != "" { small.push("Branch ${t.branch}") }

@@ -85,6 +85,7 @@ pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { st
     m.show_saving()
     if b.team()? is .Some(j) { m.team = garden.app.Team { hub: j.team.host(), waiting: b.waiting()?, synced: j.synced.clone(), trouble: j.trouble.clone(), team: j.team.holder().team ?? (if j.team.holder().sub is .Some(_) { "Your own team" } else { "" }), who: if b.login()? is .Some(_) { j.team.holder().preferred_username ?? "" } else { "" } } }
     m.orgs = b.orgs()?
+    m.posts = posts_here(db)
     m.place = b.place()?
     if m.orgs.team_name(m.place) != "" { m.team.team = m.orgs.team_name(m.place); m.team.org = m.orgs.org_name(m.place) }
     if b.signing_in()? is .Some(l) { m.team.page = l.page.clone() }
@@ -227,9 +228,12 @@ fn act_now(path: str, kind: u32, what: str, about: Named) -> Done needs { std.sy
 // an iPhone has half a megabyte of it. `.None` goes on to ask the server.
 
 fn do_it(mut b: garden.records.Book, path: str, kind: u32, what: str, about: Named) -> Done needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
+    let news = if kind == garden.app.TICK && what.starts_with("settings/posts") && kept_posts(path) is .Some(_) { try { look_at_posts(path, 4000)? } catch { _ => false } } else { false }
     if begins(mut b, path, kind, what)? is .Some(x) { return x }
     if ends_sign_in(mut b, path, kind, about)? is .Some(x) { return x }
-    ask_server(mut b, path, kind, what)?
+    let done = ask_server(mut b, path, kind, what)?
+    if news { done.changed = true }
+    done
 }
 
 fn begins(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {

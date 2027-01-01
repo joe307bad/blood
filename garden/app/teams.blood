@@ -58,14 +58,15 @@ fn team_pages(m: Model) -> Vec<str> {
 /// What the button with this number does, on the page that is showing, as text for `garden.team.act`.
 /// 0 is the page's first, for tests, which can press only that.
 pub fn Model.deed(m: Model, arg: u64) -> str {
-    if m.view != SETTINGS || m.settings != TEAMS_PAGE { return "" }
+    if m.view != SETTINGS || m.settings != TEAMS_PAGE && m.settings != POSTS_PAGE { return "" }
     let s = plasma.Screen.new(NAME, plasma.Primary.none())
-    for d in teams_page(m, mut s).deeds { if arg == 0 || mark_of(d.key()) == arg { return d.key() } }
+    let all = if m.settings == POSTS_PAGE { posts_page(m, mut s) } else { teams_page(m, mut s) }
+    for d in all.deeds { if arg == 0 || mark_of(d.key()) == arg { return d.key() } }
     ""
 }
 /// Whether something can be typed on the page that is showing. It isn't drawn again meanwhile.
 pub fn Model.teams_form(m: Model) -> bool {
-    m.view == SETTINGS && m.settings == TEAMS_PAGE && ["/new", "/name", "/invite"].any(|x: str| -> bool { m.sub.ends_with(x) })
+    m.posts_form() || m.view == SETTINGS && m.settings == TEAMS_PAGE && ["/new", "/name", "/invite"].any(|x: str| -> bool { m.sub.ends_with(x) })
 }
 
 fn teams_title(m: Model) -> str {

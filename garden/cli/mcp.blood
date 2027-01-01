@@ -48,6 +48,7 @@ fn tool(name: str, title: str, about: str, properties: str, required: str) -> mc
     mcp.Tool.new(name.clone(), about.clone(), schema).with_title(title.clone())
 }
 
+fn every_tool() -> Vec<mcp.Tool> fails { mcp.Error } { let all = tools()?; all.append_move(post_tools()?); all }
 fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
     [
         tool("status", "How everything stands", "Every application with its use cases and how their tests last went, every ticket with how many gates it has passed, and every machine's queue.", "", "")?
@@ -294,7 +295,7 @@ fn answer(argv: Vec<str>, mut given: Vec<Given>, call: mcp.Tool.Call, me: Begun)
     if ask_for != "" { return ask_for }
     // What somebody has just written in a plan's file counts before anything else is done.
     if call.name == "show_ticket" || call.name == "save_ticket" { let _ = try plans_once(argv, here()) }
-    if read(argv, call)? is .Some(said) { return said }
+    if read(argv, call)? is .Some(said) { return if call.name == "status" { "$said${asked_to_review(argv)}" } else { said } }
     let said = match call.name {
         "save_app" | "save_scenario" | "save_ticket" | "rename" | "remove" => change(argv, call)?
         "sync_app" => sync_app(argv, call.decode<Sync>()?)?
@@ -1154,7 +1155,7 @@ fn join_from_env(argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio,
     }
 }
 
-fn serve(argv: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+fn serve(argv: Vec<str>) -> u8 needs { garden.team.Lens, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     join_from_env(argv)
     // People at a terminal see the link here; an agent gets it as the answer of its first tool.
     let ask_for = gate(argv, 0)
@@ -1172,12 +1173,12 @@ fn serve(argv: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, s
     let code = try {
         let config = mcp.Session.Config.new("garden", garden.app.VERSION.clone())
         config.instructions = .Some(HOW.clone())
-        let session = mcp.Session.new(config, mcp.Catalog.new(tools: tools()?)?)?
+        let session = mcp.Session.new(config, mcp.Catalog.new(tools: every_tool()?)?)?
         let runner = mcp.stdio.Runner.new()
         while runner.next(mut session)? is .Some(event) {
             match move event {
                 .CallTool(call) => {
-                    let out = try { if call.name == "show_attachment" { show_attachment(argv, call.decode<ShowAttachment>()?)? } else { mcp.Tool.Result.text("${answer(argv, mut given, call, me)?}${if me.replaced() { "\nGarden was updated since this session began, and the session still runs the older one: tell the person to $RECONNECT." } else { "" }}") } } catch {
+                    let out = try { if is_about_posts(call.name) { let ask_for = gate(argv, 20); if ask_for != "" { mcp.Tool.Result.text(ask_for) } else { posts_call(argv, call)? } } else if call.name == "show_attachment" { show_attachment(argv, call.decode<ShowAttachment>()?)? } else { mcp.Tool.Result.text("${answer(argv, mut given, call, me)?}${if me.replaced() { "\nGarden was updated since this session began, and the session still runs the older one: tell the person to $RECONNECT." } else { "" }}") } } catch {
                         garden.core.Invalid { at, why } => mcp.Tool.Result.error("$at: $why")
                         std.json.Bad { at, field, expected, .. } => mcp.Tool.Result.error("the arguments don't fit: expected $expected${if field is .Some(f) { " for `$f`" } else { "" }} at byte $at")
                     }
