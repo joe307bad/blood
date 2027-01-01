@@ -186,6 +186,17 @@ fn writing(m: Model, i: u64, plan: bool, mut body: Vec<plasma.View>) {
     body.push(.Group { title, items })
 }
 
+/// When a ticket was added and last became green, and how many use cases it has.
+fn history(m: Model, t: garden.core.Ticket, good: bool) -> str {
+    let out: Vec<str> = []
+    let (added, green) = (ago(m.now, t.created), if good { ago(m.now, t.green) } else { "" })
+    if added != "" { out.push("added $added ago") }
+    if green != "" { out.push("green for $green") }
+    out.push(count(t.cases.len(), "use case", "use cases"))
+    let all = garden.core.joined(out, "  ·  ")
+    "${all[..1].upper()}${all[1..]}"
+}
+
 fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     let t = m.board.tickets[i]
     let all = standing_of(m, i)
@@ -202,6 +213,8 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     let top: Vec<plasma.View> = [.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if good { "Through every gate" } else { "Not through every gate" } } }, .Rich { words: first, style: .Body, color: .Label }] }]
     // Not while somebody writes: on an iPhone the editor and its buttons need the room.
     if !m.editing {
+        // What its line in Track has no room for on an iPhone.
+        if m.narrow { top.push(plasma.note(history(m, t, good))) }
         let moved = m.board.moved_text(i)
         if moved != "" { top.push(.Row { space: .Snug, items: [.Image { symbol: .Warning, color: .Caution, spoken: .Says { text: "Out of date" } }, plasma.text("$moved.", .Body)] }) }
         top.push(.Links { label: "Copy", items: [
@@ -260,6 +273,19 @@ test "a ticket's page begins with what it is, where it stands and its pull reque
     // The two texts come before the gates.
     assert titles(m)[..2].to_vec() == ["Plan", "Acceptance Criteria"] && plasma.audit(s) == []
     assert pr_name("https://github.com/a/b/pull/12") == "Pull Request 12" && pr_name("https://github.com/a/b") == "Pull Request"
+}
+
+test "on an iPhone a ticket's line has its id alone, and its page says the rest" {
+    let m = sample_open()
+    m.now = "2026-01-03T00:00:00Z"
+    m.board.tickets[0].created = "2026-01-01T00:00:00Z"
+    assert !shown_text(m).contains("Added 2d ago")
+    m.narrow = true
+    assert shown_text(m).contains("Added 2d ago  ·  2 use cases") && plasma.audit(draw(m)) == []
+    m.go("track")
+    let track = shown_text(m)
+    assert track.contains("note: \"go\"") || track.contains("note: go,")
+    assert !track.contains("2d")
 }
 
 test "what was written stays until it is saved or discarded" {

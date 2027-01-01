@@ -15,7 +15,7 @@ The area for a finger around the pull request's dot goes over the row without mo
 
 **Decided.**
 
-- An iPhone's line names only the ID. The number of use cases and the age stand on the ticket's own page. The Mac keeps them.
+- An iPhone's line names only the ID. The ticket's own page says there when it was added, for how long it has been green, and how many use cases it has. The Mac keeps them in the line.
 - The small arrow at the end stays, after the dots and level with them: it says that the line opens something.
 - At the text sizes for accessibility the dots go on a line of their own below the ID, still at the right and in the same columns.
 - A line without dots looks as it did.

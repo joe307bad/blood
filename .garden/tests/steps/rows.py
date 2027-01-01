@@ -1,6 +1,6 @@
 """Robot keywords for where things are on the iPhone app's screen: read from the app itself by rows.m, which also finds what
 a finger would hit at a point. Nobody's screen or pointer is used: the iPhone is a simulated one."""
-import json, os, shutil, subprocess, tempfile, time
+import json, os, re, shutil, subprocess, tempfile, time
 
 from robot.api import logger
 from robot.api.deco import keyword, library
@@ -187,6 +187,8 @@ class rows:
         while not any(o.kind == 'text' and o.text in ('Acceptance Criteria', 'Plan') for o in self._all()):
             assert time.time() < end, 'the ticket didn\'t open: %s' % [o.text for o in self._all() if o.text]
             time.sleep(0.3)
+        # What the line has no room for.
+        assert any(re.fullmatch(r'Added \d+[smhdw] ago  ·  .*1 use case', o.text) for o in self._all()), 'the page doesn\'t say when it was added'
 
     # --- what folds
 
@@ -198,7 +200,9 @@ class rows:
             b = next((o for o in all if o.kind == 'button' and o.text.startswith(app + ',') and o.text.endswith(', ' + how)), None)
             assert b, '%s isn\'t %s: %s' % (app, how, [o.text for o in all if o.kind == 'button'])
             seen.append([(t.text, t.x, t.y) for t in all if t.kind == 'text' and t.within(b)] + [round(next(i for i in all if i.kind == 'image' and i.within(b)).middle[0], 1)])
-            self._ask('press', *b.middle)
+            # Left open, as it was found: the app keeps it for the next time.
+            if len(seen) < 3:
+                self._ask('press', *b.middle)
         logger.info(seen[0])
         assert seen[0] == seen[1] == seen[2], 'open and closed the words are at %s' % seen
 
@@ -211,8 +215,8 @@ class rows:
 
     @keyword
     def the_parts_are_one_line_of_links(self, *names):
-        all = self._still()
-        mine = [next((o for o in all if o.kind == 'button' and o.text.startswith('Parts: %s,' % n)), None) for n in names]
+        seen = self._still()
+        mine = [next((o for o in seen if o.kind == 'button' and o.text.startswith('Parts: %s,' % n)), None) for n in names]
         assert all_there(mine), 'of %s there are %s' % (names, [o and o.text for o in mine])
         assert all_near([o.y for o in mine]) and all(a.x + a.w <= b.x + 1 for a, b in zip(mine, mine[1:])), 'they aren\'t one line: %s' % [(o.x, o.y) for o in mine]
         assert all(o.h >= 44 for o in mine), 'one is too low for a finger'
@@ -239,6 +243,14 @@ class rows:
     @keyword
     def slide_to(self, button, points):
         self._ask('slide', button, points)
+
+    @keyword
+    def nothing_stands_apart(self, words, button):
+        """The button begins where the words before it end."""
+        seen = self._still()
+        lead = next(o for o in seen if o.kind == 'text' and o.text == words)
+        b = next(o for o in seen if o.kind == 'button' and o.text.startswith(button + ','))
+        assert 0 <= b.x - lead.x - lead.w <= 9 and lead.w < 2 * lead.h * len(words) / 3, '%r is from %.0f to %.0f, and %r begins at %.0f' % (words, lead.x, lead.x + lead.w, button, b.x)
 
     @keyword
     def choosing_moves_nothing(self, *buttons):

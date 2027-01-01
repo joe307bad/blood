@@ -59,7 +59,7 @@ pub struct Model {
     pub orgs: garden.core.Orgs = garden.core.Orgs {}, pub place: str = "", pub sub: str = ""
     /// What this build is, for About: see `Release.read`.
     pub release: Release = Release {}
-    /// Whether this is an iPhone: a line has room for less there.
+    /// Whether this is an iPhone: a ticket's line has room for its id only there, so its page says the rest.
     pub narrow: bool = false
 }
 
@@ -1056,12 +1056,16 @@ fn ticket_table(m: Model, which: Vec<u64>, stands: Vec<Vec<garden.core.Standing>
                 .None => plasma.Cell.Dot { color: .Pending, spoken: "not checked yet$also$leads", message, busy, own }
             } })
         }
-        cells.push(.Words { text: ago(m.now, t.created) })
-        cells.push(.Words { text: if garden.core.all_passed(now) { ago(m.now, t.green) } else { "" } })
+        if !m.narrow {
+            cells.push(.Words { text: ago(m.now, t.created) })
+            cells.push(.Words { text: if garden.core.all_passed(now) { ago(m.now, t.green) } else { "" } })
+        }
         lines.push(plasma.Line { title: titled(t.name), note: "${t.id}${if m.narrow || t.cases.is_empty() { "" } else { " · ${count(t.cases.len(), "use case", "use cases")}" }}", cells, message: plasma.Msg { kind: TICKET, arg: i }, acts: [plasma.Act { title: "Merged", on: t.merged != "", message: plasma.Msg { kind: MERGE, arg: i * 2 + (if t.merged == "" { 1 } else { 0 }) } }] })
     }
-    columns.push(plasma.Column { title: "Added", about: "When the ticket was added" })
-    columns.push(plasma.Column { title: "Green", about: "When every step last passed" })
+    if !m.narrow {
+        columns.push(plasma.Column { title: "Added", about: "When the ticket was added" })
+        columns.push(plasma.Column { title: "Green", about: "When every step last passed" })
+    }
     .Table { first: "Ticket", columns, lines }
 }
 

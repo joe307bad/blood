@@ -14,7 +14,7 @@ ${PHONE}          ${ROOT}/target/phone/Garden.app
 ${ID}             com.joebad.garden
 ${APPS_BUILT}     no
 # From garden/app/screens.blood: a use case with its first part.
-${PAY}            apps/shop/buy/pay
+${PAY}            shop/buy/pay
 
 *** Test Cases ***
 A ticket in Track has its title over two lines at most, and its ID and dots on the line below
@@ -70,7 +70,8 @@ The parts of a use case are one line of links, with the open one in sight
 Choosing a sort or a filter leaves its line where it was slid to, and every button in its place
     [Tags]    case:garden/iphone/slides    AC-8
     Look Into The iPhone At    track
-    Slide To    Tickets: Name    140
+    Nothing Stands Apart    Sort by    Tickets: Added
+    Slide To    Tickets: Name    190
     iPhone Should Say    slides-before    Name    Progress
     Choosing Moves Nothing    Tickets: Name    Tickets: Name    Tickets: Progress    Tickets: Added
     iPhone Should Say    slides-after    Name    Progress
