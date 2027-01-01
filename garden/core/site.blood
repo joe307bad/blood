@@ -81,6 +81,7 @@ pub fn result_of(t: Ticket, app: str, tests: Vec<Test>) -> (Entry, Vec<(str, Fil
         let all: Vec<(File, str)> = []
         // `Log` is how a test shows a picture, and says nothing of what is in it.
         for p in o.shots { all.push((p.file.clone(), if p.step == "Log" { "" } else { p.step.clone() })) }
+        for p in o.gifs { all.push((p.file.clone(), p.says.clone())) }
         if o.video is .Some(v) { all.push((v.clone(), "The whole test")) }
         for (f, what) in all {
             let known: str = ""

@@ -125,6 +125,13 @@ id = "languages"
 name = "Robot files in any language are read whole, and their results are recorded"
 
 [[scenario.case]]
+id = "gifs"
+name = "An agent cuts GIFs out of a test's video"
+about = "Garden says when each step of the test was in the video. A part named by its steps or by seconds becomes a GIF, which stays with that run and is small enough for a pull request."
+setup = ["ffmpeg is installed"]
+verify = ["A GIF shows its part and no other", "The video is as it was", "A newer run doesn't have it", "What can't be made is refused, with what can"]
+
+[[scenario.case]]
 id = "record"
 name = "A Robot run is recorded at its commit, with its pictures, and a failure says why"
 
@@ -691,6 +698,18 @@ id = "viewer-phone"
 name = "What a test recorded can be looked at closely on an iPhone"
 about = "A screenshot fills the screen with the others a swipe away, and a video plays over the whole screen."
 verify = ["One that is pressed is as large as fits, with its step and which one it is", "Close leads back to the page"]
+
+[[scenario.case]]
+id = "gifs-mac"
+name = "GIFs of what matters in a test's video play under it on a Mac"
+about = "Each has a line that says what it shows and a button to pause it. For somebody who asked for less motion they stand still until Play is pressed."
+verify = ["They play by themselves", "With less motion asked for they don't, until somebody presses Play", "VoiceOver reads each one's line"]
+
+[[scenario.case]]
+id = "gifs-phone"
+name = "GIFs of what matters in a test's video play under it on an iPhone"
+about = "As on a Mac."
+verify = ["They play by themselves", "With less motion asked for they don't, until somebody presses Play", "VoiceOver reads each one's line"]
 
 [[scenario.case]]
 id = "track-filled"

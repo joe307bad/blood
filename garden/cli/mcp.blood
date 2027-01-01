@@ -63,6 +63,8 @@ fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
             "$TICKET,\"file\":{\"type\":\"string\",\"description\":\"path of a file on this machine\"},\"note\":{\"type\":\"string\",\"description\":\"what it shows, such as the steps to see the bug\"},\"attachment\":{\"type\":\"string\",\"description\":\"an attachment's id from show_ticket\"}", "")?
         tool("show_attachment", "Look at what is attached to a ticket", "Gives you a ticket's attachment, whose id is in show_ticket: a picture as it is, and of a recording still pictures in order, each with its time, and the path of the whole file. `from` and `to` are seconds, for a closer look at a part of a recording.",
             "\"attachment\":{\"type\":\"string\"},\"from\":{\"type\":\"number\"},\"to\":{\"type\":\"number\"},\"stills\":{\"type\":\"integer\",\"description\":\"how many, from 1 to 20; 8 if left out\"}", "\"attachment\"")?
+        tool("make_gif", "Make a GIF of a part of a test's video", "Cuts a short part out of the video of a test's last run and keeps it with that run, where the use case's Results and the ticket show it. Give the part by seconds (`from`, `to`) or by the test's steps (`first_step`, `last_step`, the numbers that come back without a part: then nothing is made, and you get each step's time). Make one for what a ticket changed that moves, such as a drag, an animation or a page that opens: not for every test. What stands still is a screenshot, and more than ${garden.core.LONGEST_GIF / 1000} seconds is the video. The answer is the GIF as a file, small enough for a pull request: put it in the same comment as the screenshots.",
+            "\"test\":{\"type\":\"string\",\"description\":\"the test's name, as `show` has it\"},\"app\":{\"type\":\"string\"},$TICKET,\"from\":{\"type\":\"number\"},\"to\":{\"type\":\"number\"},\"first_step\":{\"type\":\"integer\"},\"last_step\":{\"type\":\"integer\",\"description\":\"first_step if left out\"},\"says\":{\"type\":\"string\",\"description\":\"one line that says what it shows, which is also what VoiceOver reads\"}", "\"test\"")?
         tool("rename", "Rename anything", "Gives an application, scenario or use case (`path`), or a ticket (`ticket`), a new name, a new id, or both. Tickets follow, and tests tagged with an old id still count.", "$PATH,$TICKET,\"name\":{\"type\":\"string\"},\"id\":{\"type\":\"string\"}", "")?
         tool("remove", "Remove something", "Takes an application, scenario or use case (`path`), or a ticket (`ticket`), away.", "$PATH,$TICKET", "")?.with_annotations(mcp.Tool.Annotations { destructive_hint: .Some(true) })
         tool("tickets", "All tickets", "Every ticket, how many of its gates it has passed, and what is left.", "", "")?
@@ -133,7 +135,7 @@ fn outcome_text(o: garden.core.Outcome) -> str {
     let out = "${if o.passed { "passed" } else { "FAILED" }} at ${if o.commit == "" { "an unknown commit" } else { short(o.commit) }} on ${o.machine}, ${o.at}"
     if !o.passed && o.why != "" { out.push(": ${o.why}") }
     out.push("; ${o.shots.len()} screenshots")
-    out.push(if o.video is .Some(_) { ", a video" } else if o.no_video != "" { ", no video: ${o.no_video}" } else { "" })
+    out.push(if o.video is .Some(_) { ", a video${if o.gifs.is_empty() { "" } else { " and ${o.gifs.len()} GIF${if o.gifs.len() == 1 { "" } else { "s" }}" }}" } else if o.no_video != "" { ", no video: ${o.no_video}" } else { "" })
     out
 }
 
@@ -234,7 +236,10 @@ fn show(g: garden.core.Board, tests: Vec<garden.core.Test>, p: garden.core.Path,
             out.push("  ${k.name} (${a.id}/${s.id}/${k.id}): ${if mine.is_empty() { "no test yet" } else { "${mine.len()} tests" }}${if k.benchmark is .Some(b) { "; benchmark: ${b.measure}, ${b.range()}" } else { "" }}\n")
             for t in mine {
                 out.push("    “${t.name}” in ${t.file}: ${if t.last is .Some(o) { outcome_text(o) } else { "never ran" }}\n")
-                if at.case is .Some(_) { for l in t.steps { out.push("        $l\n") } }
+                if at.case is .Some(_) {
+                    for l in t.steps { out.push("        $l\n") }
+                    if t.last is .Some(o) { if !o.moments.is_empty() { out.push("      its steps in the video, for make_gif:\n"); for l in garden.core.moments_text(o.moments).split("\n") { if l != "" { out.push("      $l\n") } } } }
+                }
             }
             if at.case is .Some(_) { out.push(measured_text(k, "${a.id}/${s.id}/${k.id}", numbers)) }
             if at.case is .Some(_) { for t in g.tickets { if garden.core.among(t.cases, "${a.id}/${s.id}/${k.id}") { out.push("  ticket: ${t.name} (${t.id})\n") } } }
@@ -330,6 +335,7 @@ fn answer(argv: Vec<str>, mut given: Vec<Given>, call: mcp.Tool.Call, me: Begun)
         "end_work" => end_work(argv, call.decode<EndWork>()?.agent)?
         "add_evidence" => { let x = call.decode<Hand>()?; let before = used(argv, mut given, x)?; let said = add_all(argv, given, x, me)?; "$before$said${others_wait(argv, x)}" }
         "check_gates" => check_gates(argv, call.decode<Which>()?.ticket)?
+        "make_gif" => make_gif(argv, call.decode<MakeGif>()?)?
         "add_attachment" => add_attachment(argv, call.decode<Attach>()?)?
         _ => fail garden.core.Invalid { at: call.name.clone(), why: "there is no such tool" }
     }
@@ -772,7 +778,7 @@ fn files_needed(mut book: garden.records.Book) -> Vec<str> needs { std.sys.Fs, s
     let g = book.board()?
     for a in g.attachments { out.push(a.file.name.clone()) }
     for t in g.tickets { for m in t.plan.mockups { out.push(m.name.clone()) }; for e in t.evidence { if e.file is .Some(f) { out.push(f.name.clone()) } } }
-    for r in book.recordings()? { for x in r.tests { for s in x.shots { out.push(s.file.name.clone()) }; if x.video is .Some(v) { out.push(v.name.clone()) } } }
+    for r in book.recordings()? { for x in r.tests { for f in x.files() { out.push(f.name.clone()) } } }
     for t in book.turns()? { for f in t.live.files() { out.push(f.name.clone()) } }
     out
 }
@@ -962,6 +968,7 @@ fn add_evidence(argv: Vec<str>, had: Vec<Given>, x: Hand, me: Begun) -> str need
             if e.longname != f.longname { continue }
             for s in e.shots { keep_picture(mut book, argv, beside(dir, s.file), s.step, s.at_ms, mut ran.shots, mut trouble) }
             if e.video != "" { try { let (v, why) = garden.team.keep_file(mut book, book_path(argv), beside(dir, e.video), "video")?; if why != "" { trouble = why }; ran.video = .Some(v) } catch { garden.records.Error { why } => ran.no_video = why } } else { ran.no_video = e.no_video.clone() }
+            if ran.video is .Some(_) { ran.moments = e.steps.clone() }
         }
         if extra.tests.is_empty() { ran.no_video = "it ran without Garden's listener" }
         if ran.passed { good += 1 } else { bad += 1 }
@@ -969,7 +976,7 @@ fn add_evidence(argv: Vec<str>, had: Vec<Given>, x: Hand, me: Begun) -> str need
         if ran.video is .Some(_) { videos += 1 }
         let t = garden.core.Test { id: ran.test_id.clone(), app: a.id.clone(), name: ran.name.clone(), file: ran.file.clone(), tags: ran.tags.clone() }
         for old in tests { if old.id == ran.test_id { t = old.clone() } }
-        t.last = .Some(garden.core.Outcome { passed: ran.passed, why: ran.why.clone(), commit: commit.clone(), message: message.clone(), branch: branch.clone(), at: rec.at.clone(), machine: machine.clone(), agent: rec.agent.clone(), kind: rec.kind.clone(), ms: ran.ms, recording: rec.id.clone(), shots: ran.shots.clone(), video: ran.video.clone(), no_video: ran.no_video.clone(), numbers: ran.numbers.clone() })
+        t.last = .Some(garden.core.Outcome { passed: ran.passed, why: ran.why.clone(), commit: commit.clone(), message: message.clone(), branch: branch.clone(), at: rec.at.clone(), machine: machine.clone(), agent: rec.agent.clone(), kind: rec.kind.clone(), ms: ran.ms, recording: rec.id.clone(), shots: ran.shots.clone(), video: ran.video.clone(), no_video: ran.no_video.clone(), numbers: ran.numbers.clone(), moments: ran.moments.clone() })
         book.outcome(t) catch { e => fail sorry(e) }
         for y in ran.numbers {
             let one = garden.core.Measured { measured: y.of.clone(), value: y.value, unit: y.unit.clone(), at: rec.at.clone(), commit: commit.clone(), message: message.clone(), branch: branch.clone(), machine: machine.clone(), agent: rec.agent.clone(), kind: rec.kind.clone(), robot: ran.name.clone(), passed: ran.passed, n: count_, recording: rec.id.clone() }
@@ -1042,14 +1049,13 @@ fn prune(mut book: garden.records.Book, argv: Vec<str>, old: bool) needs { std.s
     let needed: Vec<str> = []
     for a in g.attachments { needed.push(a.file.name.clone()) }
     for t in g.tickets { for m in t.plan.mockups { needed.push(m.name.clone()) }; for e in t.evidence { if e.file is .Some(f) { needed.push(f.name.clone()) } } }
-    for r in all { if garden.core.among(keep, r.id) { for x in r.tests { for s in x.shots { needed.push(s.file.name.clone()) }; if x.video is .Some(v) { needed.push(v.name.clone()) } } } }
+    for r in all { if garden.core.among(keep, r.id) { for x in r.tests { for f in x.files() { needed.push(f.name.clone()) } } } }
     let gone: Vec<str> = []
     for r in all {
         if garden.core.among(keep, r.id) { continue }
         book.forget_recording(r, garden.app.VERSION)?
         for x in r.tests {
-            for s in x.shots { if !garden.core.among(needed, s.file.name) && !garden.core.among(gone, s.file.name) { gone.push(s.file.name.clone()) } }
-            if x.video is .Some(v) { if !garden.core.among(needed, v.name) && !garden.core.among(gone, v.name) { gone.push(v.name.clone()) } }
+            for f in x.files() { if !garden.core.among(needed, f.name) && !garden.core.among(gone, f.name) { gone.push(f.name.clone()) } }
         }
     }
     garden.team.drop_files(mut book, book_path(argv), gone)

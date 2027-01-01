@@ -167,6 +167,17 @@ def digest(path):
     return h.hexdigest()
 
 
+def length(path):
+    """How many seconds a video has, or None where nothing here can tell."""
+    if not shutil.which('ffprobe'):
+        return None
+    done = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    try:
+        return float(done.stdout.strip())
+    except ValueError:
+        return None
+
+
 def steps_of(test):
     """What a test does, in order: its setup, the lines of its body, and its teardown."""
     out = [test.setup] if test.has_setup else []
@@ -205,6 +216,9 @@ class garden_listener:
         self.video = None
         self.why = ''
         self.parts = []
+        # When each part of the video began and ended, and each step of the test, by the clock.
+        self.spans = {}
+        self.did = []
         self.watcher = None
         self.showing = None
         self.over = threading.Event()
@@ -251,6 +265,7 @@ class garden_listener:
         pictures = self.own_pictures(w, since)
         if not pictures:
             return LOCKED
+        self.spans[path] = [pictures[0][0], pictures[-1][0] + 0.5]
         if not shutil.which('ffmpeg'):
             return 'making a video while the screen is locked needs ffmpeg'
         listed = path + '.txt'
@@ -421,7 +436,7 @@ class garden_listener:
     def record(self, name):
         path = os.path.join(self.folder(), 'garden', '%s.mp4' % name)
         if platform.system() == 'Darwin':
-            self.parts = []
+            self.parts, self.spans = [], {}
             self.over.clear()
             self.watcher = threading.Thread(target=self.watch, args=[path[:-4]], daemon=True)
             self.watcher.start()
@@ -444,6 +459,7 @@ class garden_listener:
             now = (w, locked()) if w is not None else None
             if now != showing and showing is not None:
                 if p is not None:
+                    self.spans[self.parts[-1]][1] = time.time()
                     why = self.finish(p) or why
                     p = None
                 elif showing[1]:
@@ -459,6 +475,7 @@ class garden_listener:
                     p = subprocess.Popen(['screencapture', '-v', '-x', '-l', w, path], stdin=subprocess.DEVNULL,
                                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                     self.parts.append(path)
+                    self.spans[path] = [time.time(), time.time()]
                 look = time.time() + (1.25 if now[1] else 0.75)
             showing = now
             # A moment after a window shows, it has drawn what is in it.
@@ -500,6 +517,26 @@ class garden_listener:
                 return path
         return max(parts, key=os.path.getsize)
 
+    def place(self, parts):
+        """Puts right when each part began: a recorder takes a moment to start, and how long its video is says how long."""
+        self.spans = {x: self.spans[x] for x in parts if x in self.spans}
+        for x, span in self.spans.items():
+            long = length(x)
+            if long:
+                span[0] = span[1] - long if x.endswith('.mov') else span[0]
+                span[1] = span[0] + long
+
+    def in_video(self, at):
+        """Where a moment of the clock is in the video, in milliseconds. Between two parts it is where the next begins."""
+        before = 0.0
+        for begin, end in self.spans.values():
+            if at < begin:
+                break
+            if at <= end:
+                return int((before + at - begin) * 1000)
+            before += end - begin
+        return int(before * 1000)
+
     def stop(self):
         if self.watcher is not None:
             self.over.set()
@@ -507,18 +544,25 @@ class garden_listener:
             self.watcher = None
             parts = [x for x in self.parts if os.path.exists(x) and os.path.getsize(x) > 0]
             if parts:
-                return os.path.relpath(self.join(parts), self.folder()), ''
+                self.place(parts)
+                made = self.join(parts)
+                # Where they couldn't be joined, only one of them is the video.
+                if made in parts and len(parts) > 1:
+                    self.spans = {made: self.spans[made]}
+                return os.path.relpath(made, self.folder()), ''
             return '', self.why or ('the window closed too soon to record' if self.parts else self.no_window())
         if self.video is None:
             return '', self.why
         p, path = self.video
         self.video = None
         err = b''
+        over = time.time()
         try:
             _, err = p.communicate(b'q', timeout=20)
         except Exception:
             p.kill()
         if os.path.exists(path) and os.path.getsize(path) > 0:
+            self.spans = {path: [over - (length(path) or over - self.started), over]}
             return os.path.relpath(path, self.folder()), ''
         return '', (err or b'').decode(errors='replace').strip() or 'the recording came out empty'
 
@@ -597,9 +641,30 @@ class garden_listener:
             self.folder()
             self.begin_telling(data)
 
+    # A step is a line of the test itself, whatever is in it: how deep the line is that goes on now tells them apart.
+
+    def step_begins(self, data):
+        if self.now is None:
+            return
+        self.open.append(data)
+        if len(self.open) == 1:
+            self.did.append([said(data), time.time(), None])
+
+    def step_ends(self, data):
+        if self.now is None or not self.open:
+            return
+        self.open.pop()
+        if not self.open:
+            self.did[-1][2] = time.time()
+
     def start_for(self, data, result):
         self.reach(data)
+        self.step_begins(data)
 
+    def end_for(self, data, result):
+        self.step_ends(data)
+
+    end_while = end_if = end_try = end_group = end_var = end_for
     start_while = start_if = start_try = start_group = start_var = start_for
 
     def start_test(self, data, result):
@@ -609,6 +674,7 @@ class garden_listener:
         self.now = {'longname': result.longname, 'shots': [], 'video': '', 'no_video': ''}
         self.started = time.time()
         self.depth = 0
+        self.did, self.spans, self.open = [], {}, []
         if self.live is not None:
             self.steps = {}
             for i, x in enumerate(steps_of(data)):
@@ -623,6 +689,7 @@ class garden_listener:
 
     def start_keyword(self, data, result):
         self.reach(data)
+        self.step_begins(data)
         # A teardown closes what the test opened: the last look at it is now.
         if self.depth == 0 and self.now is not None and str(getattr(data, 'type', '')).upper() == 'TEARDOWN':
             self.shot('before the teardown')
@@ -633,6 +700,7 @@ class garden_listener:
             self.timer.start()
 
     def end_keyword(self, data, result):
+        self.step_ends(data)
         if self.depth == 1:
             if self.timer is not None:
                 self.timer.cancel()
@@ -651,6 +719,8 @@ class garden_listener:
             self.news.set()
         self.shot('the end')
         self.now['video'], self.now['no_video'] = self.stop()
+        if self.now['video']:
+            self.now['steps'] = [{'says': s, 'from_ms': self.in_video(a), 'to_ms': self.in_video(b or time.time())} for s, a, b in self.did]
         if self.at is not None:
             if self.now['video']:
                 self.at['video'] = {'about': os.path.join(self.folder(), self.now['video'])}

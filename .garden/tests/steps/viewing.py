@@ -16,6 +16,7 @@ PLACE = 'shop/buy/pay#results'
 STEPS = ['Open The Shop', 'Choose    a cake', 'Press    Pay', 'Type The Card', 'Press    Pay Now', 'It Should Say    Thank you', 'Print The Receipt']
 VIDEO = 'A video of “It pays”'
 SECONDS = 60
+GIFS = [('The card is typed, and Pay turns green', 3), ('The receipt slides in', 20)]
 
 
 def after(n):
@@ -23,16 +24,21 @@ def after(n):
 
 
 class OnMac(finding.OnMac):
-    def __init__(self, app, db):
+    def __init__(self, app, db, motion='as usual'):
         self.db = db
         self.log = tempfile.NamedTemporaryFile(prefix='garden-viewing-', delete=False).name
         root = BuiltIn().get_variable_value('${ROOT}')
         self.p = subprocess.Popen([os.path.join(app, 'Contents', 'MacOS', 'Garden'), '--show', PLACE], stdin=subprocess.PIPE, stderr=open(self.log, 'wb'),
-                                  env=dict(os.environ, GARDEN_DB=db, PLASMA_BEHIND='1', DYLD_INSERT_LIBRARIES=os.path.join(root, 'target', 'voice.dylib')))
+                                  env=dict(os.environ, GARDEN_DB=db, PLASMA_BEHIND='1', PLASMA_MOTION=motion, DYLD_INSERT_LIBRARIES=os.path.join(root, 'target', 'voice.dylib')))
         until('the pictures', lambda: self.box(after(1)), 40)
 
     def box(self, name):
         return next((at for _, n, _, at, _ in self.tree() if n == name), None)
+
+    def corner(self, picture):
+        """Where the picture's corner is in what `box` counts from, and how many of its dots are one point."""
+        at = next(at for kind, _, _, at, _ in self.tree() if kind == 'Window')
+        return at[0], at[1], dots(picture) / at[2]
 
     def film(self, what='now'):
         said = re.findall(r'^FILM (.*)$', self.ask('film ' + what), re.M)
@@ -57,11 +63,19 @@ class OnIPhone(finding.OnIPhone):
         # A picture large, the words below it or a small one's button.
         return next(((o.x, o.y, o.w, o.h) for o in self.rows._all() if o.text == name), None)
 
+    def corner(self, picture):
+        # Every iPhone that Garden runs on has three dots to a point.
+        return 0, 0, 3
+
+
+def dots(picture):
+    return int(re.search(r'pixelWidth: (\d+)', subprocess.run(['sips', '-g', 'pixelWidth', picture], check=True, capture_output=True, text=True).stdout).group(1))
+
 
 @library(scope='GLOBAL')
 class viewing:
     def __init__(self):
-        self.d, self.made, self.work, self.last, self.was = None, None, None, 0, None
+        self.d, self.made, self.moving, self.work, self.last, self.was = None, None, None, None, 0, None
 
     def _made(self):
         """A shop with a test that passed with a video and seven screenshots, each with its number on it."""
@@ -101,6 +115,74 @@ class viewing:
         self.made = at
         return at
 
+    def _with_gifs(self):
+        """The same, with GIFs of two parts of the video."""
+        if self.moving:
+            return self.moving
+        at = os.path.join(tempfile.mkdtemp(prefix='garden-viewing-'), 'g')
+        shutil.copytree(self._made(), at)
+        b = sqlite3.connect(os.path.join(at, 'garden.db'))
+        id, test = b.execute("select id, test from tests where json_extract(test, '$.name') = 'It pays'").fetchone()
+        test, made = json.loads(test), []
+        for n, (says, start) in enumerate(GIFS):
+            name = '%064x.gif' % (200 + n)
+            path = os.path.join(at, 'files', name)
+            subprocess.run(['ffmpeg', '-loglevel', 'error', '-ss', str(start), '-t', '4', '-i', os.path.join(at, 'files', '%064x.mp4' % 99), '-vf', 'fps=10', path], check=True, capture_output=True)
+            made.append({'file': {'name': name, 'size': os.path.getsize(path)}, 'says': says, 'from_ms': start * 1000, 'to_ms': start * 1000 + 4000})
+        test['last']['gifs'] = made
+        b.execute('update tests set test = ? where id = ?', (json.dumps(test), id))
+        b.commit()
+        b.close()
+        self.moving = at
+        return at
+
+    def _frames(self, name):
+        """How many different pictures of it there are within two seconds."""
+        whole, part = (os.path.join(tempfile.gettempdir(), 'garden-moves-%d%s' % (os.getpid(), x)) for x in ('.png', '.bmp'))
+        at, seen = until(name, lambda: self.d.box(name), 20), set()
+        for _ in range(7):
+            self.d.picture(whole)
+            left, top, n = self.d.corner(whole)
+            x, y, w, h = at
+            subprocess.run(['sips', '--cropToHeightWidth', str(int(h * n) - 4), str(int(w * n) - 4), '--cropOffset', str(int((y - top) * n) + 2), str(int((x - left) * n) + 2), '-s', 'format', 'bmp', whole, '--out', part], check=True, capture_output=True)
+            with open(part, 'rb') as f: seen.add(f.read())
+            time.sleep(0.3)
+        for x in (whole, part): os.remove(x)
+        return len(seen)
+
+    @keyword
+    def look_at_gifs(self, where, app='', motion='as usual'):
+        """Opens the results of a test whose video has two GIFs, as somebody does who asked for less motion, or didn't."""
+        self.close_the_results()
+        made = self._with_gifs()
+        if where == 'mac':
+            self.work = os.path.join(tempfile.mkdtemp(prefix='garden-viewing-'), 'g')
+            shutil.copytree(made, self.work)
+            self.d = OnMac(app, os.path.join(self.work, 'garden.db'), motion)
+        else:
+            phone = BuiltIn().get_library_instance('screen').phone
+            subprocess.run(['xcrun', 'simctl', 'spawn', phone, 'defaults', 'write', 'com.apple.Accessibility', 'ReduceMotionEnabled', '-bool', 'YES' if motion == 'less' else 'NO'], check=True)
+            self.d = OnIPhone(os.path.join(made, 'garden.db'), os.path.join(made, 'files'))
+
+    @keyword
+    def gif_moves(self, n):
+        until('%s that moves' % GIFS[int(n) - 1][0], lambda: self._frames(GIFS[int(n) - 1][0]) > 2, 30)
+
+    @keyword
+    def gif_stands_still(self, n):
+        until('%s that stands still' % GIFS[int(n) - 1][0], lambda: self._frames(GIFS[int(n) - 1][0]) == 1, 30)
+
+    @keyword
+    def press_gif(self, does, n):
+        """Its button: Play or Pause."""
+        self.d.presses('%s %s' % (does, GIFS[int(n) - 1][0]))
+
+    @keyword
+    def each_gif_says_what_it_shows(self):
+        """To VoiceOver as its name, and under it for everybody to read."""
+        said = self.d.words()
+        for says, _ in GIFS: assert said.count(says) >= 2, said
+
     @keyword
     def make_the_recordings(self):
         return os.path.join(self._made(), 'garden.db')
@@ -132,6 +214,9 @@ class viewing:
         if self.made:
             shutil.rmtree(self.made, ignore_errors=True)
             self.made = None
+        if self.moving:
+            shutil.rmtree(os.path.dirname(self.moving), ignore_errors=True)
+            self.moving = None
 
     def _lines(self):
         """How many pictures stand side by side on each line, from the top, in the order they were taken."""

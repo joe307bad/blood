@@ -741,7 +741,7 @@ fn test_views(m: Model, t: garden.core.Test, mut body: Vec<plasma.View>) {
             items.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if o.passed { "passed" } else { "failed" } } }, plasma.text(if o.passed { "Passed" } else { "Failed" }, .Headline), plasma.note("${if o.branch == "" { "" } else { "${o.branch}, " }}${short(o.commit)}, ${moment(o.at)} on ${o.machine}")] })
             if o.message != "" { items.push(plasma.text(headline(o.message), .Callout)) }
             if !o.passed && o.why != "" { items.push(.Text { text: o.why.clone(), style: .Callout, color: .Bad }) }
-            recorded(m, t.name, o.video, o.no_video, o.shots, mut items)
+            recorded(m, t.name, o.video, o.no_video, o.shots, o.gifs, mut items)
         }
         .None => items.push(plasma.note("Never run"))
     }
@@ -1001,16 +1001,17 @@ fn live_view(m: Model, t: garden.core.Turn, n: u64) -> plasma.View {
     if x.why != "" { items.push(.Text { text: x.why.clone(), style: .Callout, color: if x.state == "failed" { .Bad } else { .Secondary } }) }
     for i in 0..x.steps.len() { items.push(live_row(if x.state == "passed" || x.state != "" && i < x.step { "passed" } else if i > x.step { "" } else { x.state.clone() }, x.steps[i], false)) }
     if x.video is .None && x.state == "running" { items.push(plasma.note("Its video shows here when it ends.")) }
-    recorded(m, x.name, x.video, x.no_video, x.shots, mut items)
+    recorded(m, x.name, x.video, x.no_video, x.shots, [], mut items)
     .Group { title: titled(x.name), items }
 }
 
-/// A test's video, or why there is none, and its screenshots.
-fn recorded(m: Model, name: str, video: Option<garden.core.File>, no_video: str, shots: Vec<garden.core.Shot>, mut items: Vec<plasma.View>) {
+/// A test's video, or why there is none, the GIFs of parts of it, and its screenshots.
+fn recorded(m: Model, name: str, video: Option<garden.core.File>, no_video: str, shots: Vec<garden.core.Shot>, gifs: Vec<garden.core.Gif>, mut items: Vec<plasma.View>) {
     match video {
         .Some(v) => items.push(.Video { file: kept(m, v), spoken: .Says { text: "A video of “$name”" } })
         .None => if no_video != "" { items.push(plasma.note("No video: $no_video")) }
     }
+    for g in gifs { items.push(.Clip { file: kept(m, g.file), spoken: .Says { text: g.says.clone() } }); items.push(plasma.note(g.says)) }
     // Small, side by side, in the order they were taken: one that is pressed shows large, with the others beside it.
     let photos: Vec<plasma.Photo> = []
     for shot in shots { photos.push(plasma.Photo { file: kept(m, shot.file), says: if shot.step == "" { "A screenshot of “$name”" } else { "After “${shot.step}”" } }) }
@@ -1598,7 +1599,7 @@ pub fn Model.files_shown(m: Model) -> Vec<garden.core.File> {
         let a = m.board.apps[at.app]
         let sc = a.scenarios[at.scenario ?? 0]
         for (i, n) in live_tests(m, a, sc, sc.cases[k]) { let x = m.turns[i].live.tests[n]; for s in x.shots { out.push(s.file.clone()) }; if x.video is .Some(v) { out.push(v.clone()) } }
-        for t in tests_of(m, a, sc, sc.cases[k]) { if t.last is .Some(o) { for s in o.shots { out.push(s.file.clone()) }; if o.video is .Some(v) { out.push(v.clone()) } } }
+        for t in tests_of(m, a, sc, sc.cases[k]) { if t.last is .Some(o) { for f in o.files() { out.push(f.clone()) } } }
     }
     out
 }

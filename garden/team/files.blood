@@ -108,7 +108,7 @@ pub fn sending(db: str, name: str) -> Option<(u64, u64)> needs { std.sys.Fs } {
 /// Whether a ticket or a result still shows the file.
 fn needs_file(g: garden.core.Board, runs: Vec<garden.core.Recording>, n: str) -> bool {
     if g.shows(n) { return true }
-    for r in runs { for t in r.tests { for s in t.shots { if s.file.name == n { return true } }; if t.video is .Some(v) { if v.name == n { return true } } } }
+    for r in runs { for t in r.tests { for f in t.files() { if f.name == n { return true } } } }
     false
 }
 

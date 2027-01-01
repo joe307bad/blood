@@ -1,0 +1,73 @@
+/// Which part of a test's video becomes a GIF.
+namespace garden.core
+
+/// A GIF is for something short that moves: more than this is what the video is for.
+pub const LONGEST_GIF: u64 = 20000
+/// A step such as a click is over at once, and what it changed shows after it.
+const SHORTEST_GIF: u64 = 1500
+
+/// What an agent asks for: seconds from the video's start, or the numbers of its first and last step.
+@derive(Eq, Show)
+pub struct Part { pub from: Option<f64> = .None, pub to: Option<f64> = .None, pub first: Option<u64> = .None, pub last: Option<u64> = .None }
+pub fn Part.is_empty(p: Part) -> bool { p.from is .None && p.to is .None && p.first is .None && p.last is .None }
+
+/// Milliseconds as seconds with one digit after the point.
+pub fn seconds(ms: u64) -> str { "${(ms + 50) / 1000}.${(ms + 50) % 1000 / 100}" }
+
+/// Where the part begins and ends in a video of `long` milliseconds, or why it can't be one and what can.
+pub fn part_of(p: Part, moments: Vec<Moment>, long: u64) -> (u64, u64) fails { Invalid } {
+    let timed = p.from is .Some(_) || p.to is .Some(_)
+    let stepped = p.first is .Some(_) || p.last is .Some(_)
+    if timed && stepped { fail Invalid { at: "arguments", why: "give the part by seconds (`from` and `to`) or by steps (`first_step` and `last_step`), not by both" } }
+    let (from, to): (u64, u64) = (0, 0)
+    if stepped {
+        if moments.is_empty() { fail Invalid { at: "first_step", why: "nobody noted when this test's steps were: it ran with an older Garden. Give `from` and `to` in seconds, from 0 to ${seconds(long)}, or run it again" } }
+        let first = p.first ?? p.last ?? 1
+        let last = p.last ?? first
+        if first < 1 || last > moments.len() || last < first { fail Invalid { at: "first_step", why: "the steps of this video are 1 to ${moments.len()}, and the first comes before the last" } }
+        from = moments[first - 1].from_ms
+        to = std.num.max(moments[last - 1].to_ms, from + SHORTEST_GIF)
+        // What can be shown of a step at the very end is what comes before it.
+        if to > long { to = long; if from + SHORTEST_GIF > to { from = if to > SHORTEST_GIF { to - SHORTEST_GIF } else { 0 } } }
+    } else {
+        let (a, b) = (p.from ?? 0.0, p.to ?? long.to_f64() / 1000.0)
+        // Said as it is asked for, so nobody has to guess which of the two was wrong.
+        if a < 0.0 || b <= a || (b * 1000.0 + 0.5).to_u64() > long + 100 { fail Invalid { at: "from", why: "the video is ${seconds(long)} seconds long: the part begins at 0 or later, and ends after that and by ${seconds(long)}" } }
+        from = (a * 1000.0 + 0.5).to_u64()
+        to = std.num.min((b * 1000.0 + 0.5).to_u64(), long)
+    }
+    if to <= from { fail Invalid { at: "from", why: "nothing of the video is there: it is ${seconds(long)} seconds long" } }
+    if to - from > LONGEST_GIF { fail Invalid { at: "to", why: "that is ${seconds(to - from)} seconds, and a GIF has at most ${LONGEST_GIF / 1000}. Name the part that shows it, or make several: the video shows the rest" } }
+    (from, to)
+}
+
+/// The steps of a video with their numbers and times, for an agent that looks for the important part.
+pub fn moments_text(moments: Vec<Moment>) -> str {
+    let out: str = ""
+    for i in 0..moments.len() { let m = moments[i]; out.push("  ${i + 1}. ${seconds(m.from_ms)} to ${seconds(m.to_ms)} s: ${m.says}\n") }
+    out
+}
+
+test "a part is named by seconds or by steps, and lies in the video" {
+    let all: Vec<Moment> = [Moment { says: "Open It", from_ms: 0, to_ms: 2000 }, Moment { says: "Click Save", from_ms: 2000, to_ms: 2040 }, Moment { says: "It Says Saved", from_ms: 2040, to_ms: 6000 }]
+    assert part_of(Part { from: .Some(1.5), to: .Some(4.0) }, all, 6000)? == (1500, 4000)
+    assert part_of(Part { first: .Some(1), last: .Some(3) }, all, 6000)? == (0, 6000)
+    // A click is over at once: what came of it shows too.
+    assert part_of(Part { first: .Some(2) }, all, 6000)? == (2000, 3500)
+    assert part_of(Part { first: .Some(3) }, all, 2100)? == (600, 2100)
+}
+
+test "a part that can't be is refused with what can" {
+    let all: Vec<Moment> = [Moment { says: "Open It", from_ms: 0, to_ms: 2000 }]
+    for (p, says) in [
+        (Part { from: .Some(1.0), to: .Some(9.0) }, "6.0 seconds long"), (Part { from: .Some(3.0), to: .Some(2.0) }, "6.0 seconds long"), (Part { from: .Some(-1.0), to: .Some(2.0) }, "6.0 seconds long")
+        (Part { first: .Some(2) }, "1 to 1"), (Part { first: .Some(0) }, "1 to 1"), (Part { from: .Some(0.0), first: .Some(1) }, "not by both")
+    ] { assert refusal(p, all, 6000).contains(says) }
+    assert refusal(Part { from: .Some(0.0), to: .Some(30.0) }, all, 60000).contains("at most 20")
+    assert refusal(Part { first: .Some(1) }, [], 6000).contains("in seconds, from 0 to 6.0")
+}
+fn refusal(p: Part, all: Vec<Moment>, long: u64) -> str { let _ = part_of(p, all, long) catch { e => return e.why.clone() }; "" }
+
+test "an agent sees when each step was" {
+    assert moments_text([Moment { says: "Open It", from_ms: 0, to_ms: 1960 }]) == "  1. 0.0 to 2.0 s: Open It\n"
+}

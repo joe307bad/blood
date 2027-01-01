@@ -6,12 +6,21 @@ namespace garden.core
 @derive(Eq, Show, std.Json)
 pub struct Shot { pub file: File, pub step: str = "", pub at_ms: u64 = 0 }
 
+/// A step of a test in its video: what the line says, and when it began and ended, in milliseconds from the video's start.
+@derive(Eq, Show, std.Json)
+pub struct Moment { pub says: str, pub from_ms: u64 = 0, pub to_ms: u64 = 0 }
+/// A part of a test's video as a GIF, and what it shows.
+@derive(Eq, Show, std.Json)
+pub struct Gif { pub file: File, pub says: str, pub from_ms: u64 = 0, pub to_ms: u64 = 0 }
+
 /// How a test last went. `commit` is the code it tested, and `message` that commit's message;
 /// `recording` the run it was part of.
 @derive(Eq, Show, std.Json)
 pub struct Outcome {
     pub passed: bool, pub why: str = "", pub commit: str = "", pub message: str = "", pub branch: str = "", pub at: str = "", pub machine: str = "", pub ms: f64 = 0.0
     pub recording: str = "", pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = ""
+    /// When each step was, in the video, and the GIFs made of parts of it.
+    pub moments: Vec<Moment> = [], pub gifs: Vec<Gif> = []
     /// Who ran it, and what kind of machine `machine` is. Both are empty in results from before they were kept.
     pub agent: str = "", pub kind: str = ""
     pub numbers: Vec<Number> = []
@@ -64,11 +73,21 @@ pub struct Recording { pub id: str, pub app: str, pub ticket: str = "", pub comm
 
 /// One test in a run.
 @derive(Eq, Show, std.Json)
-pub struct Ran { pub test_id: str = "", pub name: str, pub file: str = "", pub tags: Vec<str> = [], pub passed: bool, pub why: str = "", pub ms: f64 = 0.0, pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = "", pub numbers: Vec<Number> = [] }
+pub struct Ran { pub test_id: str = "", pub name: str, pub file: str = "", pub tags: Vec<str> = [], pub passed: bool, pub why: str = "", pub ms: f64 = 0.0, pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = "", pub moments: Vec<Moment> = [], pub gifs: Vec<Gif> = [], pub numbers: Vec<Number> = [] }
+/// Every file it shows.
+pub fn Ran.files(x: Ran) -> Vec<File> { shown_files(x.shots, x.video, x.gifs) }
+pub fn Outcome.files(o: Outcome) -> Vec<File> { shown_files(o.shots, o.video, o.gifs) }
+fn shown_files(shots: Vec<Shot>, video: Option<File>, gifs: Vec<Gif>) -> Vec<File> {
+    let out: Vec<File> = []
+    for s in shots { out.push(s.file.clone()) }
+    if video is .Some(v) { out.push(v.clone()) }
+    for g in gifs { out.push(g.file.clone()) }
+    out
+}
 
 /// How one of its tests went.
 pub fn Recording.outcome(r: Recording, x: Ran) -> Outcome {
-    Outcome { passed: x.passed, why: x.why.clone(), commit: r.commit.clone(), message: r.message.clone(), branch: r.branch.clone(), at: r.at.clone(), machine: r.machine.clone(), agent: r.agent.clone(), kind: r.kind.clone(), ms: x.ms, recording: r.id.clone(), shots: x.shots.clone(), video: x.video.clone(), no_video: x.no_video.clone(), numbers: x.numbers.clone() }
+    Outcome { passed: x.passed, why: x.why.clone(), commit: r.commit.clone(), message: r.message.clone(), branch: r.branch.clone(), at: r.at.clone(), machine: r.machine.clone(), agent: r.agent.clone(), kind: r.kind.clone(), ms: x.ms, recording: r.id.clone(), shots: x.shots.clone(), video: x.video.clone(), no_video: x.no_video.clone(), moments: x.moments.clone(), gifs: x.gifs.clone(), numbers: x.numbers.clone() }
 }
 /// Those whose files were there when they were last read.
 pub fn present(known: Vec<Test>) -> Vec<Test> { let out: Vec<Test> = []; for t in known { if !t.missing { out.push(t.clone()) } }; out }
@@ -146,7 +165,7 @@ pub fn tests_in(app: str, file: str, text: str) -> Vec<Test> {
 @derive(std.Json)
 pub struct Extra { pub tests: Vec<ExtraTest> = [] }
 @derive(std.Json)
-pub struct ExtraTest { pub longname: str, pub video: str = "", pub no_video: str = "", pub shots: Vec<ExtraShot> = [] }
+pub struct ExtraTest { pub longname: str, pub video: str = "", pub no_video: str = "", pub shots: Vec<ExtraShot> = [], pub steps: Vec<Moment> = [] }
 @derive(std.Json)
 pub struct ExtraShot { pub file: str, pub step: str = "", pub at_ms: u64 = 0 }
 
