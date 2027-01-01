@@ -344,7 +344,7 @@ test "GIFs and the steps' times come back from the run when an older Garden wrot
     let (v, g) = (File { name: "a.mov" }, Gif { file: File { name: "a.gif" }, says: "It opens", to_ms: 2000 })
     let t = Test { id: "x", app: "shop", name: "pays", file: "shop.robot", last: .Some(Outcome { passed: true, recording: "r2", video: .Some(v.clone()) }) }
     let ran = Ran { test_id: "x", name: "pays", passed: true, video: .Some(v), gifs: [g.clone()], moments: [Moment { says: "Open It", to_ms: 2000 }] }
-    let runs = [Recording { id: "r1", app: "shop", tests: [Ran { test_id: "x", name: "pays", passed: true }] }, Recording { id: "r2", app: "shop", tests: [ran] }]
+    let runs: Vec<Recording> = [Recording { id: "r1", app: "shop", tests: [Ran { test_id: "x", name: "pays", passed: true }] }, Recording { id: "r2", app: "shop", tests: [ran] }]
     let o = with_its_run([t.clone()], runs)[0].last ?? return assert false
     assert o.gifs == [g] && o.moments.len() == 1
     // A GIF is of its own run only.
