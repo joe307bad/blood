@@ -242,18 +242,25 @@ fn show(g: garden.core.Board, tests: Vec<garden.core.Test>, p: garden.core.Path)
 }
 
 /// Who works on a gate now, to say after it.
-fn at_work(t: garden.core.Ticket, gate: str, machines: Vec<garden.core.Machine>, at: str) -> str {
-    let who = t.workers(gate, machines, at)
-    if who.is_empty() { "" } else { "in progress by ${garden.core.joined(who, " and ")}" }
+fn at_work(a: garden.core.App, t: garden.core.Ticket, gate: str, done: bool, machines: Vec<garden.core.Machine>, turns: Vec<garden.core.Turn>, at: str) -> str {
+    let all = a.all_gates()
+    for x in t.gates { all.push(x.clone()) }
+    for g in all { if g.id == gate {
+        let who: Vec<str> = []
+        for w in t.at_work(g, machines, turns, at, done) { if !garden.core.among(who, w.agent) { who.push(w.agent.clone()) } }
+        return if who.is_empty() { "" } else { "in progress by ${garden.core.joined(who, " and ")}" }
+    } }
+    ""
 }
 /// The same for all its gates, on one line.
-fn all_at_work(a: garden.core.App, t: garden.core.Ticket, tests: Vec<garden.core.Test>, machines: Vec<garden.core.Machine>, at: str) -> str {
+fn all_at_work(a: garden.core.App, t: garden.core.Ticket, tests: Vec<garden.core.Test>, machines: Vec<garden.core.Machine>, turns: Vec<garden.core.Turn>, at: str) -> str {
     let out: str = ""
-    for s in garden.core.standings(a, t, tests) { let who = at_work(t, s.gate, machines, at); if who != "" { out.push("; ${s.name} $who") } }
+    let all = garden.core.standings(a, t, tests)
+    for s in all { let who = at_work(a, t, s.gate, garden.core.all_passed(all), machines, turns, at); if who != "" { out.push("; ${s.name} $who") } }
     out
 }
 
-fn describe_ticket(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec<garden.core.Recording>, i: u64, machines: Vec<garden.core.Machine>, at: str) -> str requires i < g.tickets.len() {
+fn describe_ticket(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec<garden.core.Recording>, i: u64, machines: Vec<garden.core.Machine>, turns: Vec<garden.core.Turn>, at: str) -> str requires i < g.tickets.len() {
     let t = g.tickets[i]
     let a = g.apps[g.app(t.app) ?? 0]
     let tests = garden.core.own_tests(t, known, runs)
@@ -268,7 +275,7 @@ fn describe_ticket(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec
     if g.moved_text(i) != "" { out.push("${g.moved_text(i)}.\n") }
     out.push("next: ${garden.core.next_step(a, t, all)}\n")
     out.push("gates:\n")
-    for s in all { out.push("  ${if s.passed { "passed" } else { "not passed" }}: ${s.name} (${s.gate}), ${s.why}${{ let who = at_work(t, s.gate, machines, at); if who == "" { "" } else { "; $who" } }}\n") }
+    for s in all { out.push("  ${if s.passed { "passed" } else { "not passed" }}: ${s.name} (${s.gate}), ${s.why}${{ let who = at_work(a, t, s.gate, garden.core.all_passed(all), machines, turns, at); if who == "" { "" } else { "; $who" } }}\n") }
     if !t.plan.criteria.is_empty() { out.push("acceptance criteria:\n") }
     for c in t.plan.criteria {
         out.push("  ${c.id}: ${c.text}\n")
@@ -330,14 +337,14 @@ fn read(argv: Vec<str>, call: mcp.Tool.Call) -> Option<str> needs { std.sys.Env,
                 let left: Vec<str> = []
                 let all = garden.core.standings(g.apps[i], t, garden.core.own_tests(t, known, runs))
                 for s in all { if !s.passed { left.push(s.name.clone()) } }
-                out.push("${t.name} (${t.id}): ${all.len() - left.len()} of ${all.len()} gates${if left.is_empty() { "" } else { "; not yet: ${garden.core.joined(left, ", ")}" }}${if t.merged == "" { "" } else { "; merged" }}${all_at_work(g.apps[i], t, garden.core.own_tests(t, known, runs), machines, at)}\n")
+                out.push("${t.name} (${t.id}): ${all.len() - left.len()} of ${all.len()} gates${if left.is_empty() { "" } else { "; not yet: ${garden.core.joined(left, ", ")}" }}${if t.merged == "" { "" } else { "; merged" }}${all_at_work(g.apps[i], t, garden.core.own_tests(t, known, runs), machines, book.turns() catch { e => fail sorry(e) }, at)}\n")
             }
             return .Some(out)
         }
         "show_ticket" => {
             let id = call.decode<Which>()?.ticket
             let i = g.ticket(id) ?? fail garden.core.Invalid { at: id, why: "there is no such ticket" }
-            let said = describe_ticket(g, known, runs, i, machines, at)
+            let said = describe_ticket(g, known, runs, i, machines, book.turns() catch { e => fail sorry(e) }, at)
             if g.app(g.tickets[i].app) is .Some(k) { said.push(readiness(g.apps[k], book.machines() catch { e => fail sorry(e) })) }
             return .Some(said)
         }
@@ -566,15 +573,27 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
     let left: Vec<garden.core.File> = []
     pass_on(mut book, machine, a.id, mut left) catch { e => fail sorry(e) }
     drop_left(argv, mut book, left)?
+    let dropped: Vec<garden.core.File> = []
     let t = match mine(mut book, machine, a.id) catch { e => fail sorry(e) } {
-        .Some(t) => { let u = t.clone(); u.branch = branch.clone(); u.commit = commit.clone(); if x.ticket != "" { u.ticket = x.ticket.clone() }; if x.agent != "" { u.agent = x.agent.clone() }; u }
+        .Some(t) => { let u = t.clone(); u.branch = branch.clone(); u.commit = commit.clone(); if x.ticket != "" { u.ticket = x.ticket.clone() }; if x.agent != "" { u.agent = x.agent.clone() }
+            // What ran at another commit says nothing of this one.
+            if t.commit != commit {
+                u.live = t.live.going_on()
+                let still: Vec<str> = []
+                for f in u.live.files() { still.push(f.name.clone()) }
+                for f in t.live.files() { if !garden.core.among(still, f.name) { dropped.push(f.clone()) } }
+            }
+            u
+        }
         .None => garden.core.Turn { id: fresh_id(), machine: machine.clone(), app: a.id.clone(), branch: branch.clone(), commit: commit.clone(), ticket: x.ticket.clone(), agent: if x.agent == "" { "an agent" } else { x.agent.clone() }, pid: std.sys.Process.pid().to_u64(), asked: now() }
     }
     let all = book.turns() catch { e => fail sorry(e) }
     t.heard = now()
+    t.beat = t.heard.clone()
     let ahead = t.behind(all, t.heard)
     if t.started == "" && ahead.is_empty() { t.started = now() }
     book.put_turn(t) catch { e => fail sorry(e) }
+    drop_left(argv, mut book, dropped)?
     let lost = passed_on(mut given, book.turns() catch { e => fail sorry(e) }, a.id)
     if t.started == "" {
         let out = "${lost}Not your turn on $machine yet. Waiting for:\n"
@@ -692,6 +711,42 @@ fn end_mine(argv: Vec<str>, mut book: garden.records.Book, machine: str, app: st
 }
 
 /// Every turn this process holds ends with it.
+fn minded(t: garden.core.Turn, beat: bool) -> garden.core.Turn needs { std.sys.Process, std.sys.Clock } {
+    let u = t.clone()
+    u.live = t.live.without(|p: u64| -> bool { !alive(p) })
+    if beat && t.started != "" { u.beat = now() }
+    u
+}
+/// Beside a Garden MCP: says that its turns are held, and ends the runs in them whose process is gone. Answers whether
+/// anything changed.
+fn mind_turns(argv: Vec<str>, pid: u64, beat: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+    let book = open(argv)?
+    defer book.close()
+    let machine = machine_name()
+    let any = false
+    for t in book.turns()? { if t.machine == machine && t.pid == pid && minded(t, beat) != t { any = true } }
+    // Mostly there is nothing to do, and then nobody has to wait for the lock.
+    if !any { return false }
+    let held = lock(argv)?
+    defer held.release()
+    for t in book.turns()? { if t.machine == machine && t.pid == pid { book.put_turn(minded(t, beat))? } }
+    true
+}
+/// Ends the turns of a Garden MCP that was cut off: it can't do that itself.
+fn end_turns_of(argv: Vec<str>, pid: u64) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid, garden.records.Error } {
+    let book = open(argv)?
+    defer book.close()
+    let left: Vec<garden.core.File> = []
+    let any = false
+    {
+        let held = lock(argv)?
+        defer held.release()
+        for t in book.turns()? { if t.machine == machine_name() && t.pid == pid { any = true; for f in t.live.files() { left.push(f.clone()) }; book.end_turn(t.id)? } }
+    }
+    drop_left(argv, mut book, left)?
+    any
+}
+
 fn leave_queue(argv: Vec<str>, mut given: Vec<Given>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
     let said = end_run(argv, mut given, "") catch { _ => return }
     if said.contains("has ended; the next may start") { let _ = tell(argv) }
@@ -1021,7 +1076,7 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
     if !green { after.tickets[i].green = "" } else if t.green == "" || !garden.core.all_passed(t.standings) { after.tickets[i].green = after.tickets[i].checked.clone() }
     after = after.relying(known, runs)
     book.keep(g, after) catch { e => fail sorry(e) }
-    "${describe_ticket(after, known, runs, i, book.machines() catch { e => fail sorry(e) }, now())}${note}"
+    "${describe_ticket(after, known, runs, i, book.machines() catch { e => fail sorry(e) }, book.turns() catch { e => fail sorry(e) }, now())}${note}"
 }
 
 // Signing in. A cloud machine has no screen, so the agent passes the link on.

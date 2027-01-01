@@ -15,7 +15,7 @@ them: one that isn't there failed, whatever became of its group. It ends with 0 
   python3 tools/test.py --plan [--speed]     says which group runs which test, and what is built and started for them
   python3 tools/test.py --verdict FOLDER     says again how a run ended
 """
-import argparse, glob, json, os, re, shutil, subprocess, sys, tempfile, threading, time
+import argparse, atexit, glob, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as xml
 from concurrent.futures import ThreadPoolExecutor
 
@@ -60,7 +60,7 @@ GROUPS = [
 # keeps several processors busy while it starts.
 IPHONES = 4
 PHONES, MACHINES = threading.Semaphore(IPHONES), threading.Semaphore(2)
-PHONE_TESTS = r'^(apps|editor|iphone|team|attachments|where)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches|^site .*phone'
+PHONE_TESTS = r'^(apps|editor|iphone|team|attachments|where|working)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches|^site .*phone'
 # Those that need Garden for Linux.
 LINUX_TESTS = r'^(server|systems) '
 NEEDS = [(PHONES, PHONE_TESTS),
@@ -167,6 +167,58 @@ def stamp(names):
     return '\n'.join(lines)
 
 
+class Told:
+    """Says in the turn which tests this run will come to, so that Garden shows how many are still to come, also before the
+    first has begun. Each group's own listener says the rest. Nothing of the run depends on it."""
+    def __init__(self, planned, folder):
+        self.turn, self.file, self.done = os.environ.get('GARDEN_TURN'), os.path.join(folder, 'told.json'), threading.Event()
+        self.run = {'id': 'plan-%d' % os.getpid(), 'pid': os.getpid(), 'running': True}
+        # A Garden from before a turn held several runs would take each word of this for all there is.
+        if self.turn and not self.knows():
+            self.turn = None
+        if self.turn:
+            self.say(self.tests(planned))
+            self.beat = threading.Thread(target=self.beats, daemon=True)
+            self.beat.start()
+
+    def knows(self):
+        try:
+            return 'runs' in subprocess.run([os.environ.get('GARDEN_BIN') or 'garden', 'progress', '--knows'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60).stdout
+        except Exception:
+            return False
+
+    def tests(self, planned):
+        try:
+            from robot.api import TestSuite
+            out = []
+            for file in sorted({f for _, f, _ in planned}):
+                mine = [t for _, f, tests in planned if f == file for t in tests]
+                out += [{'name': t.name, 'tags': [str(x) for x in t.tags], 'run': self.run['id'], 'file': file + '.robot'} for t in TestSuite.from_file_system(os.path.join(ROOT, TESTS, file + '.robot')).all_tests if t.name in mine]
+            return out
+        except Exception as e:
+            print('test: Garden isn\'t told what is to come: %s' % e, flush=True)
+            return []
+
+    def say(self, tests=()):
+        try:
+            with open(self.file, 'w') as f:
+                json.dump({'running': self.run['running'], 'runs': [self.run], 'tests': list(tests)}, f)
+            subprocess.run([os.environ.get('GARDEN_BIN') or 'garden', 'progress', self.turn, self.file], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        except Exception:
+            pass  # Nobody is watching, then.
+
+    def beats(self):
+        while not self.done.wait(15):
+            self.say()
+
+    def end(self):
+        if self.turn:
+            self.done.set()
+            self.beat.join(60)
+            self.run['running'] = False
+            self.say()
+
+
 # What each of the two builds leaves, to know it again.
 LEAVES = {'mac': ['bin/garden', 'bin/sync-service'] + [b for b in BUILT if b not in ('bin', 'linux')], 'linux': ['linux']}
 
@@ -230,6 +282,8 @@ def main():
         shutil.rmtree(os.path.join(out, g[0]), ignore_errors=True)
     with open(os.path.join(out, 'plan.json'), 'w') as f:
         json.dump(planned, f, indent=1)
+    told = Told(planned, out)
+    atexit.register(told.end)
     copies = tempfile.mkdtemp(prefix='garden-tests-')
     pool_ = os.path.join(copies, 'phones')
     first = ThreadPoolExecutor(1).submit(phones, pool_, min(IPHONES, needs(planned, PHONE_TESTS)))

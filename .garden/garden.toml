@@ -191,6 +191,39 @@ id = "correct"
 name = "An entry is corrected at its address, or taken down with its pictures and videos"
 
 [[scenario]]
+id = "work"
+name = "Where agents work"
+about = "What is being tested now, which tickets and gates it counts for, and who does it."
+
+[[scenario.case]]
+id = "turns"
+name = "A dot turns for every ticket that needs the use case running now"
+
+[[scenario.case]]
+id = "held"
+name = "A ticket shows that an agent holds a turn for it, also between two tests"
+
+[[scenario.case]]
+id = "counts"
+name = "A running use case names the tickets and gates it counts for"
+
+[[scenario.case]]
+id = "share"
+name = "A ticket says how many of its tests passed, run and are to come"
+
+[[scenario.case]]
+id = "unbound"
+name = "A run for no ticket shows which tickets it can turn green"
+
+[[scenario.case]]
+id = "icon"
+name = "The pulsing icon opens what is running, and who runs it where"
+
+[[scenario.case]]
+id = "over"
+name = "Within ten seconds of the end of a run or its agent, everything stands still"
+
+[[scenario]]
 id = "guided"
 name = "An agent is told what to do next"
 about = "What an agent would have to remember or work out, Garden says: how a ticket is done, what is left, and where to run it."

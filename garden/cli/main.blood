@@ -184,12 +184,12 @@ fn look(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, 
                 let all = garden.core.standings(g.apps[i], t, garden.core.own_tests(t, known, runs))
                 let n: u64 = 0
                 for s in all { if s.passed { n += 1 } }
-                std.sys.Stdio.write_out("${t.name} (${t.id}): $n of ${all.len()} gates${all_at_work(g.apps[i], t, garden.core.own_tests(t, known, runs), machines, now())}\n") ?? ()
+                std.sys.Stdio.write_out("${t.name} (${t.id}): $n of ${all.len()} gates${all_at_work(g.apps[i], t, garden.core.own_tests(t, known, runs), machines, book.turns()?, now())}\n") ?? ()
             }
             _ => {
                 if argv.len() < 2 { return complain("which one? `garden ticket ID`") }
                 let i = g.ticket(argv[1]) ?? return complain("there is no ticket ${argv[1]}")
-                std.sys.Stdio.write_out(describe_ticket(g, known, runs, i, machines, now())) ?? ()
+                std.sys.Stdio.write_out(describe_ticket(g, known, runs, i, machines, book.turns()?, now())) ?? ()
                 let a = g.apps[g.app(g.tickets[i].app) ?? 0]
                 return if garden.core.all_passed(garden.core.standings(a, g.tickets[i], garden.core.own_tests(g.tickets[i], known, runs))) { 0 } else { 1 }
             }
@@ -236,6 +236,8 @@ const NO_TURN: u8 = 3
 
 /// Keeps how far a run has come with its turn, and tells the team. A turn that has ended stays so.
 fn progress(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    // What a runner may say here, for one that could be older or newer than this Garden.
+    if argv.len() == 2 && argv[1] == "--knows" { std.sys.Stdio.write_out("runs\n") ?? (); return 0 }
     if argv.len() < 3 { return complain("usage: garden progress TURN FILE") }
     let live = try { std.json.decode<garden.core.Live>(std.sys.Fs.read_text(argv[2])?)? } catch { _ => return complain("${argv[2]} can't be read") }
     try {
@@ -278,10 +280,8 @@ fn kept_file(argv: Vec<str>, mut book: garden.records.Book, f: garden.core.File,
 
 /// Under the lock, so a turn that is just ending doesn't come back.
 fn keep_progress(argv: Vec<str>, mut book: garden.records.Book, turn: str, live: garden.core.Live) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
-    let live = live.clone()
-    live.at = now()
     let held = lock(argv)?
     defer held.release()
-    for t in book.turns()? { if t.id == turn { let u = t.clone(); u.live = live.clone(); book.put_turn(u)?; return true } }
+    for t in book.turns()? { if t.id == turn { let u = t.clone(); u.live = t.live.with(live, now()); book.put_turn(u)?; return true } }
     false
 }

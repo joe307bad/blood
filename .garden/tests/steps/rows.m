@@ -55,6 +55,14 @@ static NSString *does(NSString *order) {
     [(UIControl *)v sendActionsForControlEvents:UIControlEventTouchUpInside];
     return said;
   }
+  if ([p[0] isEqual:@"scroll"]) {
+    // The page itself: what is tall enough to be it, and can move up.
+    __block UIScrollView *page = nil;
+    each(window(), ^(UIView *v) { if ([v isKindOfClass:UIScrollView.class] && v.bounds.size.height > 400 && !page) page = (UIScrollView *)v; });
+    CGFloat end = page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.size.height, top = -page.adjustedContentInset.top;
+    page.contentOffset = CGPointMake(page.contentOffset.x, MAX(top, MIN(top + p[1].doubleValue, end)));
+    return [NSString stringWithFormat:@"%.0f", page.contentOffset.y - top];
+  }
   UIButton *b = called(p[1]);
   UIScrollView *s = line(b);
   if (!b || !s) return @"no such button";

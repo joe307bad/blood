@@ -119,13 +119,20 @@ fn watch_beside(argv: Vec<str>, at: Here) -> u8 needs { std.sys.Env, std.sys.Fs,
         let over = if on_windows() { std.sys.Clock.sleep(std.time.seconds(1)); !alive(of) } else { ended(1_000_000_000) }
         if over {
             // However it ended, also when it was cut off.
-            if of > 0 { if stop_work(argv, of) catch { _ => false } { let _ = tell(argv) } }
+            if of > 0 {
+                let (worked, held) = (stop_work(argv, of) catch { _ => false }, try { end_turns_of(argv, of)? } catch { garden.core.Invalid { .. } => false, garden.records.Error { .. } => false })
+                if worked || held { let _ = tell(argv) }
+            }
             if at.top != "" { let _ = try plans_once(argv, at) }
             return 0
         }
-        if of > 0 && std.sys.Clock.now() - beat > garden.core.BEAT * 1_000_000_000 {
-            beat = std.sys.Clock.now()
-            if still_work(argv, of) catch { _ => false } { let _ = tell(argv) }
+        if of == 0 { continue }
+        let due = std.sys.Clock.now() - beat > garden.core.BEAT * 1_000_000_000
+        if due || turn % 3 == 0 {
+            if due { beat = std.sys.Clock.now() }
+            let worked = due && (still_work(argv, of) catch { _ => false })
+            let held = try { mind_turns(argv, of, due)? } catch { garden.core.Invalid { .. } => false, garden.records.Error { .. } => false }
+            if worked || held { let _ = tell(argv) }
         }
     }
 }
