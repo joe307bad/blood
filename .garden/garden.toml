@@ -415,6 +415,10 @@ id = "attachments"
 name = "Screenshots and recordings on a ticket show what it is about"
 
 [[scenario.case]]
+id = "record"
+name = "A Robot run is recorded at its commit, with its pictures, and a failure says why"
+
+[[scenario.case]]
 id = "mac"
 name = "On a Mac, a person attaches files by choosing, dropping or pasting them"
 
