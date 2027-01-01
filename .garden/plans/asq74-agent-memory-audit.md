@@ -1,6 +1,6 @@
 # What Garden guarantees, and what an agent has to remember
 
-An investigation at `19550e76d93070df6d752fb2c2de9385f39e666f`, on 2027-01-01. Nothing in Garden is changed by it.
+An investigation at `6f1d744bf324f43bab10b65ba1b6058f6d4894cd`, on 2027-01-01. Nothing in Garden is changed by it.
 
 ## In short
 
@@ -197,12 +197,12 @@ Each was left out in an empty project with the real `garden mcp`. `skipped.sh NA
 
 #### 19. Say which step you are at
 
-- **Garden now:** `start_work` is the agent's word. A run in a turn for a ticket turns that ticket's dot too. A run for no ticket, or for another one with the same use case, turns none.
-- **Left out:** No dot turns during a whole run. On 2026-12-31 114 tests for many tickets ran like that.
-- **Can people tell?** Only in the queue, which has the turn.
-- **Code:** `garden/cli/mcp.blood: tool("start_work"`
+- **Garden now:** A turn for a ticket, and a run of a test that a ticket needs, turn that ticket's dot by themselves. Everything else, such as writing criteria or the code, shows only with `start_work`.
+- **Left out:** Nobody sees that somebody works on a ticket until its tests run. Before `ksdd3` not even those showed: on 2026-12-31 114 tests for many tickets ran without one dot turning.
+- **Can people tell?** No. The ticket looks as if nobody had it.
+- **Code:** `garden/core/origin.blood: pub fn Ticket.at_work`
 - **Tried:** skipped.sh no-start-work, check.sh working
-- **Instead:** **Garden does it.** Branch `agent-at-work` (`ksdd3`) turns the dot of every ticket that needs the use case running now. `start_work` stays for what isn't a test.
+- **Instead:** **Remind.** `show_ticket` is how work on a ticket begins, so its answer can name the call that is missing. The tests are done: `ksdd3`, in the pull request below this one.
 
 #### 20. Say that you stopped
 
@@ -271,10 +271,10 @@ None is made yet: which of them Joe wants is to be decided first. In this order:
 7. **`end_run` hands in what the run left.** Steps 11 and 14.
 8. **An old session starts the new Garden by itself.** Step 13.
 9. **What is removed can be brought back.** Step 18.
-10. **Smaller reminders:** garden.toml changed, somebody else is on the ticket, a step that is done stops turning. Steps 17, 20 and 21.
+10. **Smaller reminders:** garden.toml changed, somebody else is on the ticket, nobody said who is, a step that is done stops turning. Steps 17, 19, 20 and 21.
 11. **A ticket says whether it is released.** Step 25.
 
-Tickets that exist already: `pukf5` (step 12), `shared-queue` (step 15), `ksdd3` (step 19), `yf5h6` (step 6).
+Tickets that exist already: `pukf5` (step 12), `shared-queue` (step 15), `yf5h6` (step 6). `ksdd3` (step 19) is in a pull request.
 
 ## What was not tried
 

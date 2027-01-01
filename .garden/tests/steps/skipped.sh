@@ -64,10 +64,11 @@ $(echo "$out" | sed -n '/acceptance criteria/,$p' | head -5)" ;;
     git checkout -q HEAD~1 -- tests/shop.robot; git commit -qm "without it"; out=$(ask 3 'start_run {"app":"shop","ticket":"go"}'); run "$out"; folder=$(grep -o "^Output: .*" ran.txt | sed 's/^Output: *//')
     for c in "add_evidence {\"app\":\"shop\",\"output\":\"$folder\"}" 'end_run {}' 'check_gates {"ticket":"go"}'; do ask 3 "$c" >/dev/null; done
     stands "Scenario passed"; hasnt "$(garden ticket go || true)" "pays back"; told "After that test was deleted" "$(gate "Scenario passed")" ;;
-  no-start-work) # A run that isn't for a ticket, though a ticket needs its test. The apps turn a dot only for a turn's own ticket.
-    slow 4s; shop; session 3; out=$(ask 3 'start_run {"app":"shop","agent":"Claude"}'); run "$out" & until_status "at test 1 of 1, It pays"
-    out=$(garden status | grep "by Claude"); hasnt "$out" " for "; hasnt "$(garden tickets)" "in progress"; hasnt "$(garden ticket go || true)" "in progress"
-    told "The ticket, while its only test runs" "$(garden tickets | grep go)"; told "The queue" "$(echo "$out" | sed 's/, since.*//')"; until_status "running: shop" ;;
+  no-start-work) # An agent works on a ticket and doesn't say so. Nobody sees it until a test that the ticket needs runs.
+    slow 4s; shop; session 3; ask 3 'show_ticket {"ticket":"go"}' >/dev/null; ask 3 'save_ticket {"id":"go","criteria":["People can pay","They get a receipt"]}' >/dev/null
+    hasnt "$(garden tickets)" "in progress"; told "While it writes the criteria" "$(garden tickets | grep go)"
+    out=$(ask 3 'start_run {"app":"shop","agent":"Claude"}'); run "$out" & until_status "at test 1 of 1, It pays"
+    has "$(garden tickets)" "Scenario passed in progress by Claude"; told "While the test that it needs runs" "$(garden tickets | grep go)"; wait $! ;;
   no-end-work) # The step is done, and the agent doesn't say so.
     shop; session 3; ask 3 'start_work {"ticket":"go","gate":"passed","agent":"Claude"}' >/dev/null; ran PASS ""
     for c in 'start_run {"app":"shop","ticket":"go"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'end_run {}'; do ask 3 "$c" >/dev/null; done

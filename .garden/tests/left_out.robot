@@ -71,7 +71,7 @@ Robot with the listener runs nothing once the turn has ended
     [Tags]    case:garden/left-out/lost    AC-2    AC-3
     Shown    turn-gone
 
-A run for no ticket turns no dot of the tickets that need it
+Work that nobody announced shows only once tests run
     [Tags]    case:garden/left-out/hidden    AC-2    AC-3
     Shown    no-start-work
 
