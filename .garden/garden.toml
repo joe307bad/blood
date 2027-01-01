@@ -162,6 +162,35 @@ id = "number"
 name = "A benchmark is a gate with a number and a limit"
 
 [[scenario]]
+id = "site"
+name = "A site of results and releases"
+about = "Chosen results and releases as plain pages, in a folder that somebody names. Garden uploads nothing."
+
+[[scenario.case]]
+id = "result"
+name = "A ticket's results become an entry, with its name, commit, tests, screenshots and videos"
+
+[[scenario.case]]
+id = "release"
+name = "A release is on the same timeline, with its version, notes and downloads"
+
+[[scenario.case]]
+id = "order"
+name = "The newest entry is first, and each has an address of its own"
+
+[[scenario.case]]
+id = "static"
+name = "The site is files alone, and works on a phone and on a computer"
+
+[[scenario.case]]
+id = "chosen"
+name = "Nothing is published by itself, and somebody sees first what will be public"
+
+[[scenario.case]]
+id = "correct"
+name = "An entry is corrected at its address, or taken down with its pictures and videos"
+
+[[scenario]]
 id = "guided"
 name = "An agent is told what to do next"
 about = "What an agent would have to remember or work out, Garden says: how a ticket is done, what is left, and where to run it."
