@@ -36,12 +36,13 @@ sync-service
 | `SYNC_PORT` | The port to listen on | `8080` |
 | `SYNC_HOST` | The one address to listen on | all of them |
 | `SYNC_PAGE` | An HTML file to show at `/` | nothing is there |
+| `SYNC_CERT`, `SYNC_CERT_KEY` | A certificate and its key, as PEM files. Clients are then only spoken to encrypted | not encrypted |
 
 It copies the tables as of one moment, then follows changes from exactly that moment. When it is ready it says how many rows it read. `GET /probes/liveness` answers without a token.
 
 <Note>
 
-The connection to Postgres isn't encrypted, and the service offers no TLS of its own. Keep both on a private network.
+The connection to Postgres isn't encrypted. Without `SYNC_CERT`, neither are the clients'. Keep what isn't encrypted on a private network.
 
 </Note>
 
@@ -65,3 +66,23 @@ With `SYNC_LOGIN`, the service also accepts access tokens from a provider such a
 ## The same id twice
 
 If a table's primary key has more columns than `id`, such as `(team, id)`, two teams can use the same `id`. Clients only ever see their own.
+
+## In your own program
+
+`sync.service` is a library. `serve_alone` runs the whole service inside your program, with one SQLite file in place of Postgres. People sign in at a provider such as Keycloak.
+
+```blood
+sync.service.serve_alone(sync.service.Alone {
+    folder: "/data", rules, issuer: "https://login.example.org/realms/notes", port: 8437
+    product: sync.core.Product { name: "Notes", id: "notes" }
+})?
+```
+
+`product` is what people and files meet instead of Sync's name:
+
+| From | Comes |
+|---|---|
+| `name` | The headers `Notes-Device` and `Notes-Team`, and the authority `Notes server ...` of a certificate it makes itself |
+| `id` | `notes.db` and its daily backups, the name `notes-server.internal` in that certificate, what log lines begin with, the audience a token must have, and the sign-in client unless `client` names one |
+
+Give the client the same `product`, in `sync.client.Service`. Both must agree, and a change leaves existing data and devices behind. Without one, it is `Sync` and `sync`.

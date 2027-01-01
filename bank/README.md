@@ -1,6 +1,6 @@
 # Bank
 
-A container registry written in Blood. **Optional:** phase 6 of the [workspace plan](../README.md), started once Vessel can pull and push images.
+A container registry written in Blood. **Optional:** phase 5 of the [workspace plan](../README.md), started once Vessel can pull and push images.
 
 ## Why it's cheap to build here
 

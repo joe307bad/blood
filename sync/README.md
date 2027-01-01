@@ -2,7 +2,7 @@
 
 A port of [PowerSync](https://www.powersync.com) to Blood: an offline-first sync engine that keeps a local SQLite database on each device in sync with a shared Postgres database.
 
-Garden is its first user: every Garden instance works offline against its own SQLite database, and a team of instances syncs through Postgres. Nothing in it is specific to Garden, so any Blood app can use it.
+Each device works offline against its own SQLite database, and a team of devices syncs through Postgres. Any Blood app can use it. The app gives Sync its own name, so files, headers and certificates carry the product's and not Sync's (`sync.core.Product`).
 
 > [!NOTE]
 > PowerSync's [service](https://github.com/powersync-ja/powersync-service), [SQLite core](https://github.com/powersync-ja/powersync-sqlite-core) and SDKs are licensed under Apache 2.0. This port keeps their license and notices, credits the original authors, and marks what we changed. "PowerSync" is JourneyApps' name; this project doesn't use it as its own.
@@ -12,14 +12,15 @@ Garden is its first user: every Garden instance works offline against its own SQ
 | Package | Job |
 |---|---|
 | `sync.core`, `caps: []` | Sync rules, buckets, checksums, the protocol's messages, and decoding Postgres's change stream |
-| `sync.service` | One process that follows Postgres and streams to clients, and writes their uploads |
+| `sync.service` | Follows Postgres, streams to clients and writes their uploads, in one process. A library |
+| `sync.server` | `sync-service`, the program around it |
 | `sync.local` | The device's half: queue of changes, checkpoints applied whole or not at all |
-| `sync.client` | Connects the two; `garden sync` uses it |
+| `sync.client` | Connects the two |
 | `sync.load` | The benchmark's clients, which speak to either service |
 
 ### Against the official service
 
-Its use cases, [Robot tests and benchmarks](../.garden/sync) run beside Postgres, MongoDB and the official service in containers: `robot .garden/sync/tests` and `sh .garden/bench.sh sync`. Medians on an i7-6700 ([record](../docs/records/sync.json)):
+Its use cases, [Robot tests and benchmarks](../quality/sync) run beside Postgres, MongoDB and the official service in containers: `robot quality/sync/tests` and `sh quality/bench.sh sync`. Medians on an i7-6700 ([record](../docs/records/sync.json)):
 
 | | Sync | PowerSync |
 |---|---|---|
@@ -32,10 +33,10 @@ Its use cases, [Robot tests and benchmarks](../.garden/sync) run beside Postgres
 
 ### Limits
 
-- Buckets live in memory only. After a restart the service reads the tables again, and clients download again.
+- With Postgres, buckets live in memory only. After a restart the service reads the tables again, and clients download again.
 - A subset of the sync rules language; every table needs an `id` column; no compaction; no sync streams.
 - Clients must accept NDJSON. The official SDKs weren't tried against this service, nor our client against the official one; only the load client speaks to both.
-- No TLS to Postgres and none of its own: run it on a private network or behind a proxy.
+- No TLS to Postgres: keep the two on a private network. Clients are spoken to encrypted only if the service is given a certificate.
 
 The rest of this page is the original design.
 
@@ -98,7 +99,7 @@ The rest of this page is the original design.
 The goal is **wire compatibility with PowerSync**, which gives us two ways to check the port:
 
 - **Our client against the official service, and the official SDKs against our service.** If PowerSync's own Swift, Kotlin or JavaScript SDK syncs correctly with the Blood service, the protocol is right.
-- **Garden benchmarks the port against the original.** The official PowerSync service is the baseline in Garden: same Postgres, same data, same load profiles. Guardrails cover initial sync time, catch-up after a week offline, end-to-end latency from a Postgres write to every client, and memory per connected client.
+- **Benchmarks of the port against the original.** The official PowerSync service is the baseline: same Postgres, same data, same load profiles. Guardrails cover initial sync time, catch-up after a week offline, end-to-end latency from a Postgres write to every client, and memory per connected client.
 
 ## Milestones
 
@@ -107,5 +108,5 @@ The goal is **wire compatibility with PowerSync**, which gives us two ways to ch
 3. `sync.pg`: logical replication from Postgres, decoded and tested against a real Postgres in a container.
 4. `sync.service` and `sync.storage`: the Blood service syncs our client, then the official SDKs.
 5. `sync.files` for large attachments.
-6. Garden instances on three machines sync through one team Postgres, including a machine that was offline for days.
-7. Benchmarks in Garden against the official PowerSync service.
+6. Devices on three machines sync through one team Postgres, including a machine that was offline for days.
+7. Benchmarks against the official PowerSync service.

@@ -1,17 +1,17 @@
 ---
 title: "tools"
 order: 0
-description: "Renames an application everywhere, and proves that it can."
+description: "Renames a product everywhere, and measures products against their rivals."
 ---
 
-## Rename an application
+## Rename a product
 
 ```sh
 sh tools/rename.sh sync relay
 git diff
 ```
 
-This changes folders, packages, programs, settings such as `SYNC_KEY`, scripts, pipelines, photographs, these docs and the catalogue. The new name is lower-case letters and digits. It needs `garden` and Perl.
+This changes folders, packages, programs, settings such as `SYNC_KEY`, scripts, pipelines, these docs and its folder in `quality`. The new name is lower-case letters and digits. It needs Perl.
 
 Read the diff before you commit. Lower-case words in prose are left alone, because "sync" is also a verb.
 
@@ -20,8 +20,6 @@ Read the diff before you commit. Lower-case words in prose are left alone, becau
 | Stays | Because |
 |---|---|
 | Records in `docs/records/` | They say what was measured, under the name it had |
-| The app's bundle identifier | It can't change once the app is on TestFlight. Nobody sees it |
-| `~/.garden/garden.db` | People's data is there |
 | `/sync/stream` | It is PowerSync's address, not ours |
 
 ## Prove it
@@ -30,4 +28,16 @@ Read the diff before you commit. Lower-case words in prose are left alone, becau
 sh tools/rename.sh --check
 ```
 
-This copies the workspace, renames all five applications in the copy and compiles the result. It also checks that history recorded under the old names still counts. It takes less than a minute and changes nothing outside the copy. CI runs it as one of Garden's use cases.
+This copies the workspace, renames Sync, Vessel and Marrow in the copy and compiles the result. It changes nothing outside the copy, and needs `blood`.
+
+## Measure
+
+`tools/checks` is the program behind `sh quality/bench.sh PRODUCT`. It runs the benchmarks in a product's `product.toml` and judges its limits. Contenders take turns in a shuffled order, so a busy moment hurts them equally. It then resamples the results to find the range that the true median, or the ratio of two medians, lies in with 95% confidence.
+
+| Answer | Meaning |
+|---|---|
+| holds | The whole range is on the right side of the limit |
+| **FAILS** | The whole range is on the wrong side |
+| unsure | The range crosses the limit: take more samples, or find a quieter machine |
+
+Only *holds* passes.

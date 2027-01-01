@@ -25,12 +25,14 @@ for (const g of guides) if (!sections.some((s) => s.folder === g.folder)) throw 
 const docs = sections.flatMap((s) => [...s.guides, ...s.reference].map((p) => ({ ...p, kind: 'docs', section: s })))
 
 export const pages = [
-  { path: '/', kind: 'home', title: 'Blood, from the button to the boot', description: 'Native Mac and iPhone apps, a sync engine, a container runtime and an operating system, written in one language and measured against what they would replace.' },
+  { path: '/', kind: 'home', title: 'Blood, from the database to the boot', description: 'A sync engine, a container runtime and an operating system, written in one language and measured against what they would replace.' },
   ...docs.map((p) => ({ ...p, label: `Docs / ${p.section.title}` })),
   { path: '/blog/', kind: 'blog', title: 'Blog', description: 'What we built, how fast it is, and what is still missing.', label: 'Blog' },
   ...posts.map((p) => ({ ...p, kind: 'post', label: 'Blog' })),
 ]
 
+/// The mark beside the site's name.
+const icon = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill="#b91c1c" d="M16 2l9.9 9.9a14 14 0 1 1-19.8 0z"/></svg>')}`
 const day = (date) => new Date(`${date}T00:00:00Z`).toLocaleDateString('en-GB', { dateStyle: 'long', timeZone: 'UTC' })
 const prose = 'prose prose-neutral dark:prose-invert max-w-none prose-headings:tracking-tight prose-headings:scroll-mt-20 prose-a:decoration-neutral-400 prose-a:underline-offset-4 prose-img:rounded-lg prose-code:font-medium prose-code:before:content-none prose-code:after:content-none prose-th:text-left'
 const focus = 'rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 dark:focus-visible:outline-red-400'
@@ -166,7 +168,7 @@ export function render(page, { assets, url }) {
         <title>{title}</title>
         <meta name="description" content={page.description} />
         <link rel="canonical" href={url(page.path)} />
-        <link rel="icon" href="/shots/icon.png" />
+        <link rel="icon" href={icon} />
         <meta property="og:site_name" content="blood" />
         <meta property="og:type" content={page.kind === 'post' ? 'article' : 'website'} />
         <meta property="og:title" content={page.title} />
