@@ -75,15 +75,16 @@ Prepare
 Open The Mac App At
     [Arguments]    ${place}
     ${app}=    Start Process    ${OPEN}/Contents/MacOS/Garden    --show    ${place}    env:GARDEN_DB=${WORK}/garden.db
-    Mac Window Should Say    ${app.pid}    origin-opened    Garden
+    Mac Window Should Say    ${app.pid}    origin-opened    Apps
     Reach Into App    ${app.pid}
     Set Test Variable    ${MAC}    ${app.pid}
     RETURN    ${app}
 
 The iPhone Shows The Run
-    Iphone Uses    ${WORK}/garden.db
+    ${now}=    Results As They Are Now
+    Iphone Uses    ${now}
     Look Into The iPhone At    track
-    ${lines}=    iPhone Lines Say    in progress by Helper
+    iPhone Lines Say    in progress by Helper
 
 Leave Everything
     Nobody Works

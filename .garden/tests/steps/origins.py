@@ -128,6 +128,15 @@ class origins:
             self.away.end()
         self.run = self.away = None
 
+    @keyword
+    def results_as_they_are_now(self):
+        """A copy of the database with what was written last, which SQLite keeps beside it while others have it open."""
+        now = os.path.join(os.path.dirname(self.database), 'now.db')
+        if os.path.exists(now):
+            os.remove(now)
+        subprocess.run(['sqlite3', self.database, ".backup '%s'" % now], check=True, capture_output=True)
+        return now
+
     # --- what the dots look like
 
     def _mac(self, pid, path):
@@ -153,8 +162,8 @@ class origins:
         lines = rows_._rows()
         pictures.picture(s.phone, path)
         wide, _, rows = pictures.pixels(path)
-        width = max(o.x + o.w for o in rows_._all())
-        scale = round(wide / width)
+        # The app's own width: what can be slid sideways is wider than the screen.
+        scale = round(wide / float(rows_._ask('tree-width')))
         return rows, scale, 9.6, [(d[2].middle[0] * scale, d[2].middle[1] * scale, b.text) for b, _, d, _ in lines]
 
     def _look(self, rows, scale, size, x, y):

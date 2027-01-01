@@ -43,6 +43,7 @@ static NSString *tree(void) {
 static NSString *does(NSString *order) {
   NSArray<NSString *> *p = [order componentsSeparatedByString:@"\t"];
   if ([p[0] isEqual:@"tree"]) return tree();
+  if ([p[0] isEqual:@"tree-width"]) return [NSString stringWithFormat:@"%.1f", window().bounds.size.width];
   if ([p[0] isEqual:@"press"]) {
     UIView *v = [window() hitTest:CGPointMake(p[1].doubleValue, p[2].doubleValue) withEvent:nil];
     while (v && ![v isKindOfClass:UIControl.class]) v = v.superview;
