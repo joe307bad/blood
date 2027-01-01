@@ -1,5 +1,5 @@
-/// `checks`: runs the benchmarks in a product's `.garden` folder and judges its guardrails, so nothing
-/// gets slower or bigger unseen. `sh .garden/bench.sh` uses it. What must work is proved by Robot tests.
+/// `checks`: runs the benchmarks in a product's folder in `quality` and judges its guardrails, so nothing
+/// gets slower or bigger unseen. `sh quality/bench.sh` uses it. What must work is proved by Robot tests.
 Package {
     name: "checks"
     src: "."

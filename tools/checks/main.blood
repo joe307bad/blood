@@ -1,7 +1,7 @@
 namespace checks
 
 const USAGE: str = """
-usage: checks FILE [options]   runs the [[benchmark]]s in a garden.toml and judges its [[guardrail]]s
+usage: checks FILE [options]   runs the [[benchmark]]s in a product.toml and judges its [[guardrail]]s
        --only BENCHMARK  --samples N  --candidate NAME  --json FILE
 Commands run in this folder. Exits 0 only if every guardrail holds.
 $$CHECKS_INSTANCE names this machine in the record; otherwise its host name does.

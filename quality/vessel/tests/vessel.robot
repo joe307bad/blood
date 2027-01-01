@@ -1,5 +1,5 @@
 *** Settings ***
-Documentation     Vessel, as it is in this checkout, in the place that .garden/vessel/place.sh prepares.
+Documentation     Vessel, as it is in this checkout, in the place that quality/vessel/place.sh prepares.
 Resource          ../../place.resource
 Suite Setup       Open The Place    vessel
 Suite Teardown    Close The Place

@@ -1,5 +1,5 @@
 *** Settings ***
-Documentation     Sync, as it is in this checkout, in the place that .garden/sync/place.sh prepares.
+Documentation     Sync, as it is in this checkout, in the place that quality/sync/place.sh prepares.
 Resource          ../../place.resource
 Suite Setup       Open The Place    sync
 Suite Teardown    Close The Place

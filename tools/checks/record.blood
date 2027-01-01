@@ -1,6 +1,6 @@
 namespace checks
 
-/// Everything about one run of Garden, never edited after it is written.
+/// Everything about one run of `checks`, never edited after it is written.
 @derive(std.Json)
 pub struct Record {
     pub id: str

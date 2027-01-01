@@ -1,5 +1,5 @@
 # What Vessel must do, and how fast and small it must be next to Docker, Podman, runc and crun.
-# The Robot tests in tests/ prove each use case: `robot .garden/vessel/tests`. `sh .garden/bench.sh vessel`
+# The Robot tests in tests/ prove each use case: `robot quality/vessel/tests`. `sh quality/bench.sh vessel`
 # runs the benchmarks at the end. Both work in the place that place.sh prepares, in Docker.
 # Change this file in the same pull request as the code it is about.
 
@@ -24,8 +24,8 @@ help = "Vessel runs on x86-64 Linux only. GitHub's bench.yml runs its tests: gh 
 id = "robot"
 name = "Robot Framework"
 check = "python3 -c 'import robot' && command -v robot"
-install = "python3 -m venv ~/.garden/robot-venv && ~/.garden/robot-venv/bin/pip install --quiet robotframework"
-path = ["~/.garden/robot-venv/bin"]
+install = "python3 -m venv ~/.cache/blood-workspace/robot-venv && ~/.cache/blood-workspace/robot-venv/bin/pip install --quiet robotframework"
+path = ["~/.cache/blood-workspace/robot-venv/bin"]
 help = "Needs Python 3 and the network."
 
 [[scenario]]
@@ -209,7 +209,7 @@ name = "Containers find each other by name"
 id = "outside"
 name = "A container on its own network reaches the internet"
 
-# How fast and small it must be. `checks` (tools/checks) runs these; Garden leaves them be.
+# How fast and small it must be. `checks` (tools/checks) runs these.
 
 # The same bundle, runtime against runtime: create, start, run /bin/true, wait, delete.
 [[benchmark]]

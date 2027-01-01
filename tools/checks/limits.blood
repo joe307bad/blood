@@ -1,4 +1,4 @@
-/// `garden.toml`: how fast and small an application must be, and against whom.
+/// `product.toml`: how fast and small an application must be, and against whom.
 namespace checks
 
 @derive(Eq, Show)
@@ -58,8 +58,8 @@ fn number(v: toml.Value, key: str) -> Option<f64> {
 /// `who` is the application itself: the first contender in every benchmark.
 pub fn Limits.parse(who: str, text: str) -> Limits fails { Invalid } {
     let doc = toml.parse(text) catch { e => fail Invalid { at: "line ${e.line}", why: e.msg.clone() } }
-    // `[app]` and `[[scenario]]` are Garden's: what the application is and what it must do.
-    only(doc, ["benchmark", "guardrail", "app", "need", "scenario"], "garden.toml")?
+    // `[app]`, `[[need]]` and `[[scenario]]` aren't judged here: what the application is, needs and must do.
+    only(doc, ["benchmark", "guardrail", "app", "need", "scenario"], "product.toml")?
     let p = Limits {}
     for b in doc.get_array("benchmark") ?? [] {
         let name = need(b, "name", "benchmark")?
@@ -97,8 +97,8 @@ pub fn Limits.parse(who: str, text: str) -> Limits fails { Invalid } {
     p
 }
 
-/// Whose `garden.toml` it is: the `id` under `[app]`.
+/// Whose `product.toml` it is: the `id` under `[app]`.
 pub fn product_in(text: str) -> str fails { Invalid } {
     let doc = toml.parse(text) catch { e => fail Invalid { at: "line ${e.line}", why: e.msg.clone() } }
-    need(doc.get("app") ?? fail Invalid { at: "garden.toml", why: "needs an [app] table" }, "id", "[app]")?
+    need(doc.get("app") ?? fail Invalid { at: "product.toml", why: "needs an [app] table" }, "id", "[app]")?
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What a Robot run proved, as the site reads it: every use case of a product with a tagged test, and
 whether all of its tests passed. A test that was skipped proves nothing and is left out.
-usage: python3 .garden/cases.py PRODUCT output.xml > docs/records/PRODUCT-cases.json"""
+usage: python3 quality/cases.py PRODUCT output.xml > docs/records/PRODUCT-cases.json"""
 import json, subprocess, sys
 from robot.api import ExecutionResult
 

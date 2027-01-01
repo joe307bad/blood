@@ -13,8 +13,8 @@ Open The Place
     [Arguments]    ${product}
     ${docker}=    Run Process    docker    info    stderr=STDOUT    timeout=20s
     Skip If    ${docker.rc} != 0    needs Docker, which isn't running here
-    Set Suite Variable    ${PLACE}    .garden/${product}/place.sh
-    IF    $BUILD == 'yes'    Must Work    .garden/linux.sh    ${product}
+    Set Suite Variable    ${PLACE}    quality/${product}/place.sh
+    IF    $BUILD == 'yes'    Must Work    quality/linux.sh    ${product}
     ${out}=    Must Work    ${PLACE}    open
     Skip If    ': skipped' in $out    ${out}
 

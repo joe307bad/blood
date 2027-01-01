@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds what the products' tests and benchmarks run into target/linux, for x86-64, in the toolchain's
-# image: the same on a Mac and on Linux. usage: sh .garden/linux.sh [vessel|sync|marrow]...
+# image: the same on a Mac and on Linux. usage: sh quality/linux.sh [vessel|sync|marrow]...
 set -eu
 cd "$(dirname "$0")/.."
 SRC=${SRC:-$PWD}

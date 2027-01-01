@@ -1,7 +1,7 @@
 #!/bin/sh
 # Sync and the official PowerSync service side by side, on a network of their own, with one Postgres
 # that holds 101,000 rows, and a client beside them to run commands in.
-# usage: place.sh open | run COMMAND | close. Needs target/linux (.garden/linux.sh). SRC is this
+# usage: place.sh open | run COMMAND | close. Needs target/linux (quality/linux.sh). SRC is this
 # repository as Docker sees it. A place stays up until it is closed.
 set -eu
 cd "$(dirname "$0")/../.."
@@ -22,8 +22,8 @@ INSERT INTO runs SELECT 'r'||g, CASE WHEN g <= 100000 THEN 'red' ELSE 'blue' END
 CREATE PUBLICATION powersync FOR TABLE runs;
 S
     until docker exec sync-bench-mongo mongosh --quiet --eval 'try{rs.status().ok}catch(e){rs.initiate({_id:"rs0",members:[{_id:0,host:"sync-bench-mongo:27017"}]}).ok}' >/dev/null 2>&1; do sleep 0.5; done
-    docker run -d --name sync-bench-official --network $net --cpus 2 -m 2g -v "$SRC/.garden/sync/place:/config:ro" -e POWERSYNC_CONFIG_PATH=/config/powersync.yaml journeyapps/powersync-service:latest start -r unified >/dev/null
-    docker run -d --name sync-bench-blood --platform linux/amd64 --network $net --cpus 2 -m 2g --pid container:sync-bench-official -v "$SRC:/src:ro" -e SYNC_RULES=/src/.garden/sync/place/rules.yaml \
+    docker run -d --name sync-bench-official --network $net --cpus 2 -m 2g -v "$SRC/quality/sync/place:/config:ro" -e POWERSYNC_CONFIG_PATH=/config/powersync.yaml journeyapps/powersync-service:latest start -r unified >/dev/null
+    docker run -d --name sync-bench-blood --platform linux/amd64 --network $net --cpus 2 -m 2g --pid container:sync-bench-official -v "$SRC:/src:ro" -e SYNC_RULES=/src/quality/sync/place/rules.yaml \
       -e SYNC_DATABASE=postgres://postgres:bench@sync-bench-pg:5432/app -e SYNC_KEY=$key -e SYNC_AUDIENCE=sync alpine:3.22 /src/target/linux/sync-service >/dev/null
     docker run -d --name sync-bench-client --platform linux/amd64 --network $net --cpus 2 -m 2g --pid container:sync-bench-official --cap-add SYS_PTRACE -v "$SRC:/src" -w /src \
       -e PATH=/src/target/linux:/usr/sbin:/usr/bin:/sbin:/bin -e HOME=/tmp -e SYNC_KEY=$key -e SYNC_DATABASE_HOST=sync-bench-pg -e SYNC_DATABASE_PASSWORD=bench \
