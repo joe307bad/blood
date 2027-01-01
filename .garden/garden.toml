@@ -108,6 +108,10 @@ name = "An agent in the wrong folder, or on an older branch, wipes no results"
 id = "cloud"
 name = "A headless cloud agent joins its team from its environment"
 
+[[scenario.case]]
+id = "elsewhere"
+name = "An agent in another project's folder changes none of an application's tests, and is told where to work"
+
 [[scenario]]
 id = "evidence"
 name = "It keeps what the tests saw"
@@ -123,6 +127,17 @@ name = "Anything can be renamed, and tests tagged with an old id still count"
 [[scenario.case]]
 id = "files"
 name = "Pictures and videos reach the team through the hub's store"
+
+[[scenario.case]]
+id = "languages"
+name = "Robot files in any language are read whole, and their results are recorded"
+
+[[scenario.case]]
+id = "gifs"
+name = "An agent cuts GIFs out of a test's video"
+about = "Garden says when each step of the test was in the video. A part named by its steps or by seconds becomes a GIF, which stays with that run and is small enough for a pull request."
+setup = ["ffmpeg is installed"]
+verify = ["A GIF shows its part and no other", "The video is as it was", "A newer run doesn't have it", "What can't be made is refused, with what can"]
 
 [[scenario]]
 id = "gates"
@@ -439,6 +454,11 @@ id = "team"
 name = "Attachments reach the ticket's team, and only them, when they can"
 about = "They wait on the device without a network, and once removed they are gone everywhere."
 
+[[scenario.case]]
+id = "unsent"
+name = "An attachment that isn't sent is named before anything deletes it"
+about = "Changing the server, signing out and showing another team, on a Mac and an iPhone."
+
 [[scenario]]
 id = "tests"
 name = "Its own tests are quick and to be trusted"
@@ -546,6 +566,44 @@ about = "Whichever tab was open before, and after Back."
 [[scenario.case]]
 id = "phone-build"
 name = "It builds for a real iPhone"
+
+[[scenario.case]]
+id = "filter-mac"
+name = "On a Mac, a small box in Track finds a ticket by its name or ID"
+about = "A busy team has hundreds of tickets, and somebody knows a word of the one they want."
+setup = ["Install Blood 0.0.23", "Xcode 26 or newer"]
+verify = ["Typing in the box beside the sorts leaves only the tickets that have the words", "It works with the sorts, the filters and folded applications, and emptying it brings everything back", "A ticket opened and the way back leave the words and the place", "Command-F leads to it, VoiceOver is told how many match, and 1,000 tickets keep up"]
+
+[[scenario.case]]
+id = "filter-phone"
+name = "On an iPhone, a small box in Track finds a ticket by its name or ID"
+about = "The same box, in the line of sorts and filters that slides."
+setup = ["Install Blood 0.0.23", "Xcode 26 or newer, with an iPhone simulator"]
+verify = ["Typing in the box leaves only the tickets that have the words", "Emptying it brings everything back, with the same applications folded", "A ticket opened and the way back leave the words and the place"]
+
+[[scenario.case]]
+id = "viewer-mac"
+name = "What a test recorded can be looked at closely on a Mac"
+about = "Screenshots stand side by side, and one that is pressed fills the window with the others an arrow away. A video fills the window or the whole screen and goes on from the same moment."
+verify = ["Screenshots wrap to the window's width, in the order they were taken", "One that is pressed is as large as fits, with its step and which one it is", "A video goes to the window, the screen and back without beginning again", "Afterwards the page is where it was scrolled to"]
+
+[[scenario.case]]
+id = "viewer-phone"
+name = "What a test recorded can be looked at closely on an iPhone"
+about = "A screenshot fills the screen with the others a swipe away, and a video plays over the whole screen."
+verify = ["One that is pressed is as large as fits, with its step and which one it is", "Close leads back to the page"]
+
+[[scenario.case]]
+id = "gifs-mac"
+name = "GIFs of what matters in a test's video play under it on a Mac"
+about = "Each has a line that says what it shows and a button to pause it. For somebody who asked for less motion they stand still until Play is pressed."
+verify = ["They play by themselves", "With less motion asked for they don't, until somebody presses Play", "VoiceOver reads each one's line"]
+
+[[scenario.case]]
+id = "gifs-phone"
+name = "GIFs of what matters in a test's video play under it on an iPhone"
+about = "As on a Mac."
+verify = ["They play by themselves", "With less motion asked for they don't, until somebody presses Play", "VoiceOver reads each one's line"]
 
 [[scenario]]
 id = "editor"
