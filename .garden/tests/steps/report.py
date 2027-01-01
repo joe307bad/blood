@@ -5,16 +5,22 @@ import os, re, subprocess, sys
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.normpath(os.path.join(here, '..', '..', '..'))
 text = open(os.path.join(root, '.garden/plans/asq74-agent-memory-audit.md'), encoding='utf-8').read()
-at = re.search(r'investigation at `([0-9a-f]{7,40})`', text).group(1)
+at = re.search(r'investigation at `([0-9a-f]{40})`', text).group(1)
 parts = ['Garden now', 'Left out', 'Can people tell?', 'Code', 'Tried', 'Instead']
 # What the ticket asks for by name, and the step that is about it.
 asked = {'queue': 'turn back', 'turning dots': 'which step', 'handing in': 'Hand in the results', 'gates': 'gates again',
          'GitHub': 'pull request', 'screenshots': 'screenshots', 'merged': 'as merged', 'plan files': 'plan as a file', 'updates': 'Reconnect'}
 bad, files, titles = [], {}, []
 
+# A checkout without the history, as tools/test.py and GitHub make them, gets that one commit.
+git = lambda *a: subprocess.run(['git', *a], cwd=root, capture_output=True, text=True)
+if git('cat-file', '-e', at + '^{commit}').returncode != 0:
+    r = git('fetch', '-q', '--depth', '1', 'origin', at)
+    if r.returncode != 0: sys.exit('FAILED: the commit %s that the report was read at isn\'t here: %s' % (at, r.stderr.strip()))
+
 def source(name):
     if name not in files:
-        r = subprocess.run(['git', 'show', at + ':' + name], cwd=root, capture_output=True, text=True)
+        r = git('show', at + ':' + name)
         files[name] = r.stdout if r.returncode == 0 else ''
     return files[name]
 

@@ -71,7 +71,7 @@ Robot with the listener runs nothing once the turn has ended
     [Tags]    case:garden/left-out/lost    AC-2    AC-3
     Shown    turn-gone
 
-A run without start_work turns no dot
+A run for no ticket turns no dot of the tickets that need it
     [Tags]    case:garden/left-out/hidden    AC-2    AC-3
     Shown    no-start-work
 
@@ -79,7 +79,7 @@ A step that is done stays in progress without end_work
     [Tags]    case:garden/left-out/hidden    AC-2    AC-3
     Shown    no-end-work
 
-Two agents on one step are not told of each other
+An agent that starts on a step is not told who is there
     [Tags]    case:garden/left-out/hidden    AC-2    AC-3
     Shown    two-agents
 

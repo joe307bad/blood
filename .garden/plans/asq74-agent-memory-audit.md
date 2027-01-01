@@ -1,6 +1,6 @@
 # What Garden guarantees, and what an agent has to remember
 
-An investigation at `19550e7`, on 2027-01-01. Nothing in Garden is changed by it.
+An investigation at `19550e76d93070df6d752fb2c2de9385f39e666f`, on 2027-01-01. Nothing in Garden is changed by it.
 
 ## In short
 
@@ -178,11 +178,11 @@ Each was left out in an empty project with the real `garden mcp`. `skipped.sh NA
 #### 17. Read garden.toml again after changing it
 
 - **Garden now:** `sync_app` reads it from GitHub, only when called. It refuses when a ticket would lose a use case.
-- **Left out:** New use cases are missing, and a ticket can't choose them. On 2027-01-01 a branch's name gave an older file than its commit did.
+- **Left out:** New use cases are missing, and a ticket can't choose them. On 2027-01-01 a branch's name gave an older file than its newest commit has. The code looks the commit up first, so GitHub's answer about the branch was old, or the push wasn't through yet. Which one wasn't found out.
 - **Can people tell?** Yes, if they miss the use case.
 - **Code:** `garden/cli/mcp.blood: fn sync_app`
 - **Tried:** Tried in Garden itself, as it needs GitHub: 2027-01-01, for Plasma at bd92ab0.
-- **Instead:** **Remind.** `check_gates` and `start_run` compare the file in the checkout with what was read. `sync_app` looks the branch's commit up first, then reads the file there.
+- **Instead:** **Remind.** `check_gates` and `start_run` compare the file in the checkout with what was read. `sync_app` says which commit it took, and warns if the checkout's branch has another.
 
 #### 18. Keep what is removed
 
@@ -197,12 +197,12 @@ Each was left out in an empty project with the real `garden mcp`. `skipped.sh NA
 
 #### 19. Say which step you are at
 
-- **Garden now:** `start_work` is the agent's word. Nothing else makes a dot turn.
-- **Left out:** No dot turns during a whole run. This happened on 2026-12-31.
-- **Can people tell?** Only in the queue, which does know of the turn.
+- **Garden now:** `start_work` is the agent's word. A run in a turn for a ticket turns that ticket's dot too. A run for no ticket, or for another one with the same use case, turns none.
+- **Left out:** No dot turns during a whole run. On 2026-12-31 114 tests for many tickets ran like that.
+- **Can people tell?** Only in the queue, which has the turn.
 - **Code:** `garden/cli/mcp.blood: tool("start_work"`
 - **Tried:** skipped.sh no-start-work, check.sh working
-- **Instead:** **Garden does it.** Branch `agent-at-work` (`ksdd3`) works it out from the run and the turn. `start_work` stays for what isn't a test.
+- **Instead:** **Garden does it.** Branch `agent-at-work` (`ksdd3`) turns the dot of every ticket that needs the use case running now. `start_work` stays for what isn't a test.
 
 #### 20. Say that you stopped
 
@@ -215,12 +215,12 @@ Each was left out in an empty project with the real `garden mcp`. `skipped.sh NA
 
 #### 21. See who is on a ticket already
 
-- **Garden now:** Two agents can start on one step. Neither is told of the other.
+- **Garden now:** `show_ticket` says who is at each step. `start_work` doesn't, so two agents can start on one step.
 - **Left out:** The same work is done twice. The sessions here keep a list of their own, `claims`.
 - **Can people tell?** Yes: "in progress by Claude and Helper".
 - **Code:** `garden/cli/mcp.blood: fn start_work`
 - **Tried:** skipped.sh two-agents
-- **Instead:** **Remind.** The answer to `start_work` and `show_ticket` names who is there.
+- **Instead:** **Remind.** The answer to `start_work` names who is there, as `show_ticket` does.
 
 #### 22. Mark a ticket as merged
 
@@ -228,7 +228,7 @@ Each was left out in an empty project with the real `garden mcp`. `skipped.sh NA
 - **Left out:** Done tickets stay in the list.
 - **Can people tell?** Yes: they see a ticket that they merged.
 - **Code:** `garden/core/tickets.blood: pub fn Board.mark_merged`
-- **Tried:** skipped.sh no-merge-mark, check.sh merged
+- **Tried:** skipped.sh no-merge-mark, check.sh merged. What GitHub says of a merge was read in the code
 - **Instead:** **Garden does it,** as it knows already. People can still take it back.
 
 #### 23. Write the plan as a file
@@ -279,4 +279,5 @@ Tickets that exist already: `pukf5` (step 12), `shared-queue` (step 15), `ksdd3`
 ## What was not tried
 
 - Windows, and a server with several people: the steps are the same there, and who is told wasn't looked at.
+- Anything for which GitHub has to answer: it can't be played here. That `check_gates` learns of a merge and marks nothing was read in the code.
 - GitHub's answers for private repositories without a token. By the code they count as "GitHub didn't say", as in step 9.
