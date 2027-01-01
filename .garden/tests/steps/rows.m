@@ -34,7 +34,10 @@ static NSString *tree(void) {
       kind = @"text"; text = l.text ?: @"";
       more = [NSString stringWithFormat:@"%ld %@", lround(r.size.height / l.font.lineHeight), whole > r.size.height + 2 ? @"cut" : @"whole"];
     } else if ([v isKindOfClass:UIButton.class]) { kind = @"button"; text = v.accessibilityLabel ?: @"";
-    } else if ([v isKindOfClass:UIImageView.class]) { kind = @"image";
+    } else if ([v isKindOfClass:UIImageView.class]) {
+      // What a dot is filled with, as one with a cross or a square one, is the dot itself and no picture beside it.
+      UIView *in = v.superview;
+      if (!(in.layer.cornerRadius > 0 && in.bounds.size.width < 16)) kind = @"image";
     } else if (v.layer.cornerRadius > 0 && fabs(r.size.width - 2 * v.layer.cornerRadius) < 0.5 && r.size.width < 16) { kind = @"dot"; }
     if (kind) [out addObject:[NSString stringWithFormat:@"%@\t%@\t%.2f %.2f %.2f %.2f\t%@", kind, [text stringByReplacingOccurrencesOfString:@"\n" withString:@" "], r.origin.x, r.origin.y, r.size.width, r.size.height, more]];
   });
