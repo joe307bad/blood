@@ -111,6 +111,8 @@ Adds a ticket with its plan, or changes it:
 
 The criteria are numbered in order: the first is `AC-1`. A list you give replaces the old one. `gates` adds gates of the ticket's own.
 
+A ticket's words find it as long as you give no other name or application with them. If you do, nothing changes, and the answer names the ticket that has these words: give its whole ID to change it, or choose other words for a new one. The answer also says what was replaced, so that it can be put back.
+
 ### start_run
 
 Asks for this machine's turn to test an `app`, at a `branch` and `commit` (this checkout's, if left out), for a `ticket`. It answers at once: either it is your turn, with the `robot` command that records the run, or what you are waiting for. Then call it again every few minutes. That keeps your place, and gives you the turn if it goes unused; watching `garden status` does neither. After 10 minutes without asking, others go first until you ask again.
