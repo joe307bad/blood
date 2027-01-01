@@ -324,8 +324,12 @@ fn attach(mut b: garden.records.Book, path: str, what: str) -> Option<Done> need
     let g = b.board()?
     let after = g.clone()
     let who = if b.team()? is .Some(j) { j.team.holder().preferred_username ?? "" } else { "" }
-    for f in files {
-        after = try { after.attach(lines[0], f, "", who, std.time.format_rfc3339(std.sys.Clock.wall()))? } catch { garden.core.Invalid { at, why } => { bad.push("${std.path.file_name(at) ?? at} $why"); continue } }
+    // They stay in the order in which they were chosen, however quick this is.
+    let first = std.sys.Clock.wall()
+    for i in 0..files.len() {
+        let f = files[i].clone()
+        let when = std.time.add(first, std.time.Duration { ns: i.to_i64() * 1_000_000 }) catch { _ => first }
+        after = try { after.attach(lines[0], f, "", who, std.time.format_rfc3339(when))? } catch { garden.core.Invalid { at, why } => { bad.push("${std.path.file_name(at) ?? at} $why"); continue } }
     }
     b.keep(g, after)?
     if bad.is_empty() { .None } else { .Some(Done { changed: true, reached: true, why: garden.core.joined(bad, "; ") }) }

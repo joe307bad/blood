@@ -17,6 +17,16 @@ On an iPhone, files come from Photos or from Files
     [Tags]    case:garden/attachments/phone    AC-2
     An iPhone Offers Photos And Files
 
+On a Mac, files chosen together are on the ticket in the order in which they were chosen
+    [Documentation]    Also those from before, whose times have other numbers of digits.
+    [Tags]    case:garden/attachments/mac    AC-1    AC-2
+    Files Chosen Together Stay In Order    mac
+
+On an iPhone, files chosen together in Files are on the ticket in the order in which they were chosen
+    [Documentation]    Also those from before, whose times have other numbers of digits.
+    [Tags]    case:garden/attachments/phone    AC-1    AC-2
+    Files Chosen Together Stay In Order    phone
+
 On a Mac, a picture opens large, a recording plays, and a note can be changed
     [Tags]    case:garden/attachments/shown    AC-5    AC-6    AC-14
     Every Attachment Opens And Keeps A Note    mac
