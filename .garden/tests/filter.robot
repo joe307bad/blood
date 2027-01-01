@@ -85,12 +85,12 @@ Words Narrow The Tickets
     IF    '${on}' == 'mac'    Type It    command-f
     # A part of a word, in capitals, and of an ID: nobody presses Return.
     Type It    CARD
-    Tickets Show    Pay with a card    Élan on the till    without=${{['Errand 30', 'Write a post']}}    says=${{['2 tickets match']}}
+    Tickets Show    Pay with a card    Élan on the till    without=${{['Errand 30', 'Write a post']}}    says=${{['2 shown']}}
     Keep What Shows    filter-${on}-typed
     IF    '${on}' == 'mac'    It Was Said    2 tickets match
     Clear It
     Type It    ay-u
-    Tickets Show    Pay with a card    without=${{['Élan on the till', 'Errand 30']}}    says=${{['1 ticket matches']}}
+    Tickets Show    Pay with a card    without=${{['Élan on the till', 'Errand 30']}}    says=${{['1 shown']}}
     Clear It
     # Both words, in any order, one in the ID and one in the name.
     Type It    cards élan
@@ -107,9 +107,9 @@ It Works Beside The Others
     # A to Z, and the blog folded.
     Press It    Name
     Press It    Blog,
-    Tickets Show    Pay with a card    without=${{['Write a post']}}
+    Tickets Show    Errand 01    without=${{['Write a post']}}
     Type It    a
-    Tickets Show    Errand 30    Write a post    without=${{['Cards of old']}}
+    Tickets Show    Write a post    Errand 01    without=${{['Cards of old']}}
     Type It    ${SPACE}t
     Tickets Are In This Order    Élan on the till    Pay with a card    Write a post
     Keep What Shows    filter-${on}-beside

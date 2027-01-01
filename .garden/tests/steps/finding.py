@@ -185,6 +185,9 @@ class finding:
         tools(own, *[('save_app', dict(id=a, name=a.title())) for a in ('shop', 'blog')],
               *[('save_ticket', dict(id=i, name=n, app=a, criteria=['It works'])) for a, all in (('shop', SHOP), ('blog', BLOG)) for i, n in all])
         b = sqlite3.connect(own)
+        # One after another, the first in the list last: those that were added last stand first, and only what is near shows on a Mac.
+        for n, (id, name) in enumerate(SHOP + BLOG):
+            b.execute("update tickets set ticket = json_set(ticket, '$.created', ?) where json_extract(ticket, '$.name') = ?", ('2026-12-30T10:%02d:00.000000Z' % (59 - n), name))
         b.execute("update tickets set ticket = json_set(ticket, '$.merged', '2026-12-30T10:00:00Z') where id like '%-old'")
         b.commit()
         b.execute("vacuum into '%s'" % (db + '.new'))
