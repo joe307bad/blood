@@ -35,11 +35,11 @@ An attachment waits for the network, shows how far it is, and goes from everywhe
 
 On a Mac, an attachment that isn't sent is named before changing the server, signing out or another team deletes it
     [Documentation]    One that is attached after somebody agreed is asked about again.
-    [Tags]    case:garden/attachments/unsent
+    [Tags]    case:garden/attachments/unsent    AC-1    AC-2    AC-3    AC-4
     Nothing That Was Not Sent Goes Unasked    mac
 
 On an iPhone, an attachment that isn't sent is named before changing the server, signing out or another team deletes it
-    [Tags]    case:garden/attachments/unsent
+    [Tags]    case:garden/attachments/unsent    AC-1    AC-2    AC-3    AC-4
     Nothing That Was Not Sent Goes Unasked    phone
 
 *** Keywords ***
