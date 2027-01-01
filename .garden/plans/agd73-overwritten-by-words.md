@@ -6,7 +6,7 @@ A ticket is found by its whole id, by its code, or by its words alone. `save_tic
 - **With another name or application** nothing changes. The answer names the ticket that has these words, and says what to do: give its whole id, or choose other words.
 - **Two tickets with the same words** can come from two devices. Then the words alone change neither.
 - **The answer says what was replaced,** whole: name, application, goal, what users see, mockups, criteria as they were written, use cases, pull request, branch and plan. An agent can put it back. Of gates only the names are said.
-- **A plan's file named only by words,** such as `viewer.md`, doesn't replace the plan of `vfve5-viewer`, unless that plan was in this very file before. Garden notes for each checkout in which file a plan is. Both stay as they are. Before, writing the new ticket's plan was enough to lose the other one's.
+- **A plan's file named only by words,** such as `viewer.md`, doesn't replace the plan of `vfve5-viewer`, unless the file is known as its own: what is in it, or what git has of it, was that ticket's plan once, or the plan was last in this file here. Garden notes the last for each checkout. Both stay as they are. Before, writing the new ticket's plan was enough to lose the other one's.
 
 ## Good to know
 

@@ -54,16 +54,15 @@ fn plans_pass(argv: Vec<str>, at: Here, act: bool) -> (bool, bool) needs { std.s
         let path = "$PLANS/$name"
         if garden.core.same_plan(text, t.plan.text) { known.agree(at.top, t.id, text, name); continue }
         let committed = is_committed(at.top, path)
-        // A new checkout begins with what git has, so an edit there is measured against that.
-        if !committed && known.last(at.top, t.id) is .None {
-            let had = git(["show", "HEAD:$path"], at.top)
-            if had.code == 0 && (sure || garden.core.same_plan(had.output, t.plan.text) || known.knows(t.id, garden.core.plan_hash(had.output))) { known.agree(at.top, t.id, had.output, name) }
-        }
-        // Only its words say that the file is this ticket's, and its plan never was in it here: it may be a new one's. Both stay.
-        if !sure && t.plan.text.trim() != "" && !known.was_in(at.top, t.id, name) {
+        let had = if committed { text.clone() } else { let h = git(["show", "HEAD:$path"], at.top); if h.code == 0 { h.output } else { "" } }
+        let ours = known.had(t.id, text) || known.had(t.id, had) || garden.core.same_plan(had, t.plan.text)
+        // Only its words say that the file is this ticket's, and it never had its plan: it may be a new one's. Both stay.
+        if !sure && !ours && t.plan.text.trim() != "" && !known.was_in(at.top, t.id, name) {
             let _ = filed.pop() catch { _ => "" }
             continue
         }
+        // A new checkout begins with what git has, so an edit there is measured against that.
+        if !committed && had != "" && known.last(at.top, t.id) is .None { known.agree(at.top, t.id, had, name) }
         let what = known.decide(at.top, t.id, text, t.plan.text, committed)
         if what == .Leave { continue }
         todo = true
