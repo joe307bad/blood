@@ -350,10 +350,20 @@ M
     pr=https://github.com/joe307bad/plasma/pull/35; sha=$(git ls-remote https://github.com/joe307bad/plasma refs/pull/35/head | cut -c1-7)
     agent "save_ticket {\"id\":\"go\",\"pr\":\"$pr\"}" >/dev/null; out=$(agent 'check_gates {"ticket":"go"}')
     hasnt "$out" "GitHub didn't say"; has "$out" "newest commit $sha"; same "check_gates with a pull request"
-    # Told where it is, or in a fork's checkout, it goes on.
+    # Another project that only uses it, and has it as a remote, isn't it. Nor is a token told that is in an address.
+    agent 'save_ticket {"id":"go","pr":""}' >/dev/null; sqlite3 "$GARDEN_DB" "update tickets set ticket = json_set(ticket, '$.head', '$(cd "$home"; git rev-parse HEAD)', '$.main', 'abc', '$.behind', json('true'))"
+    git remote add shop https://github.com/example/shop.git; git remote set-url origin https://me:sesame@github.com/example/van.git
+    out=$(agent 'check_gates {"ticket":"go"}'); has "$out" "$why"; hasnt "$out" sesame; same "a remote of what is used"
+    [ "$(sqlite3 "$GARDEN_DB" "select json_extract(ticket, '$.behind') from tickets")" = 1 ] || fail "from another folder it forgot that main has moved on"
+    # Told where it is, or in a fork's checkout, or one with a token or an older name, it goes on.
     has "$(GARDEN_PROJECT_SHOP=$home agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"; same "start_run with GARDEN_PROJECT_SHOP"
     cd "$home"; git remote set-url origin git@github.com:somebody/shop.git; git remote add upstream git@github.com:example/shop.git
-    has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"; same "a fork" ;;
+    has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"; same "a fork"
+    git remote remove upstream; git remote set-url origin https://x-access-token:sesame@github.com/Example/shop.git
+    has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"; same "an address with a token"
+    git remote set-url origin https://github.com/example/store.git; has "$(agent 'start_run {"app":"shop"}')" "this checkout is of"
+    printf '[app]\nid = "shop"\nname = "Shop"\n' > garden.toml
+    has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"; same "a repository that got another name" ;;
   languages) # A Robot file in any language is read whole, and its results are recorded, in one session that goes on.
     command -v robot >/dev/null || { echo "languages: skipped, it needs Robot Framework"; exit 0; }
     printf '*** Test Cases ***\nالدفع يعمل مرتين\n    [Tags]    case:shop/buy/pay    AC-1    دفع    café\n    Log    تم الدفع    \n    Log\tété 支払い\nL’été est payé\n    [Tags]    case:shop/buy/pay\n    Fail    pas d’argent à la caisse\n' > "tests/متجر.robot"
