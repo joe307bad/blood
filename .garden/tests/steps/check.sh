@@ -129,7 +129,12 @@ case $1 in
     same() { [ "$before" = "$(garden ticket viewer || true; garden tickets)" ] || fail "$1 changed it: $(garden ticket viewer)"; }
     out=$(answer "$(agent 'save_ticket {"id":"viewer","name":"Play a film","app":"till","goal":"Films","criteria":["It plays"],"plan":"# Film"}')"); for x in "$whole" "Look at a picture" "of Shop" "Nothing was changed"; do has "$out" "$x"; done; same "a new ticket of another application"
     # Its plan, written as a file first as agents are told to, takes nobody else's place either.
-    printf '# Film\n\nA player.\n' > .garden/plans/viewer.md; out=$(answer "$(agent 'save_ticket {"id":"viewer","name":"Play a film","app":"till"}')"); has "$out" "Nothing was changed"; same "the new ticket's plan file"; has "$(cat .garden/plans/viewer.md)" "A player"; rm .garden/plans/viewer.md
+    # Also where the other one has a file of its own, and where its file is gone.
+    mkdir -p .garden/plans
+    printf '# Film\n\nA player.\n' > .garden/plans/viewer.md; out=$(answer "$(agent 'save_ticket {"id":"viewer","name":"Play a film","app":"till"}')"); has "$out" "Nothing was changed"; same "the new ticket's plan file"; has "$(cat .garden/plans/viewer.md)" "A player"; agent 'show_ticket {"ticket":"go"}' >/dev/null; same "the file, once more"
+    printf '# How\n\n- One window\n' > ".garden/plans/$whole.md"; agent 'show_ticket {"ticket":"go"}' >/dev/null; rm ".garden/plans/$whole.md"; agent 'show_ticket {"ticket":"go"}' >/dev/null; same "the file, with the other's own gone"
+    git add .garden/plans/viewer.md; git commit -qm Film; agent 'show_ticket {"ticket":"go"}' >/dev/null; same "the file, committed"
+    echo "More." >> .garden/plans/viewer.md; agent 'show_ticket {"ticket":"go"}' >/dev/null; same "the file, committed and changed"; git rm -qf .garden/plans/viewer.md; git commit -qm "No film"
     told "A new ticket for Till, whose words a ticket of Shop has" "$out"
     out=$(answer "$(agent 'save_ticket {"id":"viewer","name":"Play a film","criteria":["It plays"]}')"); has "$out" "$whole"; has "$out" "To change that ticket, give its whole id"; same "another name"
     told "Another name, for one of the same application" "$out"

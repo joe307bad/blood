@@ -41,25 +41,27 @@ fn plans_pass(argv: Vec<str>, at: Here, act: bool) -> (bool, bool) needs { std.s
     let known: garden.core.PlanBook = try { std.json.decode<garden.core.PlanBook>(std.sys.Fs.read_text(plan_book(argv))?)? } catch { _ => garden.core.PlanBook {} }
     let (was, after, filed): (garden.core.PlanBook, garden.core.Board, Vec<str>) = (known.clone(), g.clone(), [])
     let todo = false
-    for (name, text) in files {
+    // A file with a ticket's whole id goes before one with only its words.
+    for sure in [true, false] { for (name, text) in files {
         let i = g.planned(name) ?? continue
         let t = g.tickets[i]
+        if t.surely(name) != sure { continue }
         if garden.core.among(filed, t.id) { continue }
         filed.push(t.id.clone())
         let a = g.app(t.app) ?? continue
         let address = g.apps[a].project.git.clone()
         if address != "" && !same_repo(at.origin, address) { continue }
         let path = "$PLANS/$name"
-        if garden.core.same_plan(text, t.plan.text) { known.agree(at.top, t.id, text); continue }
+        if garden.core.same_plan(text, t.plan.text) { known.agree(at.top, t.id, text, name); continue }
         let committed = is_committed(at.top, path)
         // A new checkout begins with what git has, so an edit there is measured against that.
         if !committed && known.last(at.top, t.id) is .None {
             let had = git(["show", "HEAD:$path"], at.top)
-            if had.code == 0 { known.agree(at.top, t.id, had.output) }
+            if had.code == 0 && (sure || garden.core.same_plan(had.output, t.plan.text) || known.knows(t.id, garden.core.plan_hash(had.output))) { known.agree(at.top, t.id, had.output, name) }
         }
-        // Only its words say that the file is this ticket's, and nothing here ever did: it may be a new one's. Both stay.
-        if !committed && !t.surely(name) && t.plan.text.trim() != "" && known.last(at.top, t.id) is .None {
-            let _ = filed.pop()
+        // Only its words say that the file is this ticket's, and its plan never was in it here: it may be a new one's. Both stay.
+        if !sure && t.plan.text.trim() != "" && !known.was_in(at.top, t.id, name) {
+            let _ = filed.pop() catch { _ => "" }
             continue
         }
         let what = known.decide(at.top, t.id, text, t.plan.text, committed)
@@ -67,15 +69,15 @@ fn plans_pass(argv: Vec<str>, at: Here, act: bool) -> (bool, bool) needs { std.s
         todo = true
         if !act { continue }
         match what {
-            .ToFile => { write_plan("${at.top}/$path", t.plan.text)?; known.agree(at.top, t.id, t.plan.text) }
+            .ToFile => { write_plan("${at.top}/$path", t.plan.text)?; known.agree(at.top, t.id, t.plan.text, name) }
             _ => {
                 if what == .Both { write_plan("${at.top}/$PLANS/${name[..name.len() - 3]}.garden.md", t.plan.text)? }
                 known.saw(t.id, t.plan.text)
                 after = after.replan(i, text)
-                known.agree(at.top, t.id, text)
+                known.agree(at.top, t.id, text, name)
             }
         }
-    }
+    } }
     // A plan written in the app gets a file, once: one that was deleted, or is on another branch, stays away.
     for t in g.tickets {
         if t.plan.text.trim() == "" || garden.core.among(filed, t.id) || known.met(t.id) { continue }
@@ -85,7 +87,7 @@ fn plans_pass(argv: Vec<str>, at: Here, act: bool) -> (bool, bool) needs { std.s
         if !act { continue }
         let path = "$PLANS/${t.id}.md"
         if git(["log", "--all", "--format=%H", "-1", "--", path.clone()], at.top).output.trim() == "" { write_plan("${at.top}/$path", t.plan.text)? }
-        known.agree(at.top, t.id, t.plan.text)
+        known.agree(at.top, t.id, t.plan.text, "${t.id}.md")
     }
     if known != was {
         if !act { return (true, false) }
