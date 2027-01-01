@@ -168,16 +168,22 @@ class origins:
 
     def _look(self, rows, scale, size, x, y):
         """A dot's outline and inside, from how light its picture is at a few points: no colour is used."""
+        # On a screen with one pixel a point, only the pixel itself is fine enough.
+        near = (-1, 0, 1) if scale > 1.5 else (0,)
+
         def light(dx, dy):
-            px, py, sum_ = int(x + dx * size * scale), int(y + dy * size * scale), 0
-            for a in (-1, 0, 1):
-                for b in (-1, 0, 1):
+            px, py, sum_ = round(x + dx * size * scale - 0.5), round(y + dy * size * scale - 0.5), 0
+            for a in near:
+                for b in near:
                     r, g, bl = rows[py + b][(px + a) * 4:(px + a) * 4 + 3]
                     sum_ += 0.299 * r + 0.587 * g + 0.114 * bl
-            return sum_ / 9
+            return sum_ / len(near) ** 2
         ground = light(1.0, 0)
-        on = lambda dx, dy: abs(light(dx, dy) - ground) > 20
-        left, right = on(-0.37, -0.37) and on(-0.37, 0.37), on(0.37, -0.37) and on(0.37, 0.37)
+        steps = [n / 20 for n in range(-10, 11)]
+        most = max(abs(light(a, b) - ground) for a in steps for b in steps)
+        assert most > 20, 'there is no dot'
+        on = lambda dx, dy: abs(light(dx, dy) - ground) > most / 2
+        left, right = on(-0.38, -0.38) and on(-0.38, 0.38), on(0.38, -0.38) and on(0.38, 0.38)
         form = {(False, False): 'round', (True, True): 'square', (False, True): 'half'}.get((left, right), 'strange')
         inside = {(True, True): 'full', (False, True): 'crossed', (False, False): 'hollow'}.get((on(0, 0), on(0, -0.25) and on(0, 0.25)), 'strange')
         return form, inside
@@ -223,8 +229,8 @@ class origins:
             first = first or box
             moved |= {k for k in box if sum(abs(a - b) for a, b in zip(box[k], first[k])) > 60}
         # A corner of a square outline is this far from the dot's middle; a round one never comes near it.
-        far = (size + 5.5) * 0.46 * scale
-        corner = lambda sx, sy: any(abs(dx - sx * far) <= 1.6 * scale and abs(dy - sy * far) <= 1.6 * scale for dx, dy in moved)
+        far = ((size + 5.5) * 0.46 + 0.25) * scale
+        corner = lambda sx, sy: any(abs(dx - sx * far) <= 0.9 * scale and abs(dy - sy * far) <= 0.9 * scale for dx, dy in moved)
         left, right = corner(-1, -1) and corner(-1, 1), corner(1, -1) and corner(1, 1)
         form = {(False, False): 'round', (True, True): 'square', (False, True): 'half'}.get((left, right), 'strange')
         assert moved, 'nothing turns around the dot of “%s”' % TICKETS[ticket]
