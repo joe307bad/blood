@@ -56,7 +56,8 @@ class OnMac:
         self.p.stdin.flush()
         until('an answer to ' + what, lambda: len(re.findall('^END ', self.said(), re.M)) > n, 40)
         said = self.said()
-        return said[said.rindex('BEGIN '):]
+        # Without what the app says by itself right after it.
+        return re.match(r'(?s).*?\nEND \w+', said[said.rindex('BEGIN '):]).group(0)
 
     def tree(self):
         """(kind, name, value, box, subrole) of everything VoiceOver finds."""
@@ -83,6 +84,9 @@ class OnMac:
         assert self.ask('key ' + text).rstrip().endswith('yes')
 
     def presses(self, name):
+        # `Blog,` is the application's own line, which says more after that.
+        if name.endswith(','):
+            name = until(name, lambda: next((w for w in self.words() if w.startswith(name)), None))
         until('a way to press ' + name, lambda: self.ask('press ' + name).rstrip().endswith('yes'))
 
     opens = presses
@@ -141,7 +145,7 @@ class OnIPhone:
             assert self.rows._ask('type', c) == 'typed'
 
     def presses(self, name):
-        b = until(name, lambda: next((o for o in self.rows._all() if o.kind == 'button' and re.match('(Tickets: )?' + re.escape(name), o.text) and o.w > 20), None))
+        b = until(name, lambda: next((o for o in self.rows._all() if o.kind == 'button' and re.match(('' if name.endswith(',') else '(Tickets: )?') + re.escape(name), o.text) and o.w > 20), None))
         self.rows._ask('press', *b.middle)
 
     def opens(self, name):

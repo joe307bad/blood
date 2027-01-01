@@ -16,6 +16,7 @@ ${OPEN}           ${ROOT}/target/open/Garden.app
 ${PHONE}          ${ROOT}/target/phone/Garden.app
 ${ID}             com.joebad.garden
 ${APPS_BUILT}     no
+${IPHONE}         ${False}
 
 *** Test Cases ***
 On a Mac, what is typed beside the sorts leaves the tickets that have it in their name or ID
@@ -25,6 +26,7 @@ On a Mac, what is typed beside the sorts leaves the tickets that have it in thei
 
 On an iPhone, what is typed beside the sorts leaves the tickets that have it in their name or ID
     [Tags]    case:garden/apps/filter-phone    AC-1    AC-2    AC-3    AC-4    AC-7
+    There Is An iPhone
     Look For Tickets    iphone    ${DB}
     Words Narrow The Tickets    240    iphone
 
@@ -35,6 +37,7 @@ On a Mac, the box works beside the other choices, and leaves no trace when it is
 
 On an iPhone, the box works beside the other choices, and leaves no trace when it is emptied
     [Tags]    case:garden/apps/filter-phone    AC-5    AC-6    AC-8
+    There Is An iPhone
     Look For Tickets    iphone    ${DB}
     It Works Beside The Others    iphone
 
@@ -45,6 +48,7 @@ On a Mac, a ticket and the way back leave the words and the place, and news leav
 
 On an iPhone, a ticket and the way back leave the words and the place, and news leaves the cursor
     [Tags]    case:garden/apps/filter-phone    AC-9    AC-11
+    There Is An iPhone
     Look For Tickets    iphone    ${DB}
     The Words Stay    iphone
 
@@ -64,7 +68,11 @@ Prepare
     Build Garden
     IF    $APPS_BUILT != 'True'    In The Checkout    sh    ${STEPS}/apps.sh
     Make Tickets To Find    ${DB}
-    Start iPhone    ${PHONE}    ${ID}    ${DB}
+
+There Is An iPhone
+    [Documentation]    One for all the tests that need it.
+    IF    not $IPHONE    Start iPhone    ${PHONE}    ${ID}    ${DB}
+    Set Suite Variable    ${IPHONE}    ${True}
 
 Put Away
     Close It
