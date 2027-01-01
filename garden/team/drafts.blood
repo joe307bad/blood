@@ -600,9 +600,15 @@ test "signing out asks about an attachment that isn't sent, and keeps it until s
         let asked = server_page_of(mut b, db)?
         assert asked.contains("Sign Out?") && asked.contains("lost for good: attachment") && asked.contains("on Go Faster")
         assert act(db, garden.app.DECLINE, "").changed && !b.leaving()? && has_file(db, one)
-        assert act(db, garden.app.SIGNOUT, "").changed && act(db, garden.app.LEAVE, "").changed
+        assert act(db, garden.app.SIGNOUT, "").changed
+        // One that was added after the page was read isn't lost with it: the page asks again, and names both.
+        let named = garden.core.joined(model(mut b, db)?.team.alone, "\n")
+        let two = given(mut b, db, 2)?
+        all_went(mut b)?
+        assert named != "" && act(db, garden.app.LEAVE, named).changed && b.leaving()? && b.team()? is .Some(_) && has_file(db, one) && has_file(db, two)
+        assert act(db, garden.app.LEAVE, garden.core.joined(model(mut b, db)?.team.alone, "\n")).changed
         assert b.team()? is .None && !has_file(db, one)
-        // What tests recorded counts too, and what was removed here, or is gone, doesn't.
+        // What tests recorded counts too, and what is gone doesn't.
         let _ = b.join(garden.core.Team { url: "http://127.0.0.1:1", token: "key" })?
         all_went(mut b)?
         let shot = "${files_folder(db)}/shot.png"
@@ -611,8 +617,9 @@ test "signing out asks about an attachment that isn't sent, and keeps it until s
         assert !alone_here(mut b, db)?
         std.sys.write_text(shot, "x")?
         assert alone_here(mut b, db)? && unsent(mut b, db, b.board()?)? == "1 picture or video of results and plans"
+        // A removal that the server wasn't told of is all that is left of one that was removed, and it isn't sent any more.
         std.sys.write_text("$shot$GONE", "")?
-        assert !alone_here(mut b, db)?
+        assert alone_here(mut b, db)? && unsent(mut b, db, b.board()?)? == REMOVAL && send_waiting(mut b, db, 1) == 0 && std.sys.Fs.exists(shot)?
     } }
 }
 
@@ -634,10 +641,25 @@ test "showing another team names an attachment that isn't sent, also when the ol
             let failed = act(db, garden.app.DEED, "$x\nweb\n\n")
             assert !failed.changed && failed.why.contains("would be lost: attachment") && failed.why.contains("on Go Faster") && b.place()? == "home" && has_file(db, one)
         }
+        // Nor does somebody leave it, and with it what the others in it wait for.
+        for x in ["out-team\nhome\nu\n", "out-org\nshop\nu\n"] { let failed = act(db, garden.app.DEED, x); assert !failed.changed && failed.why.contains("would be lost: attachment") && has_file(db, one) }
         // The person was taken out of it, so it never goes: they are asked.
         b.heard("you aren't in this team any more")?
         let m = model(mut b, db)?
         m.go("settings/teams/t/web/show")
         assert "${garden.app.draw(m).body}".contains("Not sent yet, and lost for good: attachment")
+        let g = b.board()?
+        // What they haven't read yet they haven't agreed to: that they are out, or another attachment.
+        assert m.team.alone.len() == 1 && missed(mut b, db, g, m.team.alone, true)? == ""
+        let _ = given(mut b, db, 2)?
+        assert missed(mut b, db, b.board()?, m.team.alone, true)?.contains("attachment")
+        // What an agent saved meanwhile keeps nobody in a team they aren't in.
+        all_went(mut b)?
+        for e in std.sys.Fs.list(files_folder(db))? { if e.name.ends_with(WAITS) { std.sys.Fs.remove("${files_folder(db)}/${e.name}")? } }
+        let h = b.board()?
+        let more = h.clone()
+        more.apps.push(garden.core.App { id: "after", name: "After" })
+        b.keep(h, more)?
+        assert unsent(mut b, db, more)? != "" && missed(mut b, db, more, [], false)? == ""
     } }
 }

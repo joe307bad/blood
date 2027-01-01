@@ -30,12 +30,16 @@ fn add_attachment(argv: Vec<str>, x: Attach) -> str needs { std.sys.Env, std.sys
     defer book.close()
     let g = book.board() catch { e => fail sorry(e) }
     if x.attachment != "" {
+        // As below: another server may be taking this device in, which deletes what is here.
+        let turn = garden.team.adding(book_path(argv)) catch { e => fail sorry(e) }
+        defer turn.release()
+        g = book.board() catch { e => fail sorry(e) }
         if x.file != "" || x.ticket != "" { fail garden.core.Invalid { at: "arguments", why: "with `attachment`, only its `note` changes: leave `ticket` and `file` out" } }
         let after = g.note(x.attachment, x.note)?
         book.keep(g, after) catch { e => fail sorry(e) }
         return "Changed the note of ${x.attachment}."
     }
-    let i = g.ticket(x.ticket) ?? fail garden.core.Invalid { at: if x.ticket == "" { "arguments" } else { x.ticket.clone() }, why: if x.ticket == "" { "give a `ticket` and a `file`" } else { "there is no such ticket" } }
+    if g.ticket(x.ticket) is .None { fail garden.core.Invalid { at: if x.ticket == "" { "arguments" } else { x.ticket.clone() }, why: if x.ticket == "" { "give a `ticket` and a `file`" } else { "there is no such ticket" } } }
     if x.file == "" { fail garden.core.Invalid { at: "arguments", why: "`file` is the path of a picture or a recording" } }
     let f = garden.team.keep_attachment(book_path(argv), forward(x.file))?
     let who = try { (book.team()? ?? fail garden.records.Error { why: "" }).team.holder().preferred_username ?? "" } catch { _ => "" }
@@ -45,6 +49,8 @@ fn add_attachment(argv: Vec<str>, x: Attach) -> str needs { std.sys.Env, std.sys
     g = book.board() catch { e => fail sorry(e) }
     let after = g.attach(x.ticket, f, x.note, if who == "" { "an agent on ${machine_name()}" } else { "$who's agent on ${machine_name()}" }, now())?
     book.keep(g, after) catch { e => fail sorry(e) }
+    // Where it is now: tickets are ordered by when they changed.
+    let i = g.ticket(x.ticket) ?? fail garden.core.Invalid { at: x.ticket.clone(), why: "is gone" }
     let id = garden.core.Attachment { ticket: g.tickets[i].id.clone(), file: f }.id()
     "Attached to ${g.tickets[i].name}, as $id. It is no evidence, so no gate changes."
 }

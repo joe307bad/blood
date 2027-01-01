@@ -18,14 +18,17 @@ fn ext(path: str) -> str {
 }
 
 /// The answer of the hub's store, or why there is none.
-fn ask(mut b: garden.records.Book, method: http.Method, path: str, body: Vec<u8>, patience: u64) -> Vec<u8> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+fn ask(mut b: garden.records.Book, method: http.Method, path: str, body: Vec<u8>, patience: u64, most: u64 = 0) -> Vec<u8> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     let _ = b.team()? ?? fail garden.records.Error { why: "this machine has no team, so its files stay here" }
+    // Somebody waits for at most this long, whatever the server does.
+    let all = if most == 0 { patience * 4 } else { std.num.min(most, patience * 4) }
+    let patience = std.num.min(patience, all)
     renew(mut b, patience)?
     let t = b.team()? ?? fail garden.records.Error { why: "this machine has no team" }
     let w = way(t.team.url, b.pin(t.team.url)?)?
     let req = http.ClientRequest.new(method, w.asked("${t.team.url}/files/$path")).with_bearer(t.team.token) catch { _ => fail garden.records.Error { why: "the key can't be sent" } }
     if !body.is_empty() { req = req.with_bytes_body(body.clone()).with_header("Content-Type", "application/octet-stream") catch { _ => fail garden.records.Error { why: "the file can't be sent" } } }
-    req = req.with_timeout(http.ClientTimeout { connect_ms: patience, headers_ms: patience, total_ms: patience * 4, idle_ms: patience })
+    req = req.with_timeout(http.ClientTimeout { connect_ms: patience, headers_ms: patience, total_ms: all, idle_ms: patience })
     let place = b.place()?
     if place != "" { req = req.with_header("Garden-Team", place) catch { _ => fail garden.records.Error { why: "the file can't be sent" } } }
     let secret = b.device()?
@@ -111,7 +114,8 @@ fn needs_file(g: garden.core.Board, runs: Vec<garden.core.Recording>, n: str) ->
 
 /// Takes away what no attachment has any more: from this device, and, if somebody removed it here, from the server.
 /// `shows` says whether anything still needs a file. A server that is away hears of it later.
-pub fn tidy_attachments(mut b: garden.records.Book, db: str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
+/// With `most`, in seconds, it stops then.
+pub fn tidy_attachments(mut b: garden.records.Book, db: str, most: u64 = 0) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
     let folder = files_folder(db)
     let (attached, gone): (Vec<str>, Vec<str>) = ([], [])
     for e in std.sys.Fs.list(folder) ?? [] {
@@ -126,11 +130,12 @@ pub fn tidy_attachments(mut b: garden.records.Book, db: str) needs { std.sys.Net
         for tail in ["", WAITS, ATTACHED] { std.sys.Fs.remove("$folder/$n$tail") ?? () }
     }
     let joined = (b.team() catch { _ => .None }) is .Some(_)
+    let begun = std.sys.Clock.now()
     for n in gone {
         // Somebody has put it on a ticket again meanwhile.
         if needs_file(g, runs, n) || !joined { std.sys.Fs.remove("$folder/$n$GONE") ?? (); continue }
         std.sys.Fs.remove("$folder/$n$WAITS") ?? ()
-        let done = try { let _ = ask(mut b, .Delete, n, [], 10000)?; true } catch { _ => false }
+        let done = try { let _ = ask(mut b, .Delete, n, [], 10000, left(begun, most)?)?; true } catch { _ => false }
         if !done { return }
         std.sys.Fs.remove("$folder/$n$GONE") ?? ()
     }
@@ -179,6 +184,26 @@ fn unsent_attachments(rows: Vec<(str, str)>, db: str, g: garden.core.Board) -> V
     for a in g.attachments { if garden.core.among(ids, a.id()) || sending(db, a.file.name) is .Some(_) { out.push(a.clone()) } }
     out
 }
+/// Attachments that are on this device alone, by id. A person agrees to lose those a page named, and no others.
+pub fn alone(mut b: garden.records.Book, db: str, g: garden.core.Board) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let out: Vec<str> = []
+    for a in unsent_attachments(b.waiting_rows()?, db, g) { out.push(a.id()) }
+    out
+}
+/// What a team that takes nothing from somebody any more would cost them, in words, or "": attachments that aren't among
+/// `seen`, and, unless they `knew`, tickets and pictures that aren't sent. What agents say of their work is no loss.
+fn missed(mut b: garden.records.Book, db: str, g: garden.core.Board, seen: Vec<str>, knew: bool) -> str needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let out: Vec<str> = []
+    let rows = b.waiting_rows()?
+    for a in unsent_attachments(rows, db, g) { if !garden.core.among(seen, a.id()) { out.push("$ATTACHMENT ${named(a, g)}") } }
+    if !knew {
+        for (kind, name) in rows { if kind == "ticket" { out.push("$kind $name") } }
+        let n = other_files(db, g)
+        if n > 0 { out.push(others(n)) }
+    }
+    garden.app.first_few(out)
+}
+fn others(n: u64) -> str { "$n ${if n == 1 { "picture or video" } else { "pictures and videos" }} of results and plans" }
 /// As people know it: what the file was called, and its ticket.
 fn named(a: garden.core.Attachment, g: garden.core.Board) -> str {
     let ticket = if g.ticket(a.ticket) is .Some(i) { g.tickets[i].name.clone() } else { a.ticket.clone() }
@@ -195,14 +220,29 @@ fn other_files(db: str, g: garden.core.Board) -> u64 needs { std.sys.Fs } {
     n
 }
 
+/// How many of `most` seconds since `begun` are left, in milliseconds; 0 if there is no limit. Fails once none are.
+fn left(begun: u64, most: u64) -> u64 needs { std.sys.Clock } fails { garden.records.Error } {
+    if most == 0 { return 0 }
+    let gone = (std.sys.Clock.now() - begun) / 1_000_000
+    if gone >= most * 1000 { fail garden.records.Error { why: "it takes too long" } }
+    most * 1000 - gone
+}
+/// Whether the server wasn't told yet of a file that somebody removed.
+fn removals_wait(db: str) -> bool needs { std.sys.Fs } {
+    for e in std.sys.Fs.list(files_folder(db)) ?? [] { if e.name.ends_with(GONE) { return true } }
+    false
+}
+
 /// Sends the pictures and videos that didn't get to the server when they were handed in, and answers how many
 /// still didn't. After the first that fails, the others wait too: the server is away, or the way there is bad.
 /// With `most`, in seconds, it stops then: somebody waits for it.
 pub fn send_waiting(mut b: garden.records.Book, db: str, most: u64 = 0) -> u64 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
-    let (all, sent, begun) = (waiting(db), 0u64, std.sys.Clock.now())
+    let (all, sent, begun): (Vec<str>, u64, u64) = ([], 0, std.sys.Clock.now())
+    // One that was removed meanwhile goes away, and not to the server: see `tidy_attachments`.
+    for name in waiting(db) { if !(std.sys.Fs.exists("${files_folder(db)}/$name$GONE") ?? false) { all.push(name.clone()) } }
     for name in all {
         let there = false
-        while !there && (most == 0 || std.sys.Clock.now() - begun < most * 1_000_000_000) { there = try { send_part(mut b, files_folder(db), name)? } catch { _ => break } }
+        while !there { there = try { send_part(mut b, files_folder(db), name, left(begun, most)?)? } catch { _ => break } }
         if !there { break }
         sent += 1
     }
@@ -216,7 +256,8 @@ fn waiting(db: str) -> Vec<str> needs { std.sys.Fs } {
 
 /// Sends the next part of a file that waits, and answers whether that was all of it. How far it got stands beside it,
 /// so a file goes on where it stopped, also after the app was closed.
-fn send_part(mut b: garden.records.Book, folder: str, name: str) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+/// `most` is how many milliseconds somebody waits for it, or 0.
+fn send_part(mut b: garden.records.Book, folder: str, name: str, most: u64 = 0) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     let (here, noted) = ("$folder/$name", "$folder/$name$WAITS")
     // One that is gone from here can't be sent any more.
     let size = (std.sys.Fs.stat(here) catch { _ => { std.sys.Fs.remove(noted) ?? (); return true } }).len
@@ -224,20 +265,20 @@ fn send_part(mut b: garden.records.Book, folder: str, name: str) -> bool needs {
     let said = std.sys.Fs.read_text(noted) ?? ""
     let i = if said.ends_with("/$parts") { std.num.parse_u64(said[..said.len() - "/$parts".len()]) ?? 0 } else { 0 }
     // The hub says what it has, so nothing is sent twice.
-    if i == 0 && is_whole(mut b, name, size) { std.sys.Fs.remove(noted) ?? (); return true }
+    if i == 0 && is_whole(mut b, name, size, most) { std.sys.Fs.remove(noted) ?? (); return true }
     if i < parts {
-        let _ = ask(mut b, .Put, "$name/$i?of=$parts", part_of(here, i * PART, std.num.min(PART, size - i * PART))?, 30000)?
+        let _ = ask(mut b, .Put, "$name/$i?of=$parts", part_of(here, i * PART, std.num.min(PART, size - i * PART))?, 30000, most)?
         std.sys.write_text(noted, "${i + 1}/$parts") ?? ()
         if i + 1 < parts { return false }
     }
     // The server may have lost what it had of it meanwhile. Then all of it goes, the next time.
-    if i > 0 && !is_whole(mut b, name, size) { std.sys.write_text(noted, "") ?? (); fail garden.records.Error { why: "the server has only some of $name" } }
+    if i > 0 && !is_whole(mut b, name, size, most) { std.sys.write_text(noted, "") ?? (); fail garden.records.Error { why: "the server has only some of $name" } }
     std.sys.Fs.remove(noted) ?? ()
     true
 }
 /// Whether the server has all of a file, as it says itself.
-fn is_whole(mut b: garden.records.Book, name: str, size: u64) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
-    try { of_size(std.text.from_utf8_lossy(ask(mut b, .Get, name, [], 10000)?.view_of())) == size } catch { _ => false }
+fn is_whole(mut b: garden.records.Book, name: str, size: u64, most: u64) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
+    try { of_size(std.text.from_utf8_lossy(ask(mut b, .Get, name, [], 10000, most)?.view_of())) == size } catch { _ => false }
 }
 @derive(std.Json)
 struct Held { size: u64 = 0 }

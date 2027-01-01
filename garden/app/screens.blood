@@ -95,6 +95,8 @@ pub struct Team { pub hub: str = "", pub offer: str = "", pub waiting: u64 = 0, 
     pub address: str = "", pub stranger: str = "", pub fingerprint: str = "", pub devices: Vec<garden.core.Device> = [], pub me: str = "", pub device: str = ""
     /// What hasn't been sent, in words; and the address somebody wants to change to, until they agree.
     pub unsent: str = "", pub moving: str = ""
+    /// The attachments among it, by id: what somebody agrees to lose is what a page named.
+    pub alone: Vec<str> = []
     /// Joining the offered team takes the old one's data away; and somebody wants to sign out, though
     /// that deletes what isn't saved.
     pub forgets: bool = false, pub leaving: bool = false }

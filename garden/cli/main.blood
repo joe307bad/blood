@@ -13,7 +13,8 @@ usage: garden mcp [--server ADDRESS]      serves Garden to an agent, over standa
        garden logout                      signs out, and takes the team's data off this machine
        garden teams                       your organizations and teams, and which one this machine shows
        garden teams use TEAM              shows another team here; TEAM is its name or its id. Text that
-                                          the app hasn't saved is only lost with --delete-unsaved
+                                          the app hasn't saved, and files that a team takes from you no
+                                          more, are only lost with --delete-unsaved
        garden sync [--watch]              sends and fetches now, or until stopped
        garden plans [--watch]             makes .garden/plans here and the tickets' plans the same
        garden site ...                    chosen results and releases as a static site, in a folder you
@@ -90,15 +91,24 @@ fn logout(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, 
         if !garden.team.alone_here(mut book, book_path(argv))? { "" } else {
             let _ = garden.team.meet(mut book, 4000, 0)?
             let _ = garden.team.send_waiting(mut book, book_path(argv), 60)
+            garden.team.tidy_attachments(mut book, book_path(argv), 10)
             if garden.team.alone_here(mut book, book_path(argv))? { garden.team.lost(mut book, book_path(argv))? } else { "" }
         }
     } catch { garden.core.Invalid { at, why } => return complain("$at $why"), garden.records.Error { why } => return complain(why) }
     if left != "" { return complain("${left.trim()} Save it in the app or wait until it is sent, or leave it behind: garden logout --anyway") }
-    let done = garden.team.act(book_path(argv), garden.app.SIGNOUT, "")
-    // Something may have been added in between. Then it only asks, as the app does.
-    let asks = try { let book = open(argv)?; defer book.close(); if book.leaving()? { let _ = garden.team.act(book_path(argv), garden.app.DECLINE, ""); garden.team.lost(mut book, book_path(argv))? } else { "" } } catch { _ => "" }
-    if asks != "" { return complain("${asks.trim()} Save it in the app or wait until it is sent, or leave it behind: garden logout --anyway") }
-    if done.changed { std.sys.Stdio.write_out("signed out\n") ?? (); 0 } else { complain("${done.why}. To leave it behind: garden logout --anyway") }
+    // Something may be added in between. Then it only asks, as the app does, and may have been sent by now: once more, if so.
+    for _ in 0..3 {
+        let done = garden.team.act(book_path(argv), garden.app.SIGNOUT, "")
+        if !done.changed { return complain("${done.why}. To leave it behind: garden logout --anyway") }
+        let (out, asks) = try {
+            let book = open(argv)?
+            defer book.close()
+            if book.team()? is .None { (true, "") } else { let _ = garden.team.act(book_path(argv), garden.app.DECLINE, ""); (false, garden.team.lost(mut book, book_path(argv))?) }
+        } catch { garden.core.Invalid { at, why } => return complain("$at $why"), garden.records.Error { why } => return complain(why) }
+        if out { std.sys.Stdio.write_out("signed out\n") ?? (); return 0 }
+        if asks != "" { return complain("${asks.trim()} Save it in the app or wait until it is sent, or leave it behind: garden logout --anyway") }
+    }
+    complain("something is being added here all the time; try again")
 }
 
 /// Lists the person's organizations and teams, or, with `use TEAM`, shows another of them on this machine.
@@ -112,7 +122,8 @@ fn teams(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
         if all.user == "" { return complain("this server knows no organizations") }
         if argv.len() >= 3 && argv[1] == "use" {
             let to = all.choose(argv[2])?
-            garden.team.show_team(mut book, book_path(argv), to, has(argv, "--delete-unsaved")) catch { e => return complain("${e.why}${if e.why.contains("lost for good") { ", or leave it behind: garden teams use '${argv[2]}' --delete-unsaved" } else { "" }}") }
+            let seen = garden.team.alone(mut book, book_path(argv), book.board()?)?
+            garden.team.show_team(mut book, book_path(argv), to, has(argv, "--delete-unsaved"), seen) catch { e => return complain("${e.why}${if e.why.contains("lost for good") { ", or leave it behind: garden teams use '${argv[2]}' --delete-unsaved" } else { "" }}") }
             let news = garden.team.meet(mut book, 10000, 0)?
             if news.trouble != "" { return complain("this machine shows ${all.team_name(to)}, but ${news.trouble}") }
         } else if argv.len() > 1 && !argv[1].starts_with("--") { return complain("usage: garden teams [use TEAM [--delete-unsaved]]") }

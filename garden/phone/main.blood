@@ -433,7 +433,7 @@ fn writing(this: plasma.phone.Obj) -> bool needs { std.sys.Fs, std.sys.Clock, st
             garden.app.OUT => plasma.phone.beside(this, m, load().device(m.arg))
             // The app waits for this one too: somebody has read what it deletes, so nothing more may be written.
             garden.app.LEAVE => {
-                let done = garden.team.act(book_path(), m.kind, "")
+                let done = garden.team.act(book_path(), m.kind, garden.core.joined(load().team.alone, "\n"))
                 redraw(this, "team", plasma.phone.showing_toast(this), "", done.why)
             }
             // The app waits for this one: whoever could press again meanwhile would do it twice.
@@ -442,7 +442,7 @@ fn writing(this: plasma.phone.Obj) -> bool needs { std.sys.Fs, std.sys.Clock, st
                 let model = load()
                 model.go(at)
                 let typed = if model.teams_form() { plasma.phone.typed(this) } else { "" }
-                let done = garden.team.act(book_path(), m.kind, "${model.deed(m.arg)}\n$typed", IPHONE)
+                let done = garden.team.act(book_path(), m.kind, "${model.deed(m.arg)}\n$typed\n${garden.core.joined(model.team.alone, "\n")}", IPHONE)
                 let toast = plasma.phone.showing_toast(this)
                 if !done.changed { redraw(this, at, toast, typed, done.why); return }
                 redraw(this, "", toast)

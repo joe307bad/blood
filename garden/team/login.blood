@@ -108,8 +108,9 @@ pub fn unsent(mut b: garden.records.Book, db: str, g: garden.core.Board) -> str 
     for (kind, name) in rows { if kind == ATTACHMENT { continue }; if name != "" { out.push("$kind $name") } else if !garden.core.among(out, kind) { out.push(kind.clone()) } }
     // One that was removed here has nothing to lose, but the others still have it.
     for (kind, name) in rows { if kind == ATTACHMENT && g.attachment(name) is .None && !garden.core.among(out, REMOVAL) { out.push(REMOVAL.clone()) } }
+    if removals_wait(db) && !garden.core.among(out, REMOVAL) { out.push(REMOVAL.clone()) }
     let n = other_files(db, g)
-    if n > 0 { out.push("$n ${if n == 1 { "picture or video" } else { "pictures and videos" }} of results and plans") }
+    if n > 0 { out.push(others(n)) }
     garden.app.first_few(out)
 }
 

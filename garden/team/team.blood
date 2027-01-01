@@ -93,6 +93,7 @@ pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { st
     m.team.moving = b.moving()?
     m.team.leaving = b.leaving()?
     m.team.unsent = unsent(mut b, db, m.board)?
+    m.team.alone = alone(mut b, db, m.board)?
     m.team.devices = b.devices()?
     if b.team()? is .Some(j) { m.team.me = j.team.holder().sub ?? ""; m.team.address = j.team.url.clone() }
     let mine = b.device()?
@@ -272,21 +273,26 @@ fn to_other(mut b: garden.records.Book, path: str, kind: u32) -> Option<Done> ne
     .Some(Done { changed: true, reached: true, page: sign_in(mut b, path, url, true)? })
 }
 
-/// Whether this device has something that the server doesn't: a text that isn't saved, or a file that isn't sent.
+/// Whether this device has something that the server doesn't: a text that isn't saved, a file that isn't sent, or the removal of one.
 pub fn alone_here(mut b: garden.records.Book, db: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
     let g = b.board()?
-    garden.app.unsaved(drafts(db), g) != "" || !unsent_attachments([], db, g).is_empty() || other_files(db, g) > 0
+    garden.app.unsaved(drafts(db), g) != "" || !unsent_attachments([], db, g).is_empty() || other_files(db, g) > 0 || removals_wait(db)
 }
 
 fn to_leave(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
     if kind == garden.app.OUT { put_out(mut b, what)?; let _ = meet(mut b, 4000, 0)?; return .Some(Done { changed: true, reached: true }) }
     let news = meet(mut b, 4000, 0)?
-    if kind == garden.app.SIGNOUT && news.trouble == "" { let _ = send_waiting(mut b, path, 15) }
+    if kind == garden.app.SIGNOUT && news.trouble == "" { let _ = send_waiting(mut b, path, 15); tidy_attachments(mut b, path, 5) }
     {
         let held = adding(path)?
         defer held.release()
         // What isn't saved or sent is on this device alone. A person agrees to lose it first, unless leaving would fail.
         if kind == garden.app.SIGNOUT && alone_here(mut b, path)? { b.all_sent()?; b.ask_to_leave()?; return .Some(Done { changed: true, reached: true }) }
+        // Attached since the page was read, so nobody agreed to lose it: the page asks again, and names it.
+        if kind == garden.app.LEAVE {
+            let seen = what.split("\n")
+            for id in alone(mut b, path, b.board()?)? { if !garden.core.among(seen, id) { b.ask_to_leave()?; return .Some(Done { changed: true, reached: true }) } }
+        }
         b.leave()?
         remove_drafts(path)
     }
