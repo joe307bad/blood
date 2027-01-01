@@ -16,9 +16,10 @@ fn book_path() -> str needs { std.sys.Env, std.sys.Fs } {
 }
 
 /// What this phone's database holds. A phone runs nothing: it shows what the team's agents did.
-fn load() -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
+/// With `ticket`, only what the page of that one shows.
+fn load(ticket: Option<u64> = .None) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
     try {
-        let m = garden.team.read(book_path())?
+        let m = if ticket is .Some(n) { garden.team.read_ticket(book_path(), n)? } else { garden.team.read(book_path())? }
         m.release = garden.app.Release.read(std.sys.Fs.read_text("${plasma.phone.app_folder()}/records/release.txt") ?? "")
         m.narrow = true
         return m
@@ -164,7 +165,7 @@ fn audit(this: plasma.phone.Obj, at: u64) needs { std.sys.Fs, std.sys.Clock, std
 
 /// Opens what `m` leads to, over the screen that is showing or in its place. Pictures and videos that this
 /// phone doesn't have yet say so, and are fetched while the page shows: `went` draws it again.
-fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } { go_in(this, load(), m, animated) }
+fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } { go_in(this, if m.kind == garden.app.TICKET { load(.Some(m.arg)) } else { load() }, m, animated) }
 fn go_in(this: plasma.phone.Obj, move read: garden.app.Model, m: plasma.Msg, animated: bool) needs { std.sys.Fs, std.sys.Env, plasma.phone.Kit } {
     let model = read
     model.toast = plasma.phone.showing_toast(this)

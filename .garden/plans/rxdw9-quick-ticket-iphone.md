@@ -13,8 +13,10 @@ What helps is fewer views on both pages, so the change is in Plasma (`waiting-te
 - A page that nobody scrolls keeps the lines that show and a quarter of a screen more. The others leave their height behind and are put back before the next picture once it is scrolled.
 - A long text on a card, such as a plan, is laid out only where it is nearly in sight.
 
-Garden only takes that Plasma. Measured on one iPhone with the old and the new app in turns: 95 of 100 within 89 ms instead of 97, and Back within 45 instead of 50.
+Garden takes that Plasma. Measured on one iPhone with the old and the new app in turns: 95 of 100 within 89 ms instead of 97, and Back within 45 instead of 50.
 
-Not done: reading only the tests of the ticket's application would save about 4 ms more, but the dot that turns needs the others too.
+That left 95 of 100 within 92 to 97 ms in the three test runs, which isn't time to spare. So the page of a ticket also reads less: only the tests and runs of its own application, of the applications that run tests now, and the one test that ran last of all, as the dot leads there. A unit test compares the page with the one that reads everything, for each of nine tickets.
+
+The 200 tickets of the tests are made a second apart. Track sorts by whole seconds, so their order depended on how quickly the Mac made them.
 
 Tests: .garden/tests/speed.robot, on an iPhone with a server, with a slow one and without a network, and the two about scrolling through 200 tickets.

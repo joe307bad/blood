@@ -72,9 +72,50 @@ pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { st
     // Before the board: a text that is saved in between is then in both, and never in neither.
     let written_ = drafts(db)
     let known = b.known_tests()?
-    let m = garden.app.Model.new(b.board()?, garden.core.present(known))
+    let g = b.board()?
+    let runs = b.recordings()?
+    filled(mut b, db, move g, known, move runs, move written_)?
+}
+
+/// The same for the page of ticket number `n` alone, which needs the tests and the runs of its own application, mostly: see
+/// `tests_for`. On an iPhone, reading those of all took longer than drawing the page.
+fn model_for(mut b: garden.records.Book, db: str, n: u64) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let written_ = drafts(db)
+    let g = b.board()?
+    if n >= g.tickets.len() { return model(mut b, db)? }
+    let apps: Vec<str> = [g.tickets[n].app.clone()]
+    // A ticket may name another application's use cases, and shows how they stand.
+    for k in g.tickets[n].cases { let app = k[..k.find("/") ?? k.len()].clone(); if !garden.core.among(apps, app) { apps.push(app) } }
+    // And where tests run now: the dot says so, until their results are there.
+    for t in b.turns()? { if !garden.core.among(apps, t.app) { apps.push(t.app.clone()) } }
+    let known = tests_for(g, b.kept_tests(apps)?)
+    let runs = b.recordings_of(apps)?
+    filled(mut b, db, move g, known, move runs, move written_)?
+}
+
+/// The tests that were asked for, and of the others the one that ran last, as the dot leads to the newest result of all.
+fn tests_for(g: garden.core.Board, kept: Vec<garden.records.Kept>) -> Vec<garden.core.Test> {
+    let (newest, tried): (Option<u64>, Vec<u64>) = (.None, [])
+    while newest is .None {
+        let best: Option<u64> = .None
+        for i in 0..kept.len() {
+            if kept[i].asked || kept[i].at == "" || tried.contains(i) { continue }
+            if best is .Some(x) { if kept[i].at <= kept[x].at { continue } }
+            best = .Some(i)
+        }
+        let i = best ?? break
+        tried.push(i)
+        if kept[i].test() is .Some(t) { if !t.missing && garden.app.leads_somewhere(g, t) { newest = .Some(i) } }
+    }
+    let out: Vec<garden.core.Test> = []
+    for i in 0..kept.len() { if kept[i].asked || newest == .Some(i) { if kept[i].test() is .Some(t) { out.push(t) } } }
+    out
+}
+
+fn filled(mut b: garden.records.Book, db: str, move g: garden.core.Board, known: Vec<garden.core.Test>, move runs: Vec<garden.core.Recording>, move written_: Vec<garden.app.Draft>) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let m = garden.app.Model.new(move g, garden.core.present(known))
     for t in known { if t.missing { m.away.push(t.clone()) } }
-    m.runs = b.recordings()?
+    m.runs = runs
     m.now = std.time.format_rfc3339(std.sys.Clock.wall())
     m.turns = b.turns()?
     m.machines = b.machines()?
@@ -113,6 +154,16 @@ pub fn read(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } f
     let b = garden.records.Book.open(path)?
     defer b.close()
     model(mut b, path)?
+}
+
+/// For the page of ticket number `n`, and no other.
+pub fn read_ticket(path: str, n: u64) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    try {
+        let b = garden.records.Book.open_to_read(path)?
+        defer b.close()
+        return model_for(mut b, path, n)?
+    } catch { _ => () }
+    read(path)?
 }
 
 /// The same with every ticket's gates worked out, for an app that reads beside its window and shows what it
@@ -456,4 +507,51 @@ test "gates that were worked out ahead are those of what is in the database now,
             assert says(path, "")
         } catch { garden.records.Error { why } => { std.sys.Stdio.eprintln(why); assert false }, _ => assert false }
     }
+}
+
+test "a ticket's page is the same when only what it needs was read" {
+    provide { std.sys.Host } {
+        try {
+            let folder = "/tmp/garden-ticket-test-${std.sys.Clock.wall()}"
+            std.sys.Fs.create_dir(folder)?
+            defer { std.sys.Fs.remove_tree(folder) ?? () }
+            let path = "$folder/garden.db"
+            let b = garden.records.Book.open(path)?
+            defer b.close()
+            let empty = b.board()?
+            let g = empty.clone()
+            for a in ["bike", "car", "ship"] {
+                let cases: Vec<garden.core.Case> = [garden.core.Case { id: "far", name: "Far" }, garden.core.Case { id: "near", name: "Near" }]
+                g.apps.push(garden.core.App { id: a.clone(), name: a.upper(), scenarios: [garden.core.Scenario { id: "go", name: "Go", cases }], gates: [garden.core.Gate { id: "passed", name: "Scenario passed", needs: "passed" }] })
+                g.tickets.push(garden.core.Ticket { id: "$a-far", name: "Far", app: a.clone(), cases: ["$a/go/far"] })
+                // One without use cases counts whatever its run had, and one may name another application's.
+                g.tickets.push(garden.core.Ticket { id: "$a-all", name: "All", app: a.clone() })
+                g.tickets.push(garden.core.Ticket { id: "$a-else", name: "Else", app: a.clone(), cases: ["car/go/near"] })
+            }
+            b.keep(empty, g)?
+            assert same_pages(path, 9)?
+            for a in ["bike", "car", "ship"] { for k in ["far", "near", "gone"] {
+                // All of a run have one time.
+                let o = garden.core.Outcome { passed: k != "near", why: "no \"app\":\"ship\"", commit: "aaaaaaa", at: if a == "car" { "2026-01-02T00:00:00Z" } else { "2026-01-03T00:00:00Z" }, recording: "r-$a" }
+                b.outcome(garden.core.Test { id: "$a-$k", app: a.clone(), name: "It goes $k", file: "a.robot", tags: ["case:$a/go/$k"], last: .Some(o) })?
+            }; b.record(garden.core.Recording { id: "r-$a", app: a.clone(), commit: "aaaaaaa", at: "2026-01-03T00:00:00Z", tests: [garden.core.Ran { test_id: "$a-far", name: "It goes far", passed: true, tags: ["case:$a/go/far"] }] })? }
+            assert same_pages(path, 9)?
+            // The newest result is of no use case that is there, or its file is gone: the dot leads to the one before.
+            for a in ["bike", "ship"] { b.outcome(garden.core.Test { id: "$a-x", app: a.clone(), name: "$a-x", file: "b.robot", tags: [if a == "bike" { "case:bike/go/gone" } else { "case:ship/go/far" }], missing: a == "ship", last: .Some(garden.core.Outcome { passed: true, at: "2026-02-01T00:00:00Z" }) })? }
+            assert same_pages(path, 9)?
+            // Tests run, for another application than the ticket's.
+            let turn = garden.core.Turn { id: "t", machine: "here", app: "ship", asked: "2026-02-02T00:00:00Z", started: "2026-02-02T00:00:00Z" }
+            b.put_turn(turn)?
+            assert same_pages(path, 9)?
+        } catch { _ => assert false }
+    }
+}
+fn same_pages(path: str, n: u64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    for i in 0..n {
+        let (all, few) = (read(path)?, read_ticket(path, i)?)
+        few.now = all.now.clone()
+        garden.app.on(mut all, plasma.Msg { kind: garden.app.TICKET, arg: i }); garden.app.on(mut few, plasma.Msg { kind: garden.app.TICKET, arg: i })
+        if "${garden.app.draw(all)}" != "${garden.app.draw(few)}" || all.path() != few.path() { return false }
+    }
+    true
 }
