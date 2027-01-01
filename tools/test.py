@@ -53,6 +53,7 @@ GROUPS = [
     ('team', ''),
     ('attachments', ''),
     ('systems', ''),
+    ('left_out', ''),
     ('code', ''),
 ]
 

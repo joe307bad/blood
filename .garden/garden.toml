@@ -245,6 +245,27 @@ id = "folder"
 name = "A run in several parts is handed in as one"
 
 [[scenario]]
+id = "left-out"
+name = "What happens when an agent leaves a step out"
+about = "What .garden/plans/asq74-agent-memory-audit.md found. A test here that fails means that Garden got better or worse at it: then the report is out of date."
+
+[[scenario.case]]
+id = "green"
+name = "Steps that can show a ticket green that isn't"
+
+[[scenario.case]]
+id = "lost"
+name = "Steps that lose work or time"
+
+[[scenario.case]]
+id = "hidden"
+name = "Steps that hide what goes on"
+
+[[scenario.case]]
+id = "report"
+name = "A report names each step, the code behind it and what to do about it"
+
+[[scenario]]
 id = "queue"
 name = "Machines take turns"
 
