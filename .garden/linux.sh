@@ -9,7 +9,7 @@ all=checks:checks
 for p in "$@"; do
   case $p in
     vessel) all="$all vessel.cli:vessel vessel.runc:vessel-runc" ;;
-    sync) all="$all sync.service:sync-service sync.load:sync-load" ;;
+    sync) all="$all sync.server:sync-service sync.load:sync-load" ;;
     marrow) all="$all vessel.cli:vessel marrow.init:marrow-init marrow.net:marrow-net marrow.watch:marrow-watch" ;;
     *) echo "there is no product $p" >&2; exit 2 ;;
   esac

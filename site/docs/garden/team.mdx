@@ -21,7 +21,7 @@ It needs Linux, Docker, and an address that only your devices can reach, such as
 ```sh
 blood build marrow.init.main --target x86_64-unknown-linux-musl -o target/marrow-init
 blood build marrow.cli.main --target x86_64-unknown-linux-musl -o target/bin/marrow
-blood build sync.service.main --target x86_64-unknown-linux-musl -o target/sync-service
+blood build sync.server.main --target x86_64-unknown-linux-musl -o target/sync-service
 target/bin/marrow up garden/hub/hub.toml
 ```
 

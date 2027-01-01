@@ -15,8 +15,9 @@ fn ask(mut sql: Option<pg.Conn>, text: str) -> Vec<pg.QueryResult> needs { std.s
 /// Puts the connection back, which was taken out to use it.
 fn put_back(mut sql: Option<pg.Conn>, move db: pg.Conn) needs { std.sys.Net, std.sys.Poll } { match std.mem.replace<Option<pg.Conn>>(mut sql, .Some(db)) { .Some(old) => old.close(), .None => () } }
 
-/// Copies every table as of one moment, then follows changes from exactly that moment.
-fn start() needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Broken } {
+/// Copies every table as of one moment, then follows changes from exactly that moment. Its settings
+/// are in the environment.
+pub fn serve() needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Broken } {
     let path = setting("SYNC_RULES")?
     let text = std.sys.Fs.read_text(path) catch { _ => fail Broken { why: "can't read $path" } }
     let rules = sync.core.Rules.parse(text) catch { e => fail Broken { why: "$path: ${e.at}: ${e.why}" } }
@@ -91,7 +92,7 @@ fn start() needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.
 }
 
 /// Makes a client's token: `token NAME DAYS [CLAIM=VALUE...]`.
-fn token(argv: Vec<str>) -> str needs { std.sys.Clock, std.sys.Env } fails { Broken } {
+pub fn token(argv: Vec<str>) -> str needs { std.sys.Clock, std.sys.Env } fails { Broken } {
     if argv.len() < 3 { fail Broken { why: "usage: sync-service token NAME DAYS [CLAIM=VALUE...]" } }
     let secret = std.enc.base64_decode_vec(setting("SYNC_KEY")?.replace("=", ""), .UrlNoPad) catch { _ => fail Broken { why: "SYNC_KEY must be base64url" } }
     if secret.len() < 32 { fail Broken { why: "SYNC_KEY must hold at least 32 bytes" } }
@@ -107,17 +108,4 @@ fn token(argv: Vec<str>) -> str needs { std.sys.Clock, std.sys.Env } fails { Bro
     }
     claims.push("}")
     jwt.sign_raw_payload(jwt.Header.new(.HS256), claims, key) catch { e => fail Broken { why: "$e" } }
-}
-
-pub fn main() -> u8 {
-    provide { std.sys.Host } {
-        let argv = std.os.args()
-        if argv.len() > 0 && argv[0] == "token" {
-            let made = token(argv) catch { e => { std.sys.Stdio.eprintln("sync: ${e.why}"); return 1 } }
-            std.sys.Stdio.write_out("$made\n") ?? ()
-            return 0
-        }
-        provide { http.DnsLookup, http.tls.Live } { start() catch { e => { std.sys.Stdio.eprintln("sync: ${e.why}"); return 1 } } }
-        0
-    }
 }

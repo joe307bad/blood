@@ -185,9 +185,9 @@ pub fn publish(mut db: bsqlite.Database, tables: Vec<Table>) -> u64 needs { std.
 }
 
 test "an app that gets a new table shows what had arrived for it before" {
-    provide { std.sys.Host } {
+    provide { std.sys.MemFs } {
         try {
-            let path = "/tmp/sync-local-test-${std.sys.Clock.wall()}.db"
+            let path = "/sync-local-test.db"
             let db = bsqlite.Database.open_rw(path)?
             defer { bsqlite.Database.close(move db); std.sys.Fs.remove(path) ?? () }
             setup(mut db)?

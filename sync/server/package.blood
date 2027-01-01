@@ -1,0 +1,13 @@
+/// `sync-service`: the program around `sync.service`. Apart from it, because a package that other
+/// projects fetch may not wire the host itself.
+Package {
+    name: "sync.server"
+    src: "."
+    entry: "sync.server.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "sync.service", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http.tls", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

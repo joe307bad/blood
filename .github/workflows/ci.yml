@@ -21,7 +21,7 @@ jobs:
             blood check
             blood test
             mkdir -p target
-            mkdir -p target/bin; for p in vessel.runc:vessel-runc garden.cli:garden sync.service:sync-service marrow.init:marrow-init marrow.cli:bin/marrow; do blood build "${p%:*}.main" --target x86_64-unknown-linux-musl -o "target/${p#*:}"; done'
+            mkdir -p target/bin; for p in vessel.runc:vessel-runc garden.cli:garden sync.server:sync-service marrow.init:marrow-init marrow.cli:bin/marrow; do blood build "${p%:*}.main" --target x86_64-unknown-linux-musl -o "target/${p#*:}"; done'
       - name: Garden's own use cases, and that everything can be renamed
         run: |
           sudo chown -R "$USER" target

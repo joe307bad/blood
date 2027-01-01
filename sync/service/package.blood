@@ -1,8 +1,8 @@
-/// `sync-service`: follows a Postgres database and streams each client the rows its rules allow.
+/// `sync.service`: follows a Postgres database and streams each client the rows its rules allow. A
+/// library, so other projects can build it in: `sync.server` is the program.
 Package {
     name: "sync.service"
     src: "."
-    entry: "sync.service.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "sync.core" }

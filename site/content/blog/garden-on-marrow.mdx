@@ -83,7 +83,7 @@ build() { blood build "$1" --target x86_64-unknown-linux-musl -o "$2"; }
 mkdir -p target/bin
 build marrow.init.main  target/marrow-init
 build marrow.cli.main   target/bin/marrow
-build sync.service.main target/sync-service
+build sync.server.main target/sync-service
 build garden.cli.main   target/garden
 export PATH="$PWD/target:$PATH"
 ```

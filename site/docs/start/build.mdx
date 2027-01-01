@@ -31,7 +31,7 @@ No test needs root or a real container. The container runtime is tested on a [si
 ```sh
 mkdir -p target
 for p in garden.cli:garden vessel.cli:vessel vessel.runc:vessel-runc \
-         sync.service:sync-service sync.load:sync-load \
+         sync.server:sync-service sync.load:sync-load \
          marrow.init:marrow-init marrow.net:marrow-net marrow.watch:marrow-watch; do
   blood build "${p%:*}.main" --target x86_64-unknown-linux-musl -o "target/${p#*:}"
 done
