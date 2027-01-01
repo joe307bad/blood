@@ -120,6 +120,9 @@ fn screen(this: plasma.phone.Obj, m: Option<plasma.Msg>) -> plasma.Screen needs 
 
 @c_fn("garden_opened") pub fn opened(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, scene: plasma.phone.Obj, _session: plasma.phone.Obj, options: plasma.phone.Obj) {
     provide { std.sys.Host, plasma.phone.Kit } { provide { garden.team.Trust(garden.team.trusted("${plasma.phone.app_folder()}/records/cert.pem")) } {
+        // Nothing lives between events here but what is kept, and what somebody looked for the last time is over.
+        let kept = load().tracked
+        if kept.find != "" { garden.team.keep_view(book_path(), kept.anew()) }
         let first: Vec<plasma.Screen> = []
         for i in 0..VIEWS { first.push(screen(this, .Some(plasma.Msg { kind: garden.app.VIEW, arg: i }))) }
         plasma.phone.open(this, scene, garden.app.NAME, first)
@@ -493,6 +496,7 @@ fn writing(this: plasma.phone.Obj) -> bool needs { std.sys.Fs, std.sys.Clock, st
             _ => {
                 if garden.app.filters(m.kind) {
                     let model = load()
+                    if m.kind == garden.app.FIND { model.looking_for(plasma.phone.typed_in(this, garden.app.FILTER)) }
                     garden.app.on(mut model, m)
                     garden.team.keep_view(book_path(), model.tracked)
                     redraw(this, place(this), plasma.phone.showing_toast(this))

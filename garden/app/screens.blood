@@ -98,7 +98,11 @@ pub fn Release.read(text: str) -> Release {
 /// either the tickets that aren't merged or, with `merged`, only those that are. `sort` is
 /// one of `SORTS`, and `rising` is oldest, A or least done first.
 @derive(Eq, Show, std.Json)
-pub struct Tracked { pub chosen: Vec<str> = [], pub folded: Vec<str> = [], pub unfinished: bool = false, pub sort: u64 = 0, pub rising: bool = false, pub merged: bool = false }
+pub struct Tracked { pub chosen: Vec<str> = [], pub folded: Vec<str> = [], pub unfinished: bool = false, pub sort: u64 = 0, pub rising: bool = false, pub merged: bool = false
+    /// What somebody typed to find a ticket, and the applications they closed since then.
+    pub find: str = "", pub shut: Vec<str> = [] }
+/// The same as Track is when the app opens: what was typed the last time would only hide tickets then.
+pub fn Tracked.anew(t: Tracked) -> Tracked { let x = t.clone(); x.find = ""; x.shut = []; x }
 
 /// What this device knows of its team. `hub` is empty without one; `offer` is a hub that a link
 /// leads to and that nobody has agreed to join yet.
@@ -155,7 +159,13 @@ pub const UNFINISHED: u32 = 27
 pub const TRACK_SORT: u32 = 28
 pub const TRACK_APP: u32 = 29
 pub const TRACK_FOLD: u32 = 30
-pub fn filters(kind: u32) -> bool { kind == UNFINISHED || kind == TRACK_SORT || kind == TRACK_APP || kind == TRACK_FOLD || kind == ONLY_MERGED }
+pub fn filters(kind: u32) -> bool { kind == UNFINISHED || kind == TRACK_SORT || kind == TRACK_APP || kind == TRACK_FOLD || kind == ONLY_MERGED || kind == FIND || kind == FIND_NOTHING }
+/// Other words are in Track's filter, whose name is `FILTER`; or it is to be empty again. Reading the field is the work of
+/// where the app is drawn, which puts the words in `looked_for` first.
+pub const FIND: u32 = 75
+pub const FIND_NOTHING: u32 = 76
+pub const FILTER: str = "Filter by Name or ID"
+pub fn Model.looking_for(mut m: Model, typed: str) { if typed != m.tracked.find { m.tracked.find = typed.clone(); m.tracked.shut = [] } }
 /// Shows only the merged tickets, or with `arg` 0 only the others.
 pub const ONLY_MERGED: u32 = 44
 /// Marks a ticket as merged, or takes that back; `arg` is twice the ticket, and one more to mark it.
@@ -1029,8 +1039,8 @@ fn track_page(m: Model, mut s: plasma.Screen) {
         let on = m.tracked.sort == n
         line.push(plasma.Toggle { title: SORTS[n].clone(), on, caret: if on { .Some(m.tracked.rising) } else { .None }, apart: n == 0, lead: if n == 0 { "Sort by" } else { "" }, message: plasma.Msg { kind: TRACK_SORT, arg: n } })
     }
-    s.body.push(.Links { label: "Tickets", items: line })
     let shown: u64 = 0
+    let groups: Vec<plasma.View> = []
     for x in 0..apps.len() {
         let app = apps[x]
         let mine = tracked_tickets(m, app, stands)
@@ -1038,11 +1048,18 @@ fn track_page(m: Model, mut s: plasma.Screen) {
         shown += mine.len()
         let (all, green): (u64, u64) = (0, 0)
         for i in 0..m.board.tickets.len() { let t = m.board.tickets[i]; if t.app == app && in_view(m, t) { all += 1; if garden.core.all_passed(stands[i]) { green += 1 } } }
-        let open = !garden.core.among(m.tracked.folded, app)
-        s.body.push(.Fold { title: app_name(m, app), note: "$green of $all all green${if mine.len() < all { ", ${mine.len()} shown" } else { "" }}", open, message: plasma.Msg { kind: TRACK_FOLD, arg: x * 2 + (if open { 0 } else { 1 }) }, items: [ticket_table(m, mine, stands)] })
+        // What was looked for shows, also in an application that is folded otherwise.
+        let open = !garden.core.among(if finding(m) { m.tracked.shut } else { m.tracked.folded }, app)
+        groups.push(.Fold { title: app_name(m, app), note: "$green of $all all green${if mine.len() < all { ", ${mine.len()} shown" } else { "" }}", open, message: plasma.Msg { kind: TRACK_FOLD, arg: x * 2 + (if open { 0 } else { 1 }) }, items: [ticket_table(m, mine, stands)] })
     }
+    // Beside the sorts and filters, as it is one of them.
+    s.body.push(.Links { label: "Tickets", items: line, find: .Some(plasma.Find { label: FILTER, value: m.tracked.find.clone(), message: plasma.Msg { kind: FIND }, reads: if finding(m) { count(shown, "ticket matches", "tickets match") } else { "" } }) })
+    for v in groups { s.body.push(v.clone()) }
     if shown > 0 { s.body.push(plasma.note(DOTS_MEAN)) }
-    if shown == 0 { s.body.push(plasma.note(if m.tracked.merged && of == 0 { "No ticket is marked as merged yet." } else { "No ticket fits what is chosen above." })) }
+    if shown == 0 && finding(m) {
+        s.body.push(plasma.note("No ticket${if m.tracked.merged || m.tracked.unfinished || !m.tracked.chosen.is_empty() { " that fits what is chosen above" } else { "" }} has “${m.tracked.find.trim()}” in its name or ID."))
+        s.body.push(.Row { space: .Regular, items: [.Press { button: plasma.Button.new("Clear the Filter", plasma.Msg { kind: FIND_NOTHING }) }] })
+    } else if shown == 0 { s.body.push(plasma.note(if m.tracked.merged && of == 0 { "No ticket is marked as merged yet." } else { "No ticket fits what is chosen above." })) }
 }
 
 fn app_name(m: Model, id: str) -> str { match m.board.app(id) { .Some(a) => titled(if m.board.apps[a].name == "" { id } else { m.board.apps[a].name }), .None => id.clone() } }
@@ -1074,14 +1091,25 @@ fn lets_through(m: Model, app: str) -> bool {
     true
 }
 
+/// Whether somebody looks for a ticket. Spaces alone aren't looked for.
+fn finding(m: Model) -> bool { m.tracked.find.trim() != "" }
+/// Whether a ticket has each of `words`, which are in small letters, in its name or its ID.
+fn has_words(t: garden.core.Ticket, words: Vec<str>) -> bool {
+    let all = "${t.name} ${t.id}".lower()
+    for w in words { if !all.contains(w) { return false } }
+    true
+}
+
 /// One application's tickets that the filters let through, by number, in the order chosen.
 fn tracked_tickets(m: Model, app: str, stands: Vec<Vec<garden.core.Standing>>) -> Vec<u64> {
     if !lets_through(m, app) { return [] }
     // Each with what it is sorted by: a time or a share done, or a name.
     let rows: Vec<(u64, u64, str)> = []
+    let words: Vec<str> = []
+    for w in m.tracked.find.lower().split(" ") { if w.trim() != "" { words.push(w.trim().clone()) } }
     for i in 0..m.board.tickets.len() {
         let t = m.board.tickets[i]
-        if t.app != app || !in_view(m, t) { continue }
+        if t.app != app || !in_view(m, t) || !has_words(t, words) { continue }
         let (n, of) = greens(m, t, stands[i])
         if m.tracked.unfinished && n == of { continue }
         rows.push((i, match m.tracked.sort { BY_NAME => 0, BY_PROGRESS => if of == 0 { 1000 } else { n * 1000 / of }, _ => unix(t.created) }, if m.tracked.sort == BY_NAME { t.name.lower() } else { "" }))
@@ -1481,18 +1509,21 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
         FLIP => m.rising = !m.rising
         UNFINISHED => m.tracked.unfinished = msg.arg == 1
         ONLY_MERGED => m.tracked.merged = msg.arg == 1
+        FIND_NOTHING => m.looking_for("")
         // A new sort starts the way it is most use: newest first, but A to Z and least done first.
         TRACK_SORT => if msg.arg < SORTS.len() { m.tracked.rising = if msg.arg == m.tracked.sort { !m.tracked.rising } else { msg.arg != 0 }; m.tracked.sort = msg.arg }
         TRACK_APP | TRACK_FOLD => {
             let apps = track_apps(m)
             let i = msg.arg / 2
             if i < apps.len() {
-                let was = if msg.kind == TRACK_APP { m.tracked.chosen.clone() } else { m.tracked.folded.clone() }
+                // What is folded while somebody looks for a ticket isn't folded afterwards.
+                let here = msg.kind == TRACK_FOLD && finding(m)
+                let was = if msg.kind == TRACK_APP { m.tracked.chosen.clone() } else if here { m.tracked.shut.clone() } else { m.tracked.folded.clone() }
                 let left: Vec<str> = []
                 for x in was { if x != apps[i] { left.push(x.clone()) } }
                 // What is kept is which are chosen, but which are closed.
                 if (msg.arg % 2 == 1) == (msg.kind == TRACK_APP) { left.push(apps[i].clone()) }
-                if msg.kind == TRACK_APP { m.tracked.chosen = left } else { m.tracked.folded = left }
+                if msg.kind == TRACK_APP { m.tracked.chosen = left } else if here { m.tracked.shut = left } else { m.tracked.folded = left }
             }
         }
         ALL => if msg.arg < m.spots.len() && m.spots[msg.arg].scenario is .None { turn(mut m, APPS); place(mut m, msg.arg); m.all = true; m.scenario = .None }
@@ -2251,6 +2282,48 @@ test "Track groups tickets by application, and any of them can be chosen, folded
     // One that is gone doesn't hide the others.
     m.tracked.chosen = ["gone"]
     assert tracked(m).len() == 2
+}
+
+fn found(mut m: Model, words: str) -> Vec<str> { m.looking_for(words); assert plasma.audit(draw(m)) == []; tracked(m) }
+test "Track's filter finds tickets by any part of their name and ID, beside the other filters, and leaves no trace" {
+    let g = garden.core.Board {
+        apps: [garden.core.App { id: "shop", name: "shop" }, garden.core.App { id: "blog", name: "Blog" }]
+        tickets: [
+            garden.core.Ticket { id: "b9eg7-garden-ux", name: "Pay with a card", app: "shop", created: "2026-12-01T00:00:00Z" }
+            garden.core.Ticket { id: "k2aaa-cards", name: "Élan on the till", app: "shop", created: "2026-12-02T00:00:00Z" }
+            garden.core.Ticket { id: "m4bbb-write", name: "Write a post", app: "blog", created: "2026-12-03T00:00:00Z" }
+            garden.core.Ticket { id: "m5ccc-old", name: "Cards of old", app: "blog", created: "2026-12-04T00:00:00Z", merged: "2026-12-05T00:00:00Z" }
+        ]
+    }
+    let m = Model.new(g, [])
+    m.go("track")
+    on(mut m, plasma.Msg { kind: TRACK_FOLD, arg: 2 })
+    let before = tracked(m)
+    assert before.len() == 2 && before[1].ends_with("closed")
+    // A part of a word or of an ID, in any case, and of several words all of them, in any order, in either.
+    assert found(mut m, "CARD") == ["Shop, 0 of 2 all green: Élan on the till, Pay with a card"]
+    assert found(mut m, "b9eg7") == ["Shop, 0 of 2 all green, 1 shown: Pay with a card"] && found(mut m, " ux  pay ") == found(mut m, "b9eg7")
+    assert found(mut m, "élan TILL").len() == 1 && found(mut m, "pay till").is_empty()
+    // The order stays as it was chosen, and what another filter hides stays hidden.
+    on(mut m, plasma.Msg { kind: TRACK_SORT, arg: 0 })
+    assert found(mut m, "card") == ["Shop, 0 of 2 all green: Pay with a card, Élan on the till"]
+    on(mut m, plasma.Msg { kind: TRACK_SORT, arg: 0 })
+    assert "${draw(m).body}".contains("2 tickets match") && !"${draw(m).body}".contains("Cards of old")
+    // An application that was folded shows what matches. Folded now, it is only until something else is typed.
+    assert found(mut m, "post") == ["Blog, 0 of 1 all green: Write a post"] && "${draw(m).body}".contains("1 ticket matches")
+    on(mut m, plasma.Msg { kind: TRACK_FOLD, arg: 2 })
+    assert tracked(m) == ["Blog, 0 of 1 all green: closed"] && m.tracked.folded == ["blog"]
+    assert found(mut m, "pos")[0].ends_with("Write a post")
+    // Nothing matches: it says so, and can be cleared from there. All is as it was then.
+    assert found(mut m, "zebra").is_empty()
+    assert "${draw(m).body}".contains("No ticket has “zebra” in its name or ID.") && "${draw(m).body}".contains("Clear the Filter")
+    // A ticket that is opened meanwhile, and the way back, leave it.
+    on(mut m, plasma.Msg { kind: TICKET, arg: 0 })
+    m.go("track")
+    assert m.tracked.find == "zebra" && m.tracked.anew().find == "" && m.tracked.anew().folded == ["blog"]
+    assert filters(FIND_NOTHING) && filters(FIND)
+    on(mut m, plasma.Msg { kind: FIND_NOTHING })
+    assert tracked(m) == before && found(mut m, "  ") == before
 }
 
 /// What can be done with the ticket called `ticket` from its line on Track.

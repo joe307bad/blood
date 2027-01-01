@@ -33,6 +33,7 @@ pub fn main() {
         let updater = "${std.path.parent(plasma.mac.app_folder()) ?? "."}/Helpers/${garden.app.NAME} Updater.app"
         if std.sys.Fs.exists(updater) ?? false { plasma.mac.browse("file://${updater.replace("%", "%25").replace(" ", "%20")}") }
         let first = load(path)
+        first.tracked = first.tracked.anew()
         first.release = garden.app.Release.read(std.sys.Fs.read_text("${plasma.mac.app_folder()}/records/release.txt") ?? "")
         // `--show PATH` opens at a ticket, an application, a scenario or a use case.
         let argv = std.os.args()
@@ -129,6 +130,7 @@ pub fn main() {
                         if garden.app.copied(m, msg) is .Some(words) { plasma.mac.copy(words) }
                         let had = m.drafts.clone()
                         let was = m.editing
+                        if msg.kind == garden.app.FIND { m.looking_for(plasma.mac.typed_in(garden.app.FILTER)) }
                         garden.app.on(mut m, msg)
                         if !m.opens(msg.kind) { let _ = garden.team.change_drafts(path, had, m.drafts) } else if !garden.team.open_text(path, m.ticket_id(), m.planning, had, m.drafts) {
                             // Its server has just been changed, or its text is busy: nothing may be written that could be lost.

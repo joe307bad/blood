@@ -667,6 +667,20 @@ name = "On an iPhone, going back returns to where the page was left"
 about = "Also when it was drawn again while another page was open. A page that got shorter shows its end."
 
 [[scenario.case]]
+id = "filter-mac"
+name = "On a Mac, a small box in Track finds a ticket by its name or ID"
+about = "A busy team has hundreds of tickets, and somebody knows a word of the one they want."
+setup = ["Install Blood 0.0.23", "Xcode 26 or newer"]
+verify = ["Typing in the box beside the sorts leaves only the tickets that have the words", "It works with the sorts, the filters and folded applications, and emptying it brings everything back", "A ticket opened and the way back leave the words and the place", "Command-F leads to it, VoiceOver is told how many match, and 1,000 tickets keep up"]
+
+[[scenario.case]]
+id = "filter-phone"
+name = "On an iPhone, a small box in Track finds a ticket by its name or ID"
+about = "The same box, in the line of sorts and filters that slides."
+setup = ["Install Blood 0.0.23", "Xcode 26 or newer, with an iPhone simulator"]
+verify = ["Typing in the box leaves only the tickets that have the words", "Emptying it brings everything back, with the same applications folded", "A ticket opened and the way back leave the words and the place"]
+
+[[scenario.case]]
 id = "track-filled"
 name = "On an iPhone, Track has its tickets from the first moment"
 about = "Whichever tab was open before, and after Back."

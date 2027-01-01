@@ -1,5 +1,5 @@
 // Goes into the iPhone app in a simulator and says where everything on its screen is, presses at a point as a finger
-// would, and slides a line to the side. It takes an order from the file `ask` in $ROWS_FOLDER, and leaves `answer-N`.
+// would, slides a line to the side, and types in the page's field as the keyboard does. It takes an order from the file `ask` in $ROWS_FOLDER, and leaves `answer-N`.
 #import <UIKit/UIKit.h>
 
 static UIWindow *window(void) {
@@ -43,6 +43,17 @@ static NSString *tree(void) {
   });
   return [out componentsJoinedByString:@"\n"];
 }
+static UITextField *field(void) {
+  __block UITextField *found = nil;
+  each(window(), ^(UIView *v) { if (!found && [v isKindOfClass:UITextField.class]) found = (UITextField *)v; });
+  return found;
+}
+// The page's own scroll view: the largest that is higher than a line.
+static UIScrollView *page(void) {
+  __block UIScrollView *found = nil;
+  each(window(), ^(UIView *v) { if ([v isKindOfClass:UIScrollView.class] && v.bounds.size.height > 300 && (!found || v.bounds.size.height * v.bounds.size.width >= found.bounds.size.height * found.bounds.size.width)) found = (UIScrollView *)v; });
+  return found;
+}
 static NSString *does(NSString *order) {
   NSArray<NSString *> *p = [order componentsSeparatedByString:@"\t"];
   if ([p[0] isEqual:@"tree"]) return tree();
@@ -55,13 +66,49 @@ static NSString *does(NSString *order) {
     [(UIControl *)v sendActionsForControlEvents:UIControlEventTouchUpInside];
     return said;
   }
-  if ([p[0] isEqual:@"scroll"]) {
+  if ([p[0] isEqual:@"scroll"] && p.count > 1) {
     // The page itself: what is tall enough to be it, and can move up.
     __block UIScrollView *page = nil;
     each(window(), ^(UIView *v) { if ([v isKindOfClass:UIScrollView.class] && v.bounds.size.height > 400 && !page) page = (UIScrollView *)v; });
     CGFloat end = page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.size.height, top = -page.adjustedContentInset.top;
     page.contentOffset = CGPointMake(page.contentOffset.x, MAX(top, MIN(top + p[1].doubleValue, end)));
     return [NSString stringWithFormat:@"%.0f", page.contentOffset.y - top];
+  }
+  // What the field is for, what is in it, where the cursor is or -1 without the keyboard, and where the field is.
+  if ([p[0] isEqual:@"field"]) {
+    UITextField *f = field();
+    if (!f) return @"";
+    CGRect r = [f convertRect:f.bounds toView:nil];
+    NSInteger at = f.isFirstResponder ? [f offsetFromPosition:f.beginningOfDocument toPosition:f.selectedTextRange.start] : -1;
+    return [NSString stringWithFormat:@"%@\t%@\t%ld\t%.2f %.2f %.2f %.2f", f.accessibilityLabel ?: @"", f.text ?: @"", (long)at, r.origin.x, r.origin.y, r.size.width, r.size.height];
+  }
+  if ([p[0] isEqual:@"type"]) {
+    UITextField *f = field();
+    if (!f.isFirstResponder) [f becomeFirstResponder];
+    [f insertText:p[1]];
+    return f ? @"typed" : @"no field";
+  }
+  if ([p[0] isEqual:@"cursor"]) {
+    UITextField *f = field(); UITextPosition *at = [f positionFromPosition:f.beginningOfDocument offset:p[1].integerValue];
+    f.selectedTextRange = [f textRangeFromPosition:at toPosition:at];
+    return @"there";
+  }
+  // The field's own button, which shows while something is in it.
+  if ([p[0] isEqual:@"clear"]) {
+    __block UIButton *x = nil;
+    each(field(), ^(UIView *v) { if (!x && [v isKindOfClass:UIButton.class]) x = (UIButton *)v; });
+    [x sendActionsForControlEvents:UIControlEventTouchUpInside];
+    return x ? @"cleared" : @"no button";
+  }
+  // Without a number: where the page is.
+  if ([p[0] isEqual:@"scroll"]) {
+    UIScrollView *s = page();
+    return [NSString stringWithFormat:@"%.1f", s.contentOffset.y + s.adjustedContentInset.top];
+  }
+  if ([p[0] isEqual:@"back"]) {
+    for (UIViewController *c = window().rootViewController; c; c = [c isKindOfClass:UITabBarController.class] ? ((UITabBarController *)c).selectedViewController : nil)
+      if ([c isKindOfClass:UINavigationController.class]) return [(UINavigationController *)c popViewControllerAnimated:NO] ? @"back" : @"at the first";
+    return @"no way back";
   }
   UIButton *b = called(p[1]);
   UIScrollView *s = line(b);
