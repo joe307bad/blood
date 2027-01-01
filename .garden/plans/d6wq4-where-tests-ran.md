@@ -14,7 +14,7 @@ A line under Track says what they mean, and VoiceOver says each in words: "Scena
 
 Joe was asleep when this was built, so he hasn't chosen it. The other way would be a small cloud beside the dot; at 9.6 points on an iPhone it is hard to see, and it has no form for "both". To change it, only `form_of` in garden/app/screens.blood and Plasma's `core/dots.blood` have to change.
 
-A gate that lacks results was red like a failed one. It is now grey and hollow, as nothing failed.
+A gate that lacks results was red like a failed one. It is now yellow and hollow, like one that was never checked, as nothing failed.
 
 ## Whose machine it is
 

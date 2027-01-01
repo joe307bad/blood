@@ -16,6 +16,7 @@ ${OPEN}           ${ROOT}/target/open/Garden.app
 ${PHONE}          ${ROOT}/target/phone/Garden.app
 ${ID}             com.joebad.garden
 ${APPS_BUILT}     no
+@{MEANING}        one with a cross has failed    Round is a person's own machine    square a cloud agent
 ${AWAY}           a cloud agent's machine
 ${HOME}           a person's own machine
 
@@ -25,12 +26,15 @@ On a Mac, a dot shows where its results come from and how they went, without its
     [Tags]    case:garden/origin/looks    AC-1    AC-3    AC-5
     ${app}=    Open The Mac App At    track
     Every Dot On A Mac Looks And Says    ${app.pid}    origin-mac
-    Mac Window Should Say    ${app.pid}    origin-mac-meaning    Round is a person's own machine    square a cloud agent
+    # What they mean is below the tickets.
+    Mac Scrolls    ${OPEN}    ${WORK}/garden.db    track    origin-mac-meaning    ${MEANING}    2000 scroll 3000
 
 On an iPhone, a dot shows where its results come from and how they went, without its colour
     [Tags]    case:garden/origin/looks    AC-1    AC-3    AC-5
     Look Into The iPhone At    track
     Every Dot On The iPhone Looks And Says    origin-iphone
+    Stop Looking In
+    iPhone Scrolls    ${WORK}/garden.db    track    origin-iphone-meaning    ${MEANING}    2000 scroll 3000
 
 On a Mac, the outline of a dot shows on which kind of machine its tests run
     [Documentation]    The cloud agent only runs its tests: it doesn't say that it works on the ticket.

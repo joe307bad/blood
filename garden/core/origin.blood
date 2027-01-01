@@ -77,6 +77,8 @@ pub fn backings(a: App, t: Ticket, tests: Vec<Test>, stood: Vec<Standing>, machi
             if g.needs == "number" && !passed { failed = true }
             Origin.add(mut here, Origin { agent: e.agent.clone(), machine: e.machine.clone(), kind: if e.kind != "" { e.kind.clone() } else { kind_there(e.machine, machines) }, at: e.at.clone(), commit: e.commit.clone(), count: 0, here: true })
         }
+        // Pictures that aren't posted yet: that a test failed is its own gate's to say, and no result of this one.
+        if g.needs == "posted" && !passed { failed = false; here = [] }
         for x in elsewhere { here.push(x.clone()) }
         out.push(Backing { gate: g.id.clone(), stand: if passed { .Passed } else if failed { .Failed } else { .Nothing }, origins: here })
     }
@@ -126,6 +128,10 @@ test "a gate says where its results are from, and failing isn't the same as havi
     assert both.stand == .Passed && both.kinds() == [OWN, CLOUD] && both.origins.len() == 2 && both.origins[0].count == 2 && both.origins[0].at == "2026-01-02" && both.origins[1].agent == "Helper"
     let failed = looked(a, t, [ran("1", false, "1111111", "mac", OWN, "Claude", "1")], [])
     assert failed.stand == .Failed && failed.kinds() == [OWN]
+    // The pictures aren't posted: that isn't a failure of theirs.
+    let broken: Vec<Test> = [ran("1", false, "1111111", "mac", OWN, "Claude", "1")]
+    let shots = backings(a, t, broken, standings(a, t, broken), [])[3].clone()
+    assert shots.gate == "shots" && shots.stand == .Nothing && shots.origins == []
     // From another commit, though it failed there: nothing is known of this one.
     let old = looked(a, t, [ran("1", false, "2222222", "mac", OWN, "Claude", "1")], [])
     assert old.stand == .Nothing && old.kinds() == [] && old.origins.len() == 1 && !old.origins[0].here
