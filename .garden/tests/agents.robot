@@ -61,6 +61,11 @@ An agent in the wrong folder, or on an older branch, wipes no results
     [Tags]    case:garden/agents/wrong
     Check    check.sh    wrong
 
+An agent in another project's folder changes none of an application's tests, and is told where to work
+    [Documentation]    The application was synced from a repository, and names no project. What GitHub says of a pull request counts from any folder.
+    [Tags]    case:garden/agents/elsewhere    AC-1    AC-2    AC-3    AC-4    AC-5
+    Check    check.sh    elsewhere
+
 A Robot run is recorded at its commit, with its pictures, and a failure says why
     [Tags]    case:garden/evidence/record
     Check    check.sh    evidence

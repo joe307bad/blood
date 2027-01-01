@@ -216,7 +216,7 @@ fn show(g: garden.core.Board, tests: Vec<garden.core.Test>, p: garden.core.Path)
     let a = g.apps[at.app]
     let out: str = "${a.name} (${a.id})${if a.about == "" { "" } else { ": ${a.about}" }}\n"
     if at.scenario is .None {
-        out.push("project: ${if a.project.git == "" { "wherever the agent works" } else { a.project.git }}${if a.project.folder == "" { "" } else { ", in ${a.project.folder}" }}\n")
+        out.push("project: ${if repo_of(a) == "" { "wherever the agent works" } else { repo_of(a) }}${if a.project.folder == "" { "" } else { ", in ${a.project.folder}" }}\n")
         out.push("tests: ${if a.tests.git == "" { "in the project" } else { a.tests.git }}${if a.tests.folder == "" { "" } else { ", in ${a.tests.folder}" }}\n")
         let gates: Vec<str> = []
         for x in a.all_gates() { gates.push(x.name.clone()) }
@@ -1024,7 +1024,7 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
     let t = g.tickets[i]
     let a = g.apps[g.app(t.app) ?? fail garden.core.Invalid { at: t.app.clone(), why: "there is no such application" }]
     let note: str = ""
-    let where_ = try { places(a)? } catch { e => { note = " The tests' files weren't read again: ${e.why}."; Places { project: ".", tests: "" } } }
+    let where_ = try { places(a)? } catch { e => { note = " The tests' files weren't read again: ${e.why}."; Places { project: try { checkout_of(a)? } catch { _ => "" }, tests: "" } } }
     if where_.tests != "" { let _ = book.found_tests(a.id, read_tests(a, where_.tests)) catch { e => { note = " The tests' files weren't read again: ${where_.tests}: ${e.why}."; 0u64 } } }
     let head = t.head.clone()
     let merged = ""
@@ -1034,7 +1034,7 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
             .Ok(c) => { head = c.head.clone(); merged = c.merged.clone() }
             .Err(e) => note.push(" GitHub didn't say the pull request's newest commit (${e.why}), so the last one known counts.")
         }
-    } else if t.branch != "" {
+    } else if t.branch != "" && where_.project != "" {
         let r = git(["rev-parse", "--verify", "-q", "origin/${t.branch}"], where_.project)
         if r.code != 0 { r = git(["rev-parse", "--verify", "-q", t.branch.clone()], where_.project) }
         if r.code == 0 { head = last_line(r.output) }

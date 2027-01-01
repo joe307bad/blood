@@ -105,6 +105,10 @@ id = "wrong"
 name = "An agent in the wrong folder, or on an older branch, wipes no results"
 
 [[scenario.case]]
+id = "elsewhere"
+name = "An agent in another project's folder changes none of an application's tests, and is told where to work"
+
+[[scenario.case]]
 id = "cloud"
 name = "A headless cloud agent joins its team from its environment"
 
