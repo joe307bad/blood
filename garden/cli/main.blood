@@ -87,10 +87,17 @@ fn logout(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, 
     let left = try {
         let book = open(argv)?
         defer book.close()
-        if garden.app.unsaved(garden.team.drafts(book_path(argv)), book.board()?) == "" { "" } else { let _ = garden.team.meet(mut book, 4000, 0)?; garden.team.lost(mut book, book_path(argv))? }
+        if !garden.team.alone_here(mut book, book_path(argv))? { "" } else {
+            let _ = garden.team.meet(mut book, 4000, 0)?
+            let _ = garden.team.send_waiting(mut book, book_path(argv), 60)
+            if garden.team.alone_here(mut book, book_path(argv))? { garden.team.lost(mut book, book_path(argv))? } else { "" }
+        }
     } catch { garden.core.Invalid { at, why } => return complain("$at $why"), garden.records.Error { why } => return complain(why) }
-    if left != "" { return complain("${left.trim()} Save it in the app first, or leave it behind: garden logout --anyway") }
+    if left != "" { return complain("${left.trim()} Save it in the app or wait until it is sent, or leave it behind: garden logout --anyway") }
     let done = garden.team.act(book_path(argv), garden.app.SIGNOUT, "")
+    // Something may have been added in between. Then it only asks, as the app does.
+    let asks = try { let book = open(argv)?; defer book.close(); if book.leaving()? { let _ = garden.team.act(book_path(argv), garden.app.DECLINE, ""); garden.team.lost(mut book, book_path(argv))? } else { "" } } catch { _ => "" }
+    if asks != "" { return complain("${asks.trim()} Save it in the app or wait until it is sent, or leave it behind: garden logout --anyway") }
     if done.changed { std.sys.Stdio.write_out("signed out\n") ?? (); 0 } else { complain("${done.why}. To leave it behind: garden logout --anyway") }
 }
 

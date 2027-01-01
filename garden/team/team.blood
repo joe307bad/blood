@@ -92,7 +92,7 @@ pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { st
     if unknown != "" { m.team.stranger = unknown; m.team.fingerprint = sync.core.fingerprint(pem) }
     m.team.moving = b.moving()?
     m.team.leaving = b.leaving()?
-    m.team.unsent = unsent(mut b)?
+    m.team.unsent = unsent(mut b, db, m.board)?
     m.team.devices = b.devices()?
     if b.team()? is .Some(j) { m.team.me = j.team.holder().sub ?? ""; m.team.address = j.team.url.clone() }
     let mine = b.device()?
@@ -272,12 +272,24 @@ fn to_other(mut b: garden.records.Book, path: str, kind: u32) -> Option<Done> ne
     .Some(Done { changed: true, reached: true, page: sign_in(mut b, path, url, true)? })
 }
 
+/// Whether this device has something that the server doesn't: a text that isn't saved, or a file that isn't sent.
+pub fn alone_here(mut b: garden.records.Book, db: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let g = b.board()?
+    garden.app.unsaved(drafts(db), g) != "" || !unsent_attachments([], db, g).is_empty() || other_files(db, g) > 0
+}
+
 fn to_leave(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
     if kind == garden.app.OUT { put_out(mut b, what)?; let _ = meet(mut b, 4000, 0)?; return .Some(Done { changed: true, reached: true }) }
-    let _ = meet(mut b, 4000, 0)?
-    // What isn't saved is on this device alone. A person agrees to lose it first, unless leaving would fail.
-    if kind == garden.app.SIGNOUT && garden.app.unsaved(drafts(path), b.board()?) != "" { b.all_sent()?; b.ask_to_leave()?; return .Some(Done { changed: true, reached: true }) }
-    b.leave()?
+    let news = meet(mut b, 4000, 0)?
+    if kind == garden.app.SIGNOUT && news.trouble == "" { let _ = send_waiting(mut b, path, 15) }
+    {
+        let held = adding(path)?
+        defer held.release()
+        // What isn't saved or sent is on this device alone. A person agrees to lose it first, unless leaving would fail.
+        if kind == garden.app.SIGNOUT && alone_here(mut b, path)? { b.all_sent()?; b.ask_to_leave()?; return .Some(Done { changed: true, reached: true }) }
+        b.leave()?
+        remove_drafts(path)
+    }
     wipe(path)
     .Some(Done { changed: true, reached: true })
 }
@@ -296,13 +308,18 @@ fn to_merge(mut b: garden.records.Book, what: str) -> Option<Done> needs { std.s
 /// are on it. The files themselves go to the server later, on another thread: see `go_on`.
 fn attach(mut b: garden.records.Book, path: str, what: str) -> Option<Done> needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
     let lines = what.split("\n")
+    // A film takes a while to read, so that comes before the turn in which nothing may change.
+    let (bad, files): (Vec<str>, Vec<garden.core.File>) = ([], [])
+    for i in 1..lines.len() {
+        if lines[i] != "" { try { files.push(keep_attachment(path, lines[i])?) } catch { garden.core.Invalid { at, why } => { bad.push("${std.path.file_name(at) ?? at} $why") } } }
+    }
+    let held = adding(path)?
+    defer held.release()
     let g = b.board()?
     let after = g.clone()
     let who = if b.team()? is .Some(j) { j.team.holder().preferred_username ?? "" } else { "" }
-    let bad: Vec<str> = []
-    for i in 1..lines.len() {
-        if lines[i] == "" { continue }
-        after = try { after.attach(lines[0], keep_attachment(path, lines[i])?, "", who, std.time.format_rfc3339(std.sys.Clock.wall()))? } catch { garden.core.Invalid { at, why } => { bad.push("${std.path.file_name(at) ?? at} $why"); continue } }
+    for f in files {
+        after = try { after.attach(lines[0], f, "", who, std.time.format_rfc3339(std.sys.Clock.wall()))? } catch { garden.core.Invalid { at, why } => { bad.push("${std.path.file_name(at) ?? at} $why"); continue } }
     }
     b.keep(g, after)?
     if bad.is_empty() { .None } else { .Some(Done { changed: true, reached: true, why: garden.core.joined(bad, "; ") }) }
@@ -311,6 +328,8 @@ fn attach(mut b: garden.records.Book, path: str, what: str) -> Option<Done> need
 fn to_attachment(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option<Done> needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
     let cut = what.find("\n") ?? what.len()
     let id = what[..cut].clone()
+    let held = adding(path)?
+    defer held.release()
     let g = b.board()?
     if kind == garden.app.SAVE_NOTE { b.keep(g, g.note(id, what[std.num.min(what.len(), cut + 1)..])?)?; return .None }
     let file = g.attachments[g.attachment(id) ?? fail garden.core.Invalid { at: id, why: "is gone already" }].file.name.clone()

@@ -19,6 +19,9 @@ class Hub:
         self.away = False  # then it hangs up on everybody
         self.go = threading.Event()  # once set, nobody waits out a delay
         self.signs_in = threading.Event()  # until it is set, whoever asks how a sign-in went waits for the answer
+        self.in_browser = False  # until `signs_in` is set, somebody is still at it there, and it says so at once
+        self.takes_files = True  # else it says it can't right now
+        self.out = set()  # teams that took this person out
         self.parts = {}  # what was sent of files: name -> {part: bytes}
         hub = self
 
@@ -40,12 +43,18 @@ class Hub:
                 if hub.away:
                     self.close_connection = True
                     return
+                if self.headers.get('Garden-Team') in hub.out:
+                    return self.reply(json.dumps({'error': "you aren't in this team"}).encode(), status=403)
+                if path.startswith('/files/') and not hub.takes_files:
+                    return self.reply(b'{"error":"the store is full"}', status=507)
                 hub.go.wait(hub.picture_delay if path.startswith('/files/') else hub.delay)
                 if path == '/login':
                     return self.reply(json.dumps({'issuer': hub.url, 'client': 'garden', 'plain': True}).encode())
                 if path.endswith('/auth/device'):
                     return self.reply(json.dumps({'device_code': 'code', 'verification_uri_complete': hub.url + '/page', 'expires_in': 600}).encode())
                 if path.endswith('/token'):
+                    if hub.in_browser and not hub.signs_in.is_set():
+                        return self.reply(b'{"error": "authorization_pending"}', 400)
                     hub.signs_in.wait(18)
                     who = base64.urlsafe_b64encode(json.dumps({'sub': 'ann', 'preferred_username': 'ann'}).encode()).decode().rstrip('=')
                     return self.reply(json.dumps({'access_token': f'x.{who}.x', 'refresh_token': 'again', 'expires_in': 3600}).encode())

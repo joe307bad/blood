@@ -170,12 +170,39 @@ pub fn on_their_way(db: str, g: garden.core.Board) -> Vec<(str, u64, u64)> needs
 /// Notes that an attachment's file is to go, once nothing has it: see `tidy_attachments`.
 pub fn let_go(db: str, name: str) needs { std.sys.Fs } { std.sys.write_text("${files_folder(db)}/$name$GONE", "") ?? () }
 
+/// What `Book.waiting_rows` calls a picture or a recording on a ticket.
+const ATTACHMENT: str = "attachment"
+/// Attachments that the server doesn't have all of: the file, or the row that puts it on its ticket, or its note.
+fn unsent_attachments(rows: Vec<(str, str)>, db: str, g: garden.core.Board) -> Vec<garden.core.Attachment> needs { std.sys.Fs } {
+    let (ids, out): (Vec<str>, Vec<garden.core.Attachment>) = ([], [])
+    for (kind, id) in rows { if kind == ATTACHMENT { ids.push(id.clone()) } }
+    for a in g.attachments { if garden.core.among(ids, a.id()) || sending(db, a.file.name) is .Some(_) { out.push(a.clone()) } }
+    out
+}
+/// As people know it: what the file was called, and its ticket.
+fn named(a: garden.core.Attachment, g: garden.core.Board) -> str {
+    let ticket = if g.ticket(a.ticket) is .Some(i) { g.tickets[i].name.clone() } else { a.ticket.clone() }
+    "${if a.file.about == "" { a.id() } else { a.file.about.clone() }} on $ticket"
+}
+/// How many files wait that are no attachments: what tests recorded, and mockups.
+fn other_files(db: str, g: garden.core.Board) -> u64 needs { std.sys.Fs } {
+    let (folder, n) = (files_folder(db), 0u64)
+    for name in waiting(db) {
+        let attached = std.sys.Fs.exists("$folder/$name$ATTACHED") ?? false
+        for a in g.attachments { if a.file.name == name { attached = true } }
+        if !attached && !(std.sys.Fs.exists("$folder/$name$GONE") ?? false) && (std.sys.Fs.exists("$folder/$name") ?? false) { n += 1 }
+    }
+    n
+}
+
 /// Sends the pictures and videos that didn't get to the server when they were handed in, and answers how many
 /// still didn't. After the first that fails, the others wait too: the server is away, or the way there is bad.
-pub fn send_waiting(mut b: garden.records.Book, db: str) -> u64 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
-    let (all, sent) = (waiting(db), 0u64)
+/// With `most`, in seconds, it stops then: somebody waits for it.
+pub fn send_waiting(mut b: garden.records.Book, db: str, most: u64 = 0) -> u64 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
+    let (all, sent, begun) = (waiting(db), 0u64, std.sys.Clock.now())
     for name in all {
-        let there = try { while !send_part(mut b, files_folder(db), name)? {}; true } catch { _ => false }
+        let there = false
+        while !there && (most == 0 || std.sys.Clock.now() - begun < most * 1_000_000_000) { there = try { send_part(mut b, files_folder(db), name)? } catch { _ => break } }
         if !there { break }
         sent += 1
     }

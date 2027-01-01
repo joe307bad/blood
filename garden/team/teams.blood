@@ -26,11 +26,11 @@ pub fn look_at_teams(mut b: garden.records.Book, patience: u64) -> bool needs { 
 }
 
 /// Whether the person was taken out of the team this device shows.
-pub fn is_out(trouble: str) -> bool { trouble.contains("aren't in this team") }
+pub fn is_out(trouble: str) -> bool { garden.app.is_out(trouble) }
 
 /// Shows another team on this device, whose database is at `db`. What the old one shared goes, once all
-/// of it was sent. So does what somebody wrote and didn't save, which is on this device alone: unless
-/// they `agreed`, it fails and names that. Agents on this machine work in the new one from here on.
+/// of it was sent. So does what somebody wrote and didn't save, which is on this device alone, and, if they
+/// were taken out of the team, what it takes from them no more: unless they `agreed`, it fails and names that. Agents on this machine work in the new one from here on.
 pub fn show_team(mut b: garden.records.Book, db: str, team: str, agreed: bool = false) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     if b.place()? == team { return }
     // An agent that is changing something here finishes first: it would write the old team's into the new.
@@ -39,13 +39,26 @@ pub fn show_team(mut b: garden.records.Book, db: str, team: str, agreed: bool = 
     let _ = meet(mut b, 4000, 0)?
     let out = if b.team()? is .Some(j) { is_out(j.trouble) } else { false }
     // Its pictures go the same way as its rows.
-    let files = if out { 0 } else { send_waiting(mut b, db) }
-    if files > 0 { fail garden.records.Error { why: "$files pictures and videos aren't at the server yet; they would be lost" } }
-    if !out { b.all_sent()? }
-    let left = garden.app.unsaved(drafts(db), b.board()?)
-    if left != "" && !agreed { fail garden.records.Error { why: "written but not saved, and lost for good: $left. Save or discard it first" } }
-    // A team one was taken out of takes nothing any more, so waiting for it is no use.
-    b.choose(team, out)?
+    if !out { let _ = send_waiting(mut b, db) }
+    {
+        // Nothing is added between the look and the end of it.
+        let turn = adding(db)?
+        defer turn.release()
+        let g = b.board()?
+        if !out {
+            b.all_sent()?
+            let files = unsent(mut b, db, g)?
+            if files != "" { fail garden.records.Error { why: "not at the server yet, and they would be lost: $files. Try again once they are" } }
+        } else if !agreed {
+            let files = unsent(mut b, db, g)?
+            if files != "" { fail garden.records.Error { why: "not sent yet, and lost for good, as this team takes nothing from you any more: $files" } }
+        }
+        let left = garden.app.unsaved(drafts(db), g)
+        if left != "" && !agreed { fail garden.records.Error { why: "written but not saved, and lost for good: $left. Save or discard it first" } }
+        // A team one was taken out of takes nothing any more, so waiting for it is no use.
+        b.choose(team, out)?
+        remove_drafts(db)
+    }
     wipe(db)
 }
 
@@ -67,7 +80,8 @@ pub fn change_teams(mut b: garden.records.Book, db: str, what: str) -> str needs
     }
     // Leaving or deleting the team that shows: what is waiting goes first, for the others in it.
     let me = b.orgs()?.user
-    if verb == "out-team" && at == here && who == me { let _ = meet(mut b, 4000, 0)?; let _ = send_waiting(mut b, db) }
+    let org = if b.orgs()?.find(here) is .Some((i, _)) { b.orgs()?.orgs[i].id.clone() } else { "" }
+    if (verb == "out-team" && at == here || verb == "out-org" && at == org) && who == me { let _ = meet(mut b, 4000, 0)?; let _ = send_waiting(mut b, db) }
     let now = ask_teams(mut b, std.json.encode(Change { do: verb.clone(), at: at.clone(), who: who.clone(), text }), 8000)? ?? fail garden.records.Error { why: "this server knows no organizations; update it first" }
     let _ = b.know(now)?
     // The team that showed is gone for this person, by their own doing: show their usual one. The page

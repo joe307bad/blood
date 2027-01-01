@@ -468,6 +468,11 @@ id = "team"
 name = "Attachments reach the ticket's team, and only them, when they can"
 about = "They wait on the device without a network, and once removed they are gone everywhere."
 
+[[scenario.case]]
+id = "unsent"
+name = "An attachment that isn't sent is named before anything deletes it"
+about = "Changing the server, signing out and showing another team, on a Mac and an iPhone."
+
 [[scenario]]
 id = "tests"
 name = "Its own tests are quick and to be trusted"
