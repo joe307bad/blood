@@ -41,6 +41,8 @@ pub fn Live.test(l: Live) -> Option<u64> {
 /// A machine as the team last heard of it, and how it stood with what applications need.
 @derive(Eq, Show, std.Json)
 pub struct Machine { pub name: str, pub system: str = "", pub at: str = "", pub ready: Vec<Readiness> = []
+    /// A person's own or a cloud agent's: see `machine_kind`.
+    pub kind: str = ""
     /// What the agents on it say they are working on.
     pub working: Vec<Working> = []
 }

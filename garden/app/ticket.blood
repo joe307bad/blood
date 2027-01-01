@@ -186,6 +186,13 @@ fn writing(m: Model, i: u64, plan: bool, mut body: Vec<plasma.View>) {
     body.push(.Group { title, items })
 }
 
+/// "Claude on Josephs-MacBook-Pro, a person's own machine: 4 tests, 2027-01-01 04:42 UTC, at 29d3a86".
+fn origin_text(o: garden.core.Origin) -> str {
+    let who = if o.agent == "" { "${if o.machine == "" { "An unknown machine" } else { o.machine.clone() }}" } else { "${o.agent} on ${if o.machine == "" { "an unknown machine" } else { o.machine.clone() }}" }
+    let commit = if o.commit == "" { "at an unknown commit" } else { "at ${o.commit[..std.num.min(7, o.commit.len())]}" }
+    "$who${if o.kind == "" { "" } else { ", ${kind_text(o.kind)}" }}: ${if o.count > 0 { "${count(o.count, "test", "tests")}, " } else { "" }}${moment(o.at)}, $commit${if o.here { "" } else { ", not the newest" }}"
+}
+
 /// When a ticket was added and last became green, and how many use cases it has.
 fn history(m: Model, t: garden.core.Ticket, good: bool) -> str {
     let out: Vec<str> = []
@@ -227,10 +234,15 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     if m.editing && !m.planning { writing(m, i, false, mut s.body); writing(m, i, true, mut s.body) } else { writing(m, i, true, mut s.body); writing(m, i, false, mut s.body) }
     if all.len() > 0 {
         let items: Vec<plasma.View> = []
-        for x in all {
-            let (symbol, color) = mark(if x.passed { State.Passing } else { State.Failing })
+        let backs = backing_of(m, i)
+        for n in 0..all.len() {
+            let x = all[n]
+            let back = if n < backs.len() { backs[n].clone() } else { garden.core.Backing { gate: x.gate.clone(), stand: if x.passed { .Passed } else { .Nothing } } }
+            let (symbol, color) = mark(match back.stand { .Passed => State.Passing, .Failed => State.Failing, .Nothing => State.Untested })
+            let said: Vec<plasma.View> = [plasma.text(x.name, .Body), plasma.note(x.why)]
+            for o in back.origins { said.push(plasma.note(origin_text(o))) }
             // The reason under the name: it can be long, as the use cases' tests each say what is left.
-            items.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if x.passed { "passed" } else { "not passed" } } }, .Column { space: .Tight, items: [plasma.text(x.name, .Body), plasma.note(x.why)] }] })
+            items.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: match back.stand { .Passed => "passed", .Failed => "failed", .Nothing => no_result(back) } } }, .Column { space: .Tight, items: said }] })
         }
         s.body.push(.Group { title: "Gates", items })
     }

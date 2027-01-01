@@ -14,6 +14,8 @@ pub struct Model {
     priv by_id: Map<str, u64> = Map.new()
     /// How every ticket stands, if that was worked out beside the window: see `Model.judge`.
     priv stands: Option<Vec<Vec<garden.core.Standing>>> = .None
+    /// Where the results of each of its gates come from, worked out with that.
+    priv backs: Vec<Vec<garden.core.Backing>> = []
     /// The files of the page that is showing which this device doesn't have yet: they are being fetched.
     pub missing: Vec<str> = []
     /// The attachment that is showing, by its id, over its ticket's page; and those that the server doesn't have yet,
@@ -774,8 +776,10 @@ fn tasks(all: Vec<str>, title: str, none: str, mut body: Vec<plasma.View>) {
 
 /// How a ticket stands now, on Track as on its own page. Garden knows thousands of tests, so only those that
 /// can count for the ticket are handed on: the ones that name its use cases, and those its commit has.
-fn standing(m: Model, t: garden.core.Ticket) -> Vec<garden.core.Standing> {
-    let a = m.board.app(t.app) ?? return []
+fn standing(m: Model, t: garden.core.Ticket) -> Vec<garden.core.Standing> { judged(m, t).0.clone() }
+/// The same, and where the results of each gate come from.
+fn judged(m: Model, t: garden.core.Ticket) -> (Vec<garden.core.Standing>, Vec<garden.core.Backing>) {
+    let a = m.board.app(t.app) ?? return ([], [])
     let which: Vec<u64> = []
     // A ticket without use cases counts the tests that name a criterion.
     if t.cases.is_empty() { for i in 0..m.tests.len() { if may_count(t, m.tests[i]) { which.push(i) } } }
@@ -785,7 +789,10 @@ fn standing(m: Model, t: garden.core.Ticket) -> Vec<garden.core.Standing> {
     let known: Vec<garden.core.Test> = []
     for n in 0..which.len() { if n == 0 || which[n] != which[n - 1] { known.push(m.tests[which[n]].clone()) } }
     for x in m.away { if may_count(t, x) { known.push(x.clone()) } }
-    garden.core.standings(m.board.apps[a], t, garden.core.own_tests(t, known, m.runs))
+    let mine = garden.core.own_tests(t, known, m.runs)
+    let stood = garden.core.standings(m.board.apps[a], t, mine)
+    let backs = garden.core.backings(m.board.apps[a], t, mine, stood, m.machines)
+    (stood, backs)
 }
 fn may_count(t: garden.core.Ticket, x: garden.core.Test) -> bool {
     for y in t.listed { if y.id == x.id { return true } }
@@ -798,12 +805,20 @@ fn may_count(t: garden.core.Ticket, x: garden.core.Test) -> bool {
 /// The same for ticket `i`, as it was worked out ahead if it was.
 fn standing_of(m: Model, i: u64) -> Vec<garden.core.Standing> { if m.stands is .Some(all) { all[i].clone() } else { standing(m, m.board.tickets[i]) } }
 
+/// Where the results of ticket `i`'s gates come from.
+fn backing_of(m: Model, i: u64) -> Vec<garden.core.Backing> { if i < m.backs.len() && m.stands is .Some(_) { m.backs[i].clone() } else { judged(m, m.board.tickets[i]).1.clone() } }
+
 /// How every ticket stands, by its number. Track asks for each several times, and works it out once.
 fn all_standings(m: Model) -> Vec<Vec<garden.core.Standing>> { if m.stands is .Some(all) { return all.clone() }; let out: Vec<Vec<garden.core.Standing>> = []; for t in m.board.tickets { out.push(standing(m, t)) }; out }
 
 /// Works that out ahead, so that showing Track doesn't. For whoever keeps what was read and shows it many
 /// times; the board, the tests and the runs must be all there, and stay as they are.
-pub fn Model.judge(mut m: Model) { m.stands = .None; m.stands = .Some(all_standings(m)) }
+pub fn Model.judge(mut m: Model) {
+    let (stands, backs): (Vec<Vec<garden.core.Standing>>, Vec<Vec<garden.core.Backing>>) = ([], [])
+    for t in m.board.tickets { let (a, b) = judged(m, t); stands.push(a); backs.push(b) }
+    m.stands = .Some(stands)
+    m.backs = backs
+}
 
 /// Gates as steps, in the order they are asked.
 fn gates(all: Vec<garden.core.Standing>) -> plasma.View {
@@ -963,6 +978,7 @@ fn track_page(m: Model, mut s: plasma.Screen) {
         let open = !garden.core.among(m.tracked.folded, app)
         s.body.push(.Fold { title: app_name(m, app), note: "$green of $all all green${if mine.len() < all { ", ${mine.len()} shown" } else { "" }}", open, message: plasma.Msg { kind: TRACK_FOLD, arg: x * 2 + (if open { 0 } else { 1 }) }, items: [ticket_table(m, mine, stands)] })
     }
+    if shown > 0 { s.body.push(plasma.note(DOTS_MEAN)) }
     if shown == 0 { s.body.push(plasma.note(if m.tracked.merged && of == 0 { "No ticket is marked as merged yet." } else { "No ticket fits what is chosen above." })) }
 }
 
@@ -1029,6 +1045,7 @@ fn ticket_table(m: Model, which: Vec<u64>, stands: Vec<Vec<garden.core.Standing>
     for i in which {
         let t = m.board.tickets[i]
         let mine = gates_of(m, t)
+        let backs = backing_of(m, i)
         let cells: Vec<plasma.Cell> = []
         let now = stands[i].clone()
         // The acceptance criteria's dot opens the ticket; one about the pull request opens that, if there
@@ -1040,7 +1057,8 @@ fn ticket_table(m: Model, which: Vec<u64>, stands: Vec<Vec<garden.core.Standing>
             let id = ids[j]
             let applies = false
             let own = false
-            for g in mine { if g.id == id { applies = true; own = has_pull && g.about_pull() } }
+            let who: Vec<garden.core.Worker> = []
+            for g in mine { if g.id == id { applies = true; own = has_pull && g.about_pull(); who = t.at_work(g, m.machines, m.turns, m.now) } }
             let stood: Option<garden.core.Standing> = .None
             for x in now { if x.gate == id && x.passed { stood = .Some(x.clone()) } }
             // Nobody has failed at a gate that was never checked.
@@ -1048,12 +1066,18 @@ fn ticket_table(m: Model, which: Vec<u64>, stands: Vec<Vec<garden.core.Standing>
             let message: Option<plasma.Msg> = .Some(if needs[j] == "criteria" { plasma.Msg { kind: TICKET, arg: i } } else if own { pull } else { to_case })
             let leads = if own { ", opens the pull request" } else { "" }
             // Whoever works on it says nothing about how it stands, so the dot keeps its colour.
-            let who = t.workers(id, m.machines, m.now)
             let busy = !who.is_empty()
-            let also = if busy { ", in progress by ${garden.core.joined(who, " and ")}" } else { "" }
+            let also = if busy { ", in progress by ${workers_text(who)}" } else { "" }
+            let (around, back) = (form_of(kinds_of(who)), garden.core.Backing { gate: id.clone(), stand: .Nothing })
+            for x in backs { if x.gate == id { back = x.clone() } }
+            // Its outline says where its results come from, and its inside how it stands: see `dots_mean`.
+            let form = form_of(back.kinds())
+            let from = ran_on(back)
             cells.push(if !applies { plasma.Cell.Dot { color: .Secondary, spoken: "doesn't apply", message: .None } } else { match stood {
-                .Some(x) => if x.passed { plasma.Cell.Dot { color: .Good, spoken: "passed$also$leads", message, busy, own } } else { plasma.Cell.Dot { color: .Bad, spoken: "failed: ${x.why}$also$leads", message, busy, own } }
-                .None => plasma.Cell.Dot { color: .Pending, spoken: "not checked yet$also$leads", message, busy, own }
+                .Some(x) => if x.passed { plasma.Cell.Dot { color: .Good, spoken: "passed$from$also$leads", message, busy, own, form, around } }
+                    else if back.stand == .Failed { plasma.Cell.Dot { color: .Bad, spoken: "failed$from: ${x.why}$also$leads", message, busy, own, form, fill: .Crossed, around } }
+                    else { plasma.Cell.Dot { color: .Pending, spoken: "${no_result(back)}: ${x.why}$also$leads", message, busy, own, form, fill: .Hollow, around } }
+                .None => plasma.Cell.Dot { color: .Pending, spoken: "not checked yet$also$leads", message, busy, own, fill: .Hollow, around }
             } })
         }
         if !m.narrow {
@@ -1068,6 +1092,19 @@ fn ticket_table(m: Model, which: Vec<u64>, stands: Vec<Vec<garden.core.Standing>
     }
     .Table { first: "Ticket", columns, lines }
 }
+
+/// What the dots' looks mean, below them: colour isn't the only way to tell.
+const DOTS_MEAN: str = "A full dot has passed, one with a cross has failed, and a hollow one has no results for the newest commit. Round is a person's own machine, square a cloud agent, and half round, half square is both."
+
+fn form_of(kinds: Vec<str>) -> plasma.Form { let cloud = garden.core.among(kinds, garden.core.CLOUD); if cloud && garden.core.among(kinds, garden.core.OWN) { .Half } else if cloud { .Square } else { .Round } }
+fn kinds_of(who: Vec<garden.core.Worker>) -> Vec<str> { let out: Vec<str> = []; for w in who { out.push(w.kind.clone()) }; out }
+fn kind_text(kind: str) -> str { if kind == garden.core.CLOUD { "a cloud agent's machine" } else { "a person's own machine" } }
+/// ", on a person's own machine and a cloud agent's machine", or nothing if nobody knows.
+fn ran_on(b: garden.core.Backing) -> str { let out: Vec<str> = []; for k in b.kinds() { out.push(kind_text(k)) }; if out.is_empty() { "" } else { ", on ${garden.core.joined(out, " and ")}" } }
+/// Who works on it, each with the kind of their machine.
+fn workers_text(who: Vec<garden.core.Worker>) -> str { let out: Vec<str> = []; for w in who { out.push(if w.kind == "" { w.agent.clone() } else { "${w.agent} on ${kind_text(w.kind)}" }) }; garden.core.joined(out, " and ") }
+/// A gate that neither passed nor failed: its results are missing, or from another commit.
+fn no_result(b: garden.core.Backing) -> str { for o in b.origins { if !o.here { return "no results at this commit" } }; if b.origins.is_empty() { "no results yet" } else { "some results are missing" } }
 
 /// A step's short name, for a column: the usual four have their own, others their initials.
 fn code(g: garden.core.Gate) -> str {
@@ -1731,7 +1768,8 @@ test "Track lists every ticket with a dot for each gate, and when it was added a
     assert lines.len() == 2 && lines[0].title == "It goes" && lines[0].note == "go · 2 use cases"
     let first: Vec<str> = []
     for c in lines[0].cells { first.push(colour(c)) }
-    assert first == ["Good", "Good", "Bad", "Pending", "Pending", "3d", ""]
+    // Nothing of it failed: its second use case has no results yet.
+    assert first == ["Good", "Good", "Pending", "Pending", "Pending", "3d", ""] && look(lines[0].cells[2]) == "Round Hollow" && look(lines[0].cells[0]) == "Round Full"
     let second: Vec<str> = []
     for c in lines[1].cells { second.push(colour(c)) }
     assert second[4] == "Secondary" && second[6] == "1h" && draw(m).subtitle == "1 of 2 tickets all green" && draw(m).title_in_bar
@@ -1790,8 +1828,10 @@ test "the dot of a gate about the pull request opens it, however the gate stands
             let pull = i == 3 || i == 4
             // Track works out how each stands: without a pull request neither gate about it has passed.
             if pull {
-                assert colour(without[i]) == (if way is .None { "Pending" } else { "Bad" })
-                assert colour(cells[i]) == (if i == 4 || way == .Some(true) { "Good" } else if way is .None { "Pending" } else { "Bad" })
+                // Nothing failed there: what they need isn't there yet.
+                assert colour(without[i]) == "Pending" && look(without[i]) == "Round Hollow"
+                let there = i == 4 || way == .Some(true)
+                assert colour(cells[i]) == (if there { "Good" } else { "Pending" }) && look(cells[i]) == (if there { "Round Full" } else { "Round Hollow" })
             } else { assert colour(cells[i]) == colour(without[i]) }
             assert !own(without[i]) && own(cells[i]) == pull
             assert pull_request(m, to(without[i]) ?? plasma.Msg { kind: 0 }) is .None && !said(without[i]).contains("opens the pull request")
@@ -1830,6 +1870,50 @@ test "Track says which steps agents are at, and the dots keep their colours" {
     // Agents that were cut off are gone after a while, and the page is drawn again then.
     m.now = "2026-12-27T13:01:36Z"
     assert busy(table(m).1[0].cells[0]) == "" && m.fell_silent(5) && !m.fell_silent(1) && !m.lively()
+}
+
+fn look(c: plasma.Cell) -> str { if c is .Dot { form, fill, .. } { "${shape(form)} ${match fill { .Full => "Full", .Crossed => "Crossed", .Hollow => "Hollow" }}" } else { "" } }
+fn shape(f: plasma.Form) -> str { match f { .Round => "Round", .Square => "Square", .Half => "Half" } }
+fn outline(c: plasma.Cell) -> str { if c is .Dot { busy, around, .. } { if busy { shape(around) } else { "" } } else { "" } }
+
+fn busy_machine(kind: str, name: str) -> garden.core.Machine { garden.core.Machine { name: name.clone(), kind: kind.clone(), working: [garden.core.Working { ticket: "go", gate: "passed", agent: name.clone(), pid: 1, at: "2026-12-27T13:00:20Z" }] } }
+
+test "a dot's form says where its results come from, its inside how it stands, and its outline where tests run" {
+    let (g, tests) = sample()
+    g.tickets[0].cases = ["engine/start/runs"]
+    g.tickets[0].head = "abcdef1234"
+    g.tickets[0].standings = [garden.core.Standing { gate: "passed", name: "Scenario passed", passed: false, why: "w" }]
+    let ways: [(str, bool, str, str, str); 7] = [
+        ("own", true, "abcdef1234", "Round Full", "passed, on a person's own machine"), ("cloud", true, "abcdef1234", "Square Full", "passed, on a cloud agent's machine"), ("", true, "abcdef1234", "Round Full", "passed"),
+        ("own", false, "abcdef1234", "Round Crossed", "failed, on a person's own machine: "), ("cloud", false, "abcdef1234", "Square Crossed", "failed, on a cloud agent's machine: "),
+        ("cloud", true, "1111111", "Round Hollow", "no results at this commit: "), ("cloud", false, "1111111", "Round Hollow", "no results at this commit: ")]
+    for (kind, passed, commit, looks, says) in ways {
+        let ran = tests[0].clone()
+        ran.last = .Some(garden.core.Outcome { passed, commit: commit.clone(), kind: kind.clone(), machine: "m", agent: "Helper", at: "2026-12-27T13:00:20Z" })
+        let m = Model.new(g.clone(), [ran])
+        m.go("track")
+        let c = table(m).1[0].cells[2].clone()
+        assert look(c) == looks && said(c).starts_with(says)
+        // Worked out beside the window, it is the same.
+        m.judge()
+        assert look(table(m).1[0].cells[2]) == looks
+        m.go("track/go")
+        assert plasma.audit(draw(m)) == []
+        let told = origin_text(backing_of(m, 0)[2].origins[0])
+        let where = match kind { "own" => ", a person's own machine", "cloud" => ", a cloud agent's machine", _ => "" }
+        assert told == "Helper on m$where: 1 test, 2026-12-27 13:00 UTC, at ${commit[..7]}${if commit == "1111111" { ", not the newest" } else { "" }}"
+    }
+    // While agents are at it, the outline has the form of their machines.
+    let m = Model.new(g, tests)
+    m.now = "2026-12-27T13:00:30Z"
+    m.go("track")
+    assert outline(table(m).1[0].cells[2]) == ""
+    m.machines = [busy_machine("cloud", "box")]
+    assert outline(table(m).1[0].cells[2]) == "Square" && said(table(m).1[0].cells[2]).contains("in progress by box on a cloud agent's machine")
+    m.machines = [busy_machine("own", "mac")]
+    assert outline(table(m).1[0].cells[2]) == "Round"
+    m.machines = [busy_machine("own", "mac"), busy_machine("cloud", "box")]
+    assert outline(table(m).1[0].cells[2]) == "Half"
 }
 
 test "Back and Forward go through what was shown, and the AC opens to be edited" {
