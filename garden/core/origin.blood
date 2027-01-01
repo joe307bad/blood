@@ -103,8 +103,8 @@ pub fn Ticket.at_work(t: Ticket, g: Gate, machines: Vec<Machine>, turns: Vec<Tur
     }
     out
 }
-/// Whether `id` is this ticket's, whole, or as it was before it got another name.
-fn is_ticket(t: Ticket, id: str) -> bool { let code = parted(t.id).0; id == t.id || code != "" && parted(id).0 == code }
+/// Whether `id` is this ticket's: whole, as it was before it got another name, or its words alone, as agents may say it.
+fn is_ticket(t: Ticket, id: str) -> bool { let (code, words) = parted(t.id); id == t.id || code != "" && (parted(id).0 == code || id == words) }
 
 test "a machine is a person's own unless it is said, or its environment says, that it is a cloud agent's" {
     assert machine_kind(|n: str| -> str { "" }) == OWN
@@ -153,6 +153,8 @@ test "who runs a ticket's tests is at work on them, without having said so" {
     let now = "2026-12-27T13:00:30Z"
     assert t.at_work(gates[2], machines, [x.clone()], now) == [Worker { agent: "Claude", kind: OWN }, Worker { agent: "Helper", kind: CLOUD }]
     assert t.at_work(gates[0], machines, [x.clone()], now) == []
+    x.ticket = "go"
+    assert t.at_work(gates[2], [], [x.clone()], now) == [Worker { agent: "Helper" }]
     // Silent for a while, or for another ticket.
     assert t.at_work(gates[2], [], [x.clone()], "2026-12-27T14:00:30Z") == []
     x.ticket = "other"

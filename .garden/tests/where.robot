@@ -59,9 +59,7 @@ A ticket's page names the agent, the machine, the time and the commit of each ga
     ${day}=    Evaluate    datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d')    modules=datetime
     ${commit}=    Run Process    git    rev-parse    --short\=7    main    cwd=${WORK}/shop
     Mac Window Should Say    ${app.pid}    origin-page-mac    Claude on joes-mac, ${HOME}    Helper on cloud-7, ${AWAY}    1 test, ${day}    at ${commit.stdout}
-    Iphone Uses    ${WORK}/garden.db
-    Open iPhone At    track/late
-    iPhone Should Say    origin-page-iphone    Claude on joes-mac    not the newest
+    iPhone Scrolls    ${WORK}/garden.db    track/late    origin-page-iphone    ${{["Claude on joes-mac, a person's own machine", '1 test', 'not the newest']}}    2000 scroll 400
 
 *** Keywords ***
 Prepare

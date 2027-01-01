@@ -143,15 +143,16 @@ class origins:
         """Each ticket's dot for its tests in the Mac window, in its picture: the middle, in pixels, and pixels a point."""
         inside = BuiltIn().get_library_instance('dots')
         where = buttons.FIND % (buttons.MAC, buttons.SAYS % ('NSButton', 'Scenario passed'))
+        # No format with numbers: the debugger can't give those to a function that takes any number of things.
+        number = '(id)[(id)[(Class)objc_getClass("NSNumber") numberWithDouble:(double)(%s)] stringValue]'
         where += buttons.NEW % 'w' + 'for (unsigned long i = 0; i < (unsigned long)[theFound count]; i++) { id v = (id)[theFound objectAtIndex:i]; struct Four r = (struct Four)[v convertRect:(struct Four)[v bounds] toView:(id)0]; ' \
-                 '(void)[w addObject:(id)[(Class)objc_getClass("NSString") stringWithFormat:@"%.2f %.2f %@", r.x + r.width / 2, ((struct Four)[(id)[v window] frame]).height - r.y - r.height / 2, (id)[v accessibilityLabel]]]; } '
+                 'double high = ((struct Four)[(id)[v window] frame]).height; (void)[w addObject:' + number % 'r.x + r.width / 2' + ']; (void)[w addObject:' + number % 'high - r.y - r.height / 2' + ']; (void)[w addObject:(id)[v accessibilityLabel]]; } '
         said = inside._tell(where, buttons.JOINED).split('|')
         pictures.window_picture(int(pid), path)
         wide, _, rows = pictures.pixels(path)
-        width = float(inside._tell('double theWide = ((struct Four)[(id)[%s window] frame]).width; ' % buttons.MAC, '(id)[(Class)objc_getClass("NSString") stringWithFormat:@"%.1f", theWide]'))
+        width = float(inside._tell('double theWide = ((struct Four)[(id)[%s window] frame]).width; ' % buttons.MAC, number % 'theWide'))
         scale, out = wide / width, []
-        for one in said:
-            x, y, label = one.split(' ', 2)
+        for x, y, label in zip(said[::3], said[1::3], said[2::3]):
             out.append((float(x) * scale, float(y) * scale, label))
         return rows, scale, 13.0, out
 
@@ -168,6 +169,14 @@ class origins:
 
     def _look(self, rows, scale, size, x, y):
         """A dot's outline and inside, from how light its picture is at a few points: no colour is used."""
+        # Its own middle, from the pixels that aren't the ground: where the app says its control is can be a pixel off.
+        reach, left, top = int((size / 2 + 3) * scale), int(x), int(y)
+        grey = lambda px, py: sum(c * p for c, p in zip((0.299, 0.587, 0.114), rows[py][px * 4:px * 4 + 3]))
+        back = grey(left - reach, top - reach)
+        far = {(px, py): abs(grey(px, py) - back) for px in range(left - reach, left + reach + 1) for py in range(top - reach, top + reach + 1)}
+        dot = [at for at, n in far.items() if n > max(far.values()) / 2]
+        x, y = (min(a for a, _ in dot) + max(a for a, _ in dot) + 1) / 2, (min(b for _, b in dot) + max(b for _, b in dot) + 1) / 2
+
         # On a screen with one pixel a point, only the pixel itself is fine enough.
         near = (-1, 0, 1) if scale > 1.5 else (0,)
 
@@ -202,8 +211,8 @@ class origins:
         path = pictures_of(name)
         inside = BuiltIn().get_library_instance('dots')
         # The tickets, from the top: each line's title is a link of its own.
-        where = buttons.FIND % (buttons.MAC, '(bool)[v isKindOfClass:(Class)objc_getClass("PlasmaLink")] && (bool)[@"%s" containsString:(id)[(id)@"|" stringByAppendingFormat:@"%%@|", (id)[v title]]]' % ('|' + '|'.join(TICKETS.values()) + '|'))
-        titles = inside._tell(where + buttons.NEW % 'w' + 'for (id v in (id)theFound) (void)[w addObject:(id)[v title]]; ', buttons.JOINED).split('|')
+        where = buttons.FIND % (buttons.MAC, '(bool)[v isKindOfClass:(Class)objc_getClass("NSButton")] && (unsigned long)[(id)[v title] length] > 0')
+        titles = [t for t in inside._tell(where + buttons.NEW % 'w' + 'for (unsigned long i = 0; i < (unsigned long)[theFound count]; i++) (void)[w addObject:(id)[(id)[theFound objectAtIndex:i] title]]; ', buttons.JOINED).split('|') if t in TICKETS.values()]
         self._check(self._mac(pid, path), [by_name(t) for t in titles])
         show(name)
 
