@@ -146,6 +146,68 @@ pub fn criteria(all: Vec<str>) -> Vec<Criterion> {
     out
 }
 
+/// Refuses a change that may be meant for a new ticket: one that finds a ticket by its words alone, and has another name or
+/// application for it. Without these the words are enough, and so is the code, which nobody chooses.
+pub fn Board.meant(g: Board, x: TicketChange) fails { Invalid } {
+    let same: Vec<str> = []
+    let other = false
+    for t in g.tickets {
+        // A whole id is this ticket and no other.
+        if t.id == x.id { return }
+        let (code, words) = parted(t.id)
+        if code == "" || words != x.id { continue }
+        same.push("${t.id} (“${t.name}”, of ${match g.app(t.app) { .Some(i) => g.apps[i].name.clone(), .None => t.app.clone() }})")
+        if x.app is .Some(v) { if v != t.app { other = true } }
+        if x.name is .Some(v) { if v != t.name { other = true } }
+    }
+    if same.len() > 1 { fail bad(x.id, "these are the words of ${joined(same, " and ")}. Nothing was changed: give the whole id of the one you mean") }
+    if other { fail bad(x.id, "these are the words of ${joined(same, "")}. Nothing was changed. To change that ticket, give its whole id; for a new one, choose other words") }
+}
+
+/// What a change to ticket `was` replaced, whole, so that it can be put back; "" if it only added something.
+pub fn Ticket.replaced(now: Ticket, was: Ticket) -> str {
+    let out: str = ""
+    let (a, b) = (was.plan.clone(), now.plan.clone())
+    for (what, old, new) in [("name", was.name.clone(), now.name.clone()), ("app", was.app.clone(), now.app.clone()), ("goal", a.goal.clone(), b.goal.clone()), ("users_see", a.users_see.clone(), b.users_see.clone()), ("pr", was.pr.clone(), now.pr.clone()), ("branch", was.branch.clone(), now.branch.clone())] {
+        if old != "" && old != new { out.push("\n$what: $old") }
+    }
+    if a.criteria != b.criteria && !a.criteria.is_empty() {
+        out.push("\ncriteria:")
+        for c in a.criteria { out.push("\n- ${c.text}") }
+    }
+    if was.cases != now.cases && !was.cases.is_empty() { out.push("\ncases: ${joined(was.cases, ", ")}") }
+    if was.gates != now.gates && !was.gates.is_empty() {
+        let names: Vec<str> = []
+        for g in was.gates { names.push("${g.name} (${g.id})") }
+        out.push("\ngates: ${joined(names, ", ")}")
+    }
+    if a.text != b.text && a.text.trim() != "" { out.push("\nplan:\n${a.text}") }
+    out
+}
+
+/// What `meant` says to a change, or "".
+fn asked(g: Board, x: TicketChange) -> str { try { g.meant(x)?; "" } catch { Invalid { at, why } => "$at: $why" } }
+
+test "words that a ticket has don't change it under another name or application, and its whole id does" {
+    let g = Board { apps: [App { id: "shop", name: "Shop" }, App { id: "till", name: "Till" }] }.save_ticket(TicketChange { id: "viewer", name: .Some("Look"), app: .Some("shop"), goal: .Some("See it"), criteria: .Some(["It shows"]), plan: .Some("# How") }, .None, "", "vfve5")?
+    let other = asked(g, TicketChange { id: "viewer", name: .Some("Look"), app: .Some("till") })
+    assert other.contains("vfve5-viewer (“Look”, of Shop)") && other.contains("Nothing was changed")
+    assert asked(g, TicketChange { id: "viewer", name: .Some("Play") }).contains("give its whole id")
+    // The same ticket again, its words with nothing that speaks against it, its code, its whole id, and new words.
+    assert asked(g, TicketChange { id: "viewer", name: .Some("Look"), app: .Some("shop") }) == "" && asked(g, TicketChange { id: "viewer", goal: .Some("Hear it") }) == ""
+    assert asked(g, TicketChange { id: "vfve5", name: .Some("Play") }) == "" && asked(g, TicketChange { id: "vfve5-viewer", app: .Some("till") }) == "" && asked(g, TicketChange { id: "player", name: .Some("Play") }) == ""
+    // Two devices can each have made one before they met.
+    let two = g.clone()
+    two.tickets.push(Ticket { id: "abcd2-viewer", name: "Look", app: "shop" })
+    let both = try { two.meant(TicketChange { id: "viewer", goal: .Some("x") })?; "" } catch { Invalid { why, .. } => why.clone() }
+    assert both.contains("vfve5-viewer") && both.contains("abcd2-viewer")
+    // What was there before is said, and what is new isn't.
+    let after = g.save_ticket(TicketChange { id: "viewer", goal: .Some("Hear it"), criteria: .Some(["It plays"]), plan: .Some("# Else"), branch: .Some("b") }, .None)?
+    let said = after.tickets[0].replaced(g.tickets[0])
+    assert said == "\ngoal: See it\ncriteria:\n- It shows\nplan:\n# How"
+    assert g.tickets[0].replaced(g.tickets[0]) == ""
+}
+
 /// `mockups`, when given, replace the old ones; they are already in the store.
 /// `at` is the time now, which a new ticket keeps as when it was added; `code` goes before its id.
 pub fn Board.save_ticket(g: Board, x: TicketChange, mockups: Option<Vec<File>>, at: str = "", code: str = "") -> Board fails { Invalid } {

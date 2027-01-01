@@ -123,6 +123,24 @@ case $1 in
     out=$(agent 'save_app {"id":"Not An Id","name":"x"}' 'show {"path":"nowhere"}' 'show {"pth":"shop"}' 'save_ticket {"id":"x","name":"X","app":"shop","cases":["shop/buy/nothing"]}' 'show {"path":"shop"}')
     has "$out" "can't be an id"; has "$out" "no application"; has "$out" "don't fit"; has "$out" "has no use case"; has "$out" "Buy (shop/buy)"
     after=$(garden show shop; garden tickets); [ "$before" = "$after" ] || fail "a refused change was kept: $before / $after" ;;
+  alike) # An agent gives a new ticket an id whose words are taken. It is told so, and nothing changes.
+    shop; agent 'save_app {"id":"till","name":"Till"}' 'save_ticket {"id":"viewer","name":"Look at a picture","app":"shop","goal":"Pictures are small","criteria":["It fills the window","It closes"],"cases":["shop/buy/pay"],"plan":"# How\\n\\n- One window"}' >/dev/null
+    whole=$(garden tickets | sed -n 's/.*(\([a-z0-9]*-viewer\)).*/\1/p'); before=$(garden ticket viewer || true; garden tickets); has "$before" "It fills the window"
+    same() { [ "$before" = "$(garden ticket viewer || true; garden tickets)" ] || fail "$1 changed it: $(garden ticket viewer)"; }
+    out=$(answer "$(agent 'save_ticket {"id":"viewer","name":"Play a film","app":"till","goal":"Films","criteria":["It plays"],"plan":"# Film"}')"); for x in "$whole" "Look at a picture" "of Shop" "Nothing was changed"; do has "$out" "$x"; done; same "a new ticket of another application"
+    told "A new ticket for Till, whose words a ticket of Shop has" "$out"
+    out=$(answer "$(agent 'save_ticket {"id":"viewer","name":"Play a film","criteria":["It plays"]}')"); has "$out" "$whole"; has "$out" "To change that ticket, give its whole id"; same "another name"
+    told "Another name, for one of the same application" "$out"
+    # Words alone are enough when nothing speaks against it, and so is everything as it is.
+    out=$(answer "$(agent 'save_ticket {"id":"viewer","name":"Look at a picture","app":"shop","branch":"viewer"}')"); has "$out" "Saved $whole"; hasnt "$out" "Replaced"
+    # With the whole id all of it changes, its application too, and the answer has what was there before.
+    call='save_ticket {"id":"WHOLE","name":"Play a film","app":"till","goal":"Films","criteria":["It plays"],"cases":[],"plan":"# Film"}'
+    said=$(agent "$(echo "$call" | sed "s/WHOLE/$whole/")"); out=$(answer "$said")
+    for x in "Saved $whole" "Replaced, as it was before:" "name: Look at a picture" "app: shop" "goal: Pictures are small" "- It fills the window" "- It closes" "cases: shop/buy/pay" "- One window"; do has "$out" "$x"; done
+    told "With the whole id, the answer says what was replaced" "$(echo "$out" | sed '/Nobody is signed in/d')"
+    now=$(garden ticket "$whole" || true); for x in "Play a film" "for Till" "AC-1: It plays" "# Film"; do has "$now" "$x"; done; hasnt "$now" "It closes"
+    # Other words make another ticket.
+    agent 'save_ticket {"id":"player","name":"Play a song","app":"shop"}' >/dev/null; has "$(garden tickets)" "-player)"; has "$(garden tickets)" "$whole" ;;
   together) # Several agents at once lose nothing.
     shop; for i in 1 2 3 4 5; do agent "save_scenario {\"app\":\"shop\",\"id\":\"s$i\",\"name\":\"S$i\"}" >/dev/null & done; wait
     out=$(agent 'show {"path":"shop"}'); for i in 1 2 3 4 5; do has "$out" "(shop/s$i)"; done ;;

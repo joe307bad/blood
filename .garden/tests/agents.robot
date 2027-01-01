@@ -18,6 +18,11 @@ A bad call is explained, and changes nothing
     [Tags]    case:garden/agents/refuse
     Check    check.sh    refuse
 
+A new ticket never takes the place of another one that is called alike
+    [Tags]    case:garden/agents/alike    AC-1    AC-2    AC-3    AC-4
+    ${said}=    Check    check.sh    alike
+    Picture Of    A new ticket never takes the place of another one that is called alike    agents-alike    What the agent is told    ${said}
+
 Several agents work at once without losing anything
     [Tags]    case:garden/agents/together
     Check    check.sh    together
