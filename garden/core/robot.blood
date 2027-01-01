@@ -7,8 +7,9 @@ namespace garden.core
 pub struct Shot { pub file: File, pub step: str = "", pub at_ms: u64 = 0 }
 
 /// A step of a test in its video: what the line says, and when it began and ended, in milliseconds from the video's start.
+/// One that isn't `seen` was while no window was open.
 @derive(Eq, Show, std.Json)
-pub struct Moment { pub says: str, pub from_ms: u64 = 0, pub to_ms: u64 = 0 }
+pub struct Moment { pub says: str, pub from_ms: u64 = 0, pub to_ms: u64 = 0, pub seen: bool = true }
 /// A part of a test's video as a GIF, and what it shows.
 @derive(Eq, Show, std.Json)
 pub struct Gif { pub file: File, pub says: str, pub from_ms: u64 = 0, pub to_ms: u64 = 0 }
@@ -31,6 +32,23 @@ pub struct Outcome {
 /// when the files were last read, so it isn't shown and doesn't count, but how it went is kept.
 @derive(Eq, Show, std.Json)
 pub struct Test { pub id: str, pub app: str, pub name: str, pub file: str, pub tags: Vec<str> = [], pub steps: Vec<str> = [], pub last: Option<Outcome> = .None, pub missing: bool = false }
+
+/// The same with the GIFs and the steps' times that its run has, where a session with an older Garden wrote the test again
+/// without them. The run itself is never written again by those.
+pub fn with_its_run(tests: Vec<Test>, runs: Vec<Recording>) -> Vec<Test> {
+    let out = tests.clone()
+    for i in 0..out.len() {
+        let o = (out[i].last ?? continue).clone()
+        if o.video is .None || (!o.gifs.is_empty() && !o.moments.is_empty()) { continue }
+        for r in runs {
+            if r.id != o.recording { continue }
+            for x in r.tests { if x.test_id == out[i].id { if o.gifs.is_empty() { o.gifs = x.gifs.clone() }; if o.moments.is_empty() { o.moments = x.moments.clone() } } }
+            break
+        }
+        out[i].last = .Some(o)
+    }
+    out
+}
 
 pub fn test_id(app: str, file: str, name: str) -> str {
     let sum = std.crypto.Sha256.new()
@@ -320,4 +338,15 @@ test "reading the same files again changes no result, and a new test has none" {
     let before: Vec<Test> = [ran_before("pays", true)]
     let after = look_again("shop", before, [read("pays"), read("refunds")])?
     assert after[0] == before[0] && after[1].last is .None && !after[1].missing
+}
+
+test "GIFs and the steps' times come back from the run when an older Garden wrote the test again" {
+    let (v, g) = (File { name: "a.mov" }, Gif { file: File { name: "a.gif" }, says: "It opens", to_ms: 2000 })
+    let t = Test { id: "x", app: "shop", name: "pays", file: "shop.robot", last: .Some(Outcome { passed: true, recording: "r2", video: .Some(v.clone()) }) }
+    let ran = Ran { test_id: "x", name: "pays", passed: true, video: .Some(v), gifs: [g.clone()], moments: [Moment { says: "Open It", to_ms: 2000 }] }
+    let runs = [Recording { id: "r1", app: "shop", tests: [Ran { test_id: "x", name: "pays", passed: true }] }, Recording { id: "r2", app: "shop", tests: [ran] }]
+    let o = with_its_run([t.clone()], runs)[0].last ?? return assert false
+    assert o.gifs == [g] && o.moments.len() == 1
+    // A GIF is of its own run only.
+    assert with_its_run([t.clone()], [runs[0].clone()])[0] == t
 }

@@ -113,7 +113,8 @@ fn from_ticket(mut book: garden.records.Book, id: str) -> (garden.core.Entry, Ve
     let g = book.board() catch { e => fail sorry(e) }
     let t = g.tickets[g.ticket(id) ?? fail wrong(id, "there is no such ticket")]
     let a = g.apps[g.app(t.app) ?? fail wrong(id, "has no application")]
-    garden.core.result_of(t, a.name, garden.core.own_tests(t, book.known_tests() catch { x => fail sorry(x) }, book.recordings() catch { x => fail sorry(x) }))?
+    let runs = book.recordings() catch { x => fail sorry(x) }
+    garden.core.result_of(t, a.name, garden.core.own_tests(t, garden.core.with_its_run(book.known_tests() catch { x => fail sorry(x) }, runs), runs))?
 }
 fn from_release(argv: Vec<str>, mut book: garden.records.Book, version: str) -> garden.core.Entry needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
     let app = option(argv, "--app", "")

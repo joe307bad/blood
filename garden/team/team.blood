@@ -115,7 +115,8 @@ fn tests_for(g: garden.core.Board, kept: Vec<garden.records.Kept>) -> Vec<garden
     out
 }
 
-fn filled(mut b: garden.records.Book, db: str, move g: garden.core.Board, known: Vec<garden.core.Test>, move runs: Vec<garden.core.Recording>, move written_: Vec<garden.app.Draft>) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+fn filled(mut b: garden.records.Book, db: str, move g: garden.core.Board, read_: Vec<garden.core.Test>, move runs: Vec<garden.core.Recording>, move written_: Vec<garden.app.Draft>) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let known = garden.core.with_its_run(read_, runs)
     let m = garden.app.Model.new(move g, garden.core.present(known))
     for t in known { if t.missing { m.away.push(t.clone()) } }
     m.runs = runs

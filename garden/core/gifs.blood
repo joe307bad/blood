@@ -25,6 +25,7 @@ pub fn part_of(p: Part, moments: Vec<Moment>, long: u64) -> (u64, u64) fails { I
         let first = p.first ?? p.last ?? 1
         let last = p.last ?? first
         if first < 1 || last > moments.len() || last < first { fail Invalid { at: "first_step", why: "the steps of this video are 1 to ${moments.len()}, and the first comes before the last" } }
+        for n in [first, last] { if !moments[n - 1].seen { fail Invalid { at: if n == first { "first_step" } else { "last_step" }, why: "step $n isn't in the video: no window was open. Those that are: ${seen_steps(moments)}" } } }
         from = moments[first - 1].from_ms
         to = std.num.max(moments[last - 1].to_ms, from + SHORTEST_GIF)
         // What can be shown of a step at the very end is what comes before it.
@@ -41,10 +42,16 @@ pub fn part_of(p: Part, moments: Vec<Moment>, long: u64) -> (u64, u64) fails { I
     (from, to)
 }
 
+fn seen_steps(moments: Vec<Moment>) -> str {
+    let out: Vec<str> = []
+    for i in 0..moments.len() { if moments[i].seen { out.push("${i + 1}") } }
+    if out.is_empty() { "none" } else { joined(out, ", ") }
+}
+
 /// The steps of a video with their numbers and times, for an agent that looks for the important part.
 pub fn moments_text(moments: Vec<Moment>) -> str {
     let out: str = ""
-    for i in 0..moments.len() { let m = moments[i]; out.push("  ${i + 1}. ${seconds(m.from_ms)} to ${seconds(m.to_ms)} s: ${m.says}\n") }
+    for i in 0..moments.len() { let m = moments[i]; out.push("  ${i + 1}. ${if m.seen { "${seconds(m.from_ms)} to ${seconds(m.to_ms)} s" } else { "not in the video" }}: ${m.says}\n") }
     out
 }
 
@@ -65,6 +72,11 @@ test "a part that can't be is refused with what can" {
     ] { assert refusal(p, all, 6000).contains(says) }
     assert refusal(Part { from: .Some(0.0), to: .Some(30.0) }, all, 60000).contains("at most 20")
     assert refusal(Part { first: .Some(1) }, [], 6000).contains("in seconds, from 0 to 6.0")
+}
+test "a step that no window was open for is refused, and says so in the list" {
+    let all: Vec<Moment> = [Moment { says: "Fill It", seen: false }, Moment { says: "Open It", from_ms: 0, to_ms: 2000 }, Moment { says: "Put It Away", from_ms: 2000, to_ms: 2000, seen: false }]
+    for p in [Part { first: .Some(1) }, Part { first: .Some(1), last: .Some(2) }, Part { first: .Some(2), last: .Some(3) }] { assert refusal(p, all, 2000).contains("isn't in the video: no window was open. Those that are: 2") }
+    assert part_of(Part { first: .Some(2) }, all, 2000)? == (0, 2000) && moments_text(all).contains("1. not in the video: Fill It")
 }
 fn refusal(p: Part, all: Vec<Moment>, long: u64) -> str { let _ = part_of(p, all, long) catch { e => return e.why.clone() }; "" }
 

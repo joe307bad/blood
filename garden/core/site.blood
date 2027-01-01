@@ -71,7 +71,7 @@ pub fn result_of(t: Ticket, app: str, tests: Vec<Test>) -> (Entry, Vec<(str, Fil
     let head = head_of(t, tests)
     let e = Entry { id: t.id.clone(), app: app.clone(), title: t.name.clone(), about: t.plan.users_see.clone(), commit: head.clone() }
     let files: Vec<(str, File)> = []
-    let counts: [u64; 2] = [0, 0]
+    let counts: [u64; 3] = [0, 0, 0]
     let mine = tests.clone()
     mine.sort_by(|a: Test, b: Test| -> Ordering { let (x, y) = ("${a.file} ${a.name}", "${b.file} ${b.name}"); if x < y { .Less } else if x > y { .Greater } else { .Equal } })
     for x in mine {
@@ -87,10 +87,11 @@ pub fn result_of(t: Ticket, app: str, tests: Vec<Test>) -> (Entry, Vec<(str, Fil
             let known: str = ""
             for (name, g) in files { if g.name == f.name { known = name.clone() } }
             if known == "" {
-                let n: u64 = if f.is_video() { 1 } else { 0 }
+                // Counted apart: a GIF may come later, and a picture that was left out keeps its number.
+                let n: u64 = if f.is_video() { 1 } else if f.name.ends_with(".gif") { 2 } else { 0 }
                 counts[n] += 1
                 let dot = f.name.rfind(".") ?? continue
-                known = "${if n == 1 { "video" } else { "picture" }}-${counts[n]}${f.name[dot..]}"
+                known = "${match n { 0 => "picture", 1 => "video", _ => "gif" }}-${counts[n]}${f.name[dot..]}"
                 files.push((known.clone(), f.clone()))
             }
             s.media.push(Media { file: known, what: what.clone() })

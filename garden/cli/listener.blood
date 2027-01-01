@@ -526,6 +526,10 @@ class garden_listener:
                 span[0] = span[1] - long if x.endswith('.mov') else span[0]
                 span[1] = span[0] + long
 
+    def is_seen(self, begins, ends):
+        """Whether any of that time is in the video: a step may be over before the first window opens."""
+        return any(begins <= end and ends >= begin for begin, end in self.spans.values())
+
     def in_video(self, at):
         """Where a moment of the clock is in the video, in milliseconds. Between two parts it is where the next begins."""
         before = 0.0
@@ -650,19 +654,22 @@ class garden_listener:
         if len(self.open) == 1:
             self.did.append([said(data), time.time(), None])
 
-    def step_ends(self, data):
+    def step_ends(self, data, result):
         if self.now is None or not self.open:
             return
         self.open.pop()
         if not self.open:
             self.did[-1][2] = time.time()
+            # What comes after a failure is told too, though it never ran.
+            if getattr(result, 'status', '') == 'NOT RUN':
+                self.did.pop()
 
     def start_for(self, data, result):
         self.reach(data)
         self.step_begins(data)
 
     def end_for(self, data, result):
-        self.step_ends(data)
+        self.step_ends(data, result)
 
     end_while = end_if = end_try = end_group = end_var = end_for
     start_while = start_if = start_try = start_group = start_var = start_for
@@ -700,7 +707,7 @@ class garden_listener:
             self.timer.start()
 
     def end_keyword(self, data, result):
-        self.step_ends(data)
+        self.step_ends(data, result)
         if self.depth == 1:
             if self.timer is not None:
                 self.timer.cancel()
@@ -720,7 +727,7 @@ class garden_listener:
         self.shot('the end')
         self.now['video'], self.now['no_video'] = self.stop()
         if self.now['video']:
-            self.now['steps'] = [{'says': s, 'from_ms': self.in_video(a), 'to_ms': self.in_video(b or time.time())} for s, a, b in self.did]
+            self.now['steps'] = [{'says': s, 'from_ms': self.in_video(a), 'to_ms': self.in_video(b or time.time()), 'seen': self.is_seen(a, b or time.time())} for s, a, b in self.did]
         if self.at is not None:
             if self.now['video']:
                 self.at['video'] = {'about': os.path.join(self.folder(), self.now['video'])}

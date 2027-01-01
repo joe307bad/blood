@@ -16,12 +16,15 @@ const TALL: [(u64, u64); 5] = [(1300, 12), (1300, 8), (900, 10), (900, 6), (900,
 fn make_gif(argv: Vec<str>, x: MakeGif) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
     let book = open(argv)?
     defer book.close()
+    // Another machine may have made one of the same run: what the server knows comes first.
+    let _ = garden.team.meet(mut book, 5000, 0) catch { _ => garden.team.News { joined: false } }
     let g = book.board() catch { e => fail sorry(e) }
-    let known = garden.core.present(book.known_tests() catch { e => fail sorry(e) })
+    let runs = book.recordings() catch { e => fail sorry(e) }
+    let known = garden.core.with_its_run(garden.core.present(book.known_tests() catch { e => fail sorry(e) }), runs)
     // A ticket's results are of its own commit, whatever ran since.
     let all = if x.ticket == "" { known } else {
         let i = g.ticket(x.ticket) ?? fail garden.core.Invalid { at: x.ticket.clone(), why: "there is no such ticket" }
-        garden.core.own_tests(g.tickets[i], known, book.recordings() catch { e => fail sorry(e) })
+        garden.core.own_tests(g.tickets[i], known, runs)
     }
     let found: Vec<garden.core.Test> = []
     for t in all { if (t.name == x.test || t.id == x.test) && (x.app == "" || t.app == x.app) { found.push(t.clone()) } }
@@ -42,6 +45,7 @@ fn make_gif(argv: Vec<str>, x: MakeGif) -> str needs { std.sys.Env, std.sys.Fs, 
     std.sys.Fs.make_dir_all(work) ?? ()
     defer { std.sys.Fs.remove_tree(work) ?? () }
     let made = cut(path, "$work/part.gif", from, to, is_tall(size))?
+    let _ = garden.team.meet(mut book, 5000, 0) catch { _ => garden.team.News { joined: false } }
     let held = lock(argv)?
     defer held.release()
     // Read again: another run may have come in meanwhile, and this GIF is not of that one.
@@ -61,7 +65,7 @@ fn make_gif(argv: Vec<str>, x: MakeGif) -> str needs { std.sys.Env, std.sys.Fs, 
         if gif is .Some(_) { book.record(new) catch { e => fail sorry(e) } }
     }
     let one = gif ?? fail garden.core.Invalid { at: x.test.clone(), why: "its run was thrown away meanwhile: run it again" }
-    for t in book.known_tests() catch { e => fail sorry(e) } {
+    for t in garden.core.with_its_run(book.known_tests() catch { e => fail sorry(e) }, book.recordings() catch { e => fail sorry(e) }) {
         if t.id != found[0].id { continue }
         let last = (t.last ?? break).clone()
         if last.recording != o.recording { break }
