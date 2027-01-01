@@ -20,6 +20,8 @@ pub struct Model {
     /// by their files' names, with how many of how many parts it has.
     pub unfit: str = "",
     pub attached: str = "", pub sending: Vec<(str, u64, u64)> = []
+    /// Recording part of the screen, where the app can: on a Mac.
+    pub films: Option<Films> = .None
     /// Whether the last look at the team and at the database is still under way.
     pub looking: bool = false
     /// Whether the server is being asked to change an organization or a team.
@@ -220,6 +222,7 @@ pub fn Model.stay(mut m: Model, old: Model) {
     m.future = old.future.clone()
     m.toast = old.toast.clone()
     m.unfit = old.unfit.clone()
+    m.films = old.films.clone()
     m.tracked = old.tracked.clone()
     m.release = old.release.clone()
     m.missing = old.missing.clone()
@@ -1137,6 +1140,7 @@ fn screen(m: Model, title: str) -> plasma.Screen {
     s.title_in_bar = true
     // Back and Forward return to where the reader had scrolled to.
     s.at = m.path()
+    if stops(m) is .Some(b) { s.tools.push(b) }
     if m.past.len() > 0 { s.back = .Some(plasma.Msg { kind: BACK }) }
     if m.future.len() > 0 { s.forward = .Some(plasma.Msg { kind: FORWARD }) }
     s

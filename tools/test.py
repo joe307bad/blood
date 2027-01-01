@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.abspath(subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True, check=True).stdout.strip())
 TESTS = '.garden/tests'
-BUILT = ['bin', 'linux', 'phone', 'open', 'Garden.app', 'plasma', 'garden-mac', 'icon', 'icon.png', 'release.txt', 'click.dylib', 'stack.dylib']
+BUILT = ['bin', 'linux', 'phone', 'open', 'Garden.app', 'plasma', 'garden-mac', 'icon', 'icon.png', 'release.txt', 'click.dylib', 'film.dylib', 'stack.dylib']
 # What measures time to the tenth of a second.
 QUICK = r'tenth of a second|opens before its pictures|as quick|within half a second|as soon as they show'
 # What must happen within some seconds: run last, three at once, when nothing else keeps the computer busy.
@@ -38,6 +38,7 @@ GROUPS = [
     ('server', "The site's instructions"),
     ('attachments', 'waits for the network|An agent'),
     ('attachments', 'on an iPhone'),
+    ('attachments', 'recorded|recording of the screen|records'),
     ('speed', 'on an? iPhone'),
     ('apps', 'iPhone'),
     ('team', "An agent's step shows"),

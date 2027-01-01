@@ -369,6 +369,11 @@ id = "mac"
 name = "On a Mac, a person attaches files by choosing, dropping or pasting them"
 
 [[scenario.case]]
+id = "record"
+name = "On a Mac, a person records part of the screen onto a ticket"
+about = "Dragged over with a crosshair, and recorded until they press Stop. However it ends, what was recorded is on the ticket it was begun from."
+
+[[scenario.case]]
 id = "phone"
 name = "On an iPhone, a person attaches files from Photos or Files"
 
