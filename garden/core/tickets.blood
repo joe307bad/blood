@@ -68,6 +68,8 @@ pub struct Ticket {
     pub created: str = "", pub green: str = "", pub merged: str = ""
     pub listed: Vec<Test> = [], pub listed_at: str = ""
     pub main: str = "", pub behind: bool = false
+    /// Those of its use cases that are benchmarks it can't do without.
+    pub required: Vec<str> = []
 }
 
 /// A ticket's id is a random code and the words it was given, such as `k3f9a-cloud-mcp`. All of it
@@ -120,6 +122,7 @@ fn check_tickets(g: Board) fails { Invalid } {
             if g.find(p)?.app != a { fail bad(at, "`${t.cases[i]}` belongs to another application") }
             for j in 0..i { if t.cases[i] == t.cases[j] { fail bad(at, "has `${t.cases[i]}` twice") } }
         }
+        for r in t.required { if !among(t.cases, r) { fail bad(at, "requires `$r`, which isn't one of its use cases") } }
         check_gates(t.gates, at)?
         for x in t.gates { for y in g.apps[a].all_gates() { if x.id == y.id { fail bad(at, "has a gate `${x.id}`, which ${g.apps[a].name} has already") } } }
     }
@@ -138,6 +141,7 @@ pub struct TicketChange {
     pub ac: Option<str> = .None
     /// How it will be done, as markdown.
     pub plan: Option<str> = .None
+    pub required: Option<Vec<str>> = .None
 }
 
 pub fn criteria(all: Vec<str>) -> Vec<Criterion> {
@@ -179,6 +183,7 @@ pub fn Ticket.replaced(now: Ticket, was: Ticket) -> str {
         for m in a.mockups { out.push("\n- ${if m.address != "" { m.address.clone() } else { m.name.clone() }}") }
     }
     if was.cases != now.cases && !was.cases.is_empty() { out.push("\ncases: ${joined(was.cases, ", ")}") }
+    if was.required != now.required && !was.required.is_empty() { out.push("\nrequired: ${joined(was.required, ", ")}") }
     if was.gates != now.gates && !was.gates.is_empty() {
         let names: Vec<str> = []
         for g in was.gates { names.push("${g.name} (${g.id})") }
@@ -237,6 +242,23 @@ pub fn Board.save_ticket(g: Board, x: TicketChange, mockups: Option<Vec<File>>, 
     if x.plan is .Some(v) { out.tickets[i].plan.text = v.clone() }
     if mockups is .Some(v) { out.tickets[i].plan.mockups = v.clone() }
     if x.cases is .Some(v) { out.tickets[i].cases = v.clone() }
+    if x.required is .Some(v) {
+        // One that was required and is no benchmark any more is let go of: the ticket waits for it anyway.
+        let had = out.tickets[i].required.clone()
+        let must: Vec<str> = []
+        for r in v {
+            let c = out.case_at(r) ?? { must.push(r.clone()); continue }
+            let path = out.today(r) ?? r.clone()
+            if c.benchmark is .None { if among(had, path) { continue }; fail bad(r, "isn't a benchmark, so every ticket that has it waits for it anyway") }
+            if !among(must, path) { must.push(path) }
+        }
+        out.tickets[i].required = must
+    } else if x.cases is .Some(_) {
+        // One that it no longer has can't be required.
+        let left: Vec<str> = []
+        for r in out.tickets[i].required { if among(out.tickets[i].cases, r) { left.push(r.clone()) } }
+        out.tickets[i].required = left
+    }
     // Which of the commit's tests are for it has to be looked at again.
     if x.cases is .Some(_) || x.app is .Some(_) { out.tickets[i].listed = []; out.tickets[i].listed_at = "" }
     if x.pr is .Some(v) { out.tickets[i].pr = v.clone() }
@@ -310,25 +332,30 @@ pub fn Board.hand_in(g: Board, id: str, e: Evidence) -> Board fails { Invalid } 
 /// Tickets follow use cases that got another id, and forget those that are gone.
 fn Board.follow(mut g: Board, before: Board) {
     for i in 0..g.tickets.len() {
-        let now: Vec<str> = []
-        for x in g.tickets[i].cases {
-            try {
-                let p = Path.parse(x)?
-                // The path as it was is looked up as it was, then named as it is.
-                let old = before.find(p)?
-                let a = before.apps[old.app]
-                let s = a.scenarios[old.scenario ?? 0]
-                let k = s.cases[old.case ?? 0]
-                for ai in 0..g.apps.len() {
-                    let na = g.apps[ai]
-                    if na.id != a.id && !among(na.was, a.id) { continue }
-                    for ns in na.scenarios {
-                        if ns.id != s.id && !among(ns.was, s.id) { continue }
-                        for nk in ns.cases { if nk.id == k.id || among(nk.was, k.id) { now.push("${na.id}/${ns.id}/${nk.id}") } }
-                    }
-                }
-            } catch { Invalid { .. } => () }
-        }
-        g.tickets[i].cases = now
+        g.tickets[i].cases = followed(g, before, g.tickets[i].cases)
+        g.tickets[i].required = followed(g, before, g.tickets[i].required)
     }
+}
+/// Paths of use cases as they were `before`, by the names they go by now, without those that are gone.
+fn followed(g: Board, before: Board, paths: Vec<str>) -> Vec<str> {
+    let now: Vec<str> = []
+    for x in paths {
+        try {
+            let p = Path.parse(x)?
+            // The path as it was is looked up as it was, then named as it is.
+            let old = before.find(p)?
+            let a = before.apps[old.app]
+            let s = a.scenarios[old.scenario ?? 0]
+            let k = s.cases[old.case ?? 0]
+            for ai in 0..g.apps.len() {
+                let na = g.apps[ai]
+                if na.id != a.id && !among(na.was, a.id) { continue }
+                for ns in na.scenarios {
+                    if ns.id != s.id && !among(ns.was, s.id) { continue }
+                    for nk in ns.cases { if nk.id == k.id || among(nk.was, k.id) { now.push("${na.id}/${ns.id}/${nk.id}") } }
+                }
+            }
+        } catch { Invalid { .. } => () }
+    }
+    now
 }

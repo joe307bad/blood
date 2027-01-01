@@ -119,6 +119,7 @@ fn filled(mut b: garden.records.Book, db: str, move g: garden.core.Board, known:
     let m = garden.app.Model.new(move g, garden.core.present(known))
     for t in known { if t.missing { m.away.push(t.clone()) } }
     m.runs = runs
+    m.numbers = m.board.follows(b.numbers()?)
     m.now = std.time.format_rfc3339(std.sys.Clock.wall())
     m.turns = b.turns()?
     m.machines = b.machines()?
@@ -290,8 +291,40 @@ fn do_it(mut b: garden.records.Book, path: str, kind: u32, what: str, about: Nam
     done
 }
 
+/// Marks a use case as a benchmark, changes its range, or what a ticket can't do without. `what` is from `garden.app.Model.marks`.
+fn change_marks(mut b: garden.records.Book, path: str, what: str) -> Done needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+    // As an agent that changes something does, so that neither writes over the other.
+    let held = std.sys.Fs.lock_path_within("$path.lock", std.time.seconds(5)) catch { _ => fail garden.records.Error { why: "an agent is changing something here right now; try again" } }
+    defer held.release()
+    let p = what.split("\n")
+    if p.len() < 4 { fail garden.core.Invalid { at: "it", why: "has changed since: look at the page again" } }
+    let (verb, at, other, typed) = (p[0].clone(), p[1].clone(), p[2].clone(), p[3].trim().clone())
+    let g = b.board()?
+    if verb == "require" || verb == "spare" {
+        let t = g.tickets[g.ticket(at) ?? fail garden.core.Invalid { at: at.clone(), why: "isn't there any more" }]
+        let must: Vec<str> = []
+        for k in t.required { if k != other { must.push(k.clone()) } }
+        if verb == "require" { must.push(other.clone()) }
+        b.keep(g, g.save_ticket(garden.core.TicketChange { id: at.clone(), required: .Some(must) }, .None)?)?
+        return Done { changed: true, reached: true, go: "track/$at" }
+    }
+    let c = g.case_at(at) ?? fail garden.core.Invalid { at: at.clone(), why: "isn't there any more" }
+    let now = c.benchmark ?? garden.core.Benchmark { measure: "", by_hand: true }
+    match verb {
+        "measure" => now.measure = typed
+        "unit" => now.unit = typed
+        "least" => now.least = garden.core.limit_of(typed)?
+        "most" => now.most = garden.core.limit_of(typed)?
+        "stop" => {}
+        _ => fail garden.core.Invalid { at: verb, why: "isn't something that can be done with a benchmark" }
+    }
+    b.keep(g, g.mark(at, if verb == "stop" { .None } else { .Some(now) })?)?
+    Done { changed: true, reached: true, go: "$at#benchmark" }
+}
+
 fn begins(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
     match kind {
+        garden.app.MARK => .Some(change_marks(mut b, path, what)?)
         garden.app.LINK | garden.app.DECLINE | garden.app.JOIN => answer_link(mut b, path, kind, what)?
         garden.app.SIGNIN => to_sign_in(mut b, path, what)?
         garden.app.MOVE | garden.app.TRUST => to_other(mut b, path, kind)?

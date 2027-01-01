@@ -65,7 +65,7 @@ GROUPS = [
 # keeps several processors busy while it starts.
 IPHONES = 4
 PHONES, MACHINES = threading.Semaphore(IPHONES), threading.Semaphore(2)
-PHONE_TESTS = r'^(apps|editor|iphone|team|attachments|where|working|posts)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches|^site .*phone'
+PHONE_TESTS = r'^(apps|editor|iphone|team|attachments|where|working|posts|benchmarks)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches|^site .*phone'
 # Those that need Garden for Linux.
 LINUX_TESTS = r'^(server|systems) |deployed again'
 NEEDS = [(PHONES, PHONE_TESTS),
@@ -86,6 +86,10 @@ def wanted(file):
 
 
 def groups(speed, only, some=None):
+    """Which group runs which tests. Of `some`, a run with `speed` has those that measure or, if none of them does, all that do:
+    start_run leaves benchmarks out of what it names unless the ticket requires them."""
+    if speed and some is not None and not any(re.search(QUICK, n) for n in some):
+        some = None
     left = {os.path.basename(f)[:-6]: names(f) for f in glob.glob(os.path.join(ROOT, TESTS, '*.robot'))}
     left = {f: [n for n in all_ if bool(re.search(QUICK, n)) == speed and only.lower() in n.lower() and (some is None or n in some)] for f, all_ in left.items()}
     out = []

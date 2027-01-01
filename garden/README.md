@@ -91,7 +91,18 @@ A **ticket** holds one plan, for one application, and the use cases it adds or c
 
 Once the pull request is merged, a commit of the main branch that has it counts as well as its newest commit, so one run on `main` can bring every merged ticket through its gates.
 
-A gate needs one kind of evidence: `criteria`, `tests`, `results`, `pictures`, `link`, `picture` (a picture handed in) or `number`. A benchmark is just a gate with a number and a limit, such as "launch to window, `under` 300 ms". The agent measures and hands in the number; Garden compares it with the limit.
+A gate needs one kind of evidence: `criteria`, `tests`, `results`, `pictures`, `link`, `picture` (a picture handed in) or `number`. A `number` gate is one number with a limit for every ticket of the application, such as "launch to window, `under` 300 ms".
+
+### Benchmarks
+
+A use case can be marked as a benchmark: it says what is measured, and the range that is good. Its Robot test hands in the number, and Garden keeps every one, with its commit and its machine, so that a use case's page shows how it went over time.
+
+- A ticket says for each benchmark it has whether it is required or optional. A required one holds the ticket back until its number is in range; an optional one is shown and holds nothing back.
+- A run can have all its tests, all but the benchmarks, or only the benchmarks. Benchmarks run by themselves, when nothing else keeps the machine busy, as other work would change the numbers.
+- A number is judged by the range as it is now, so a new range judges old numbers too.
+- A number that was handed in with another unit than the benchmark's is shown with its own, counts as out of range and stands in no chart.
+- A `garden.toml` without the mark, such as another branch's, makes it an ordinary use case, and its range is back once it is marked again.
+- `show` with the path of a use case lists every number.
 
 `garden ticket ID` ends with 0 only if the ticket is through every gate, but GitHub doesn't ask by itself.
 

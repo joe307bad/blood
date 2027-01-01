@@ -118,7 +118,52 @@ pub fn Book.board(mut b: Book) -> garden.core.Board needs { std.sys.Fs, std.sys.
         if t.starts_with("{\"ticket\":") { try { g.attachments.push(std.json.decode<garden.core.Attachment>(t)?) } catch { std.json.Bad { .. } => {} }; continue }
         try { g.tickets.push(std.json.decode<garden.core.Ticket>(t)?) } catch { std.json.Bad { .. } => {} }
     }
-    g
+    let (marks, needs): (Vec<garden.core.Marked>, Vec<garden.core.Required>) = ([], [])
+    for t in b.begun("benchmark-")? { try { marks.push(std.json.decode<garden.core.Marked>(t)?) } catch { std.json.Bad { .. } => {} } }
+    for t in b.begun("required-")? { try { needs.push(std.json.decode<garden.core.Required>(t)?) } catch { std.json.Bad { .. } => {} } }
+    g.measured_by(marks, needs)
+}
+
+/// The rows beside the recordings whose id begins with `start`, which ends with a hyphen: see garden/core/benchmarks.blood.
+fn Book.begun(mut b: Book, start: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let from = std.sys.Clock.now()
+    let rows = loop { break b.db.query_params("SELECT recording FROM recordings WHERE id >= ? AND id < ? ORDER BY at, id", [bsqlite.OwnedVal.text(start), bsqlite.OwnedVal.text("${start[..start.len() - 1]}.")]) catch { e => { wait(from, from_db(e))?; continue } } }
+    let out: Vec<str> = []
+    for i in 0..rows.len() { if rows.cell(i, 0) is .Some(.Text(t)) { out.push(std.text.from_utf8_lossy(t)) } }
+    out
+}
+
+/// Every number that was handed in, the first one first.
+pub fn Book.numbers(mut b: Book) -> Vec<garden.core.Measured> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: Vec<garden.core.Measured> = []
+    for t in b.begun("number-")? { try { out.push(std.json.decode<garden.core.Measured>(t)?) } catch { std.json.Bad { .. } => {} } }
+    out.sort_by(|a: garden.core.Measured, b: garden.core.Measured| -> Ordering { if a.at == b.at { a.n.cmp(b.n) } else { a.at.cmp(b.at) } })
+    out
+}
+pub fn Book.measured(mut b: Book, m: garden.core.Measured) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.put("recordings", m.id(), std.json.encode(m))? }
+
+fn required_of(g: garden.core.Board, id: str) -> Vec<str> { for t in g.tickets { if t.id == id { return t.required.clone() } }; [] }
+/// What changed of which use cases are benchmarks, of their ranges, and of which benchmarks a ticket can't do without.
+fn Book.keep_marks(mut b: Book, before: garden.core.Board, after: garden.core.Board) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    for a in after.apps { for s in a.scenarios { for k in s.cases {
+        let path = "${a.id}/${s.id}/${k.id}"
+        let was: (Option<garden.core.Benchmark>, Option<garden.core.Benchmark>) = if before.today(path) == .Some(path.clone()) { if before.case_at(path) is .Some(c) { (c.benchmark.clone(), c.aside.clone()) } else { (.None, .None) } } else { (.None, .None) }
+        if was.0 == k.benchmark && was.1 == k.aside { continue }
+        let m = garden.core.Marked { marked: path, benchmark: k.benchmark.clone(), at: now(), aside: k.aside.clone() }
+        b.put("recordings", m.id(), std.json.encode(m))?
+    } } }
+    // One that is gone or goes by another id takes its mark along: another use case may get that id.
+    for a in before.apps { for s in a.scenarios { for k in s.cases {
+        if k.benchmark is .None && k.aside is .None { continue }
+        let path = "${a.id}/${s.id}/${k.id}"
+        if after.today(path) != .Some(path.clone()) { b.gone("recordings", "benchmark-$path")? }
+    } } }
+    for t in after.tickets {
+        if required_of(before, t.id) == t.required { continue }
+        let r = garden.core.Required { required: t.id.clone(), cases: t.required.clone(), at: now() }
+        b.put("recordings", r.id(), std.json.encode(r))?
+    }
+    for t in before.tickets { if t.required.len() > 0 { let still = false; for x in after.tickets { if x.id == t.id { still = true } }; if !still { b.gone("recordings", "required-${t.id}")? } } }
 }
 
 /// Writes what changed between `before` and `after`, and takes away what is gone.
@@ -126,6 +171,7 @@ pub fn Book.keep(mut b: Book, before: garden.core.Board, after: garden.core.Boar
     for a in after.apps { b.put("apps", a.id, std.json.encode(a))? }
     for t in after.tickets { b.put("tickets", t.id, std.json.encode(t))? }
     for a in after.attachments { b.put("tickets", a.id(), std.json.encode(a))? }
+    b.keep_marks(before, after)?
     for a in before.attachments { let still = false; for x in after.attachments { if x.id() == a.id() { still = true } }; if !still { b.gone("tickets", a.id())? } }
     for a in before.apps { let still = false; for x in after.apps { if x.id == a.id { still = true } }; if !still { b.gone("apps", a.id)? } }
     for t in before.tickets { let still = false; for x in after.tickets { if x.id == t.id { still = true } }; if !still { b.gone("tickets", t.id)? } }

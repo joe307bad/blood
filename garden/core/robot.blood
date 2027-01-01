@@ -14,6 +14,7 @@ pub struct Outcome {
     pub recording: str = "", pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = ""
     /// Who ran it, and what kind of machine `machine` is. Both are empty in results from before they were kept.
     pub agent: str = "", pub kind: str = ""
+    pub numbers: Vec<Number> = []
 }
 
 /// A test in an application's Robot files. `id` stays the same while its file and name do.
@@ -63,11 +64,11 @@ pub struct Recording { pub id: str, pub app: str, pub ticket: str = "", pub comm
 
 /// One test in a run.
 @derive(Eq, Show, std.Json)
-pub struct Ran { pub test_id: str = "", pub name: str, pub file: str = "", pub tags: Vec<str> = [], pub passed: bool, pub why: str = "", pub ms: f64 = 0.0, pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = "" }
+pub struct Ran { pub test_id: str = "", pub name: str, pub file: str = "", pub tags: Vec<str> = [], pub passed: bool, pub why: str = "", pub ms: f64 = 0.0, pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = "", pub numbers: Vec<Number> = [] }
 
 /// How one of its tests went.
 pub fn Recording.outcome(r: Recording, x: Ran) -> Outcome {
-    Outcome { passed: x.passed, why: x.why.clone(), commit: r.commit.clone(), message: r.message.clone(), branch: r.branch.clone(), at: r.at.clone(), machine: r.machine.clone(), agent: r.agent.clone(), kind: r.kind.clone(), ms: x.ms, recording: r.id.clone(), shots: x.shots.clone(), video: x.video.clone(), no_video: x.no_video.clone() }
+    Outcome { passed: x.passed, why: x.why.clone(), commit: r.commit.clone(), message: r.message.clone(), branch: r.branch.clone(), at: r.at.clone(), machine: r.machine.clone(), agent: r.agent.clone(), kind: r.kind.clone(), ms: x.ms, recording: r.id.clone(), shots: x.shots.clone(), video: x.video.clone(), no_video: x.no_video.clone(), numbers: x.numbers.clone() }
 }
 /// Those whose files were there when they were last read.
 pub fn present(known: Vec<Test>) -> Vec<Test> { let out: Vec<Test> = []; for t in known { if !t.missing { out.push(t.clone()) } }; out }
@@ -151,7 +152,7 @@ pub struct ExtraShot { pub file: str, pub step: str = "", pub at_ms: u64 = 0 }
 
 /// A test as output.xml has it. Pictures are paths as written, from output.xml's folder.
 @derive(Eq, Show)
-pub struct Found { pub longname: str, pub name: str, pub source: str, pub tags: Vec<str>, pub passed: bool, pub why: str, pub ms: f64, pub pictures: Vec<(str, str)>, pub skipped: bool = false }
+pub struct Found { pub longname: str, pub name: str, pub source: str, pub tags: Vec<str>, pub passed: bool, pub why: str, pub ms: f64, pub pictures: Vec<(str, str)>, pub skipped: bool = false, pub said: Vec<str> = [] }
 
 fn elapsed(p: Piece) -> f64 {
     let e = p.attr("elapsed")
@@ -214,6 +215,7 @@ pub fn results(doc: str) -> Vec<Found> fails { Invalid } {
                 // A keyword's tags aren't the test's.
                 if reading == "tag" && (stack.len() == test_depth + 1 || stack.len() == test_depth + 2 && stack[test_depth] == "tags") { out[n].tags.push(text.trim().clone()) }
                 if reading == "status" && stack.len() == test_depth + 1 { out[n].why = text.trim().clone() }
+                if reading == "msg" && !html && text.trim().lower().starts_with("benchmark") { out[n].said.push(text.clone()) }
                 if reading == "msg" && html { for src in images(text) { out[n].pictures.push((src.clone(), step.clone())) } }
             }
         }
