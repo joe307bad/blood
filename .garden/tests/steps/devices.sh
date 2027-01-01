@@ -146,7 +146,9 @@ signed_in="select count(*) from team join login using (id) where id = 1 and trou
 
 # --- the Mac app
 offer='select count(*) from team where id = 2' joined='select count(*) from team where id = 1'
-mac_open "$macdb"; sleep 4; open -g -a "$mac" "garden://join?http://127.0.0.1:$hubport&$(key mac)"
+mac_open "$macdb"; sleep 4
+# A busy Mac knows a little later that the app is open, and until then can't hand it a link (error -600).
+n=0; until open -g -a "$mac" "garden://join?http://127.0.0.1:$hubport&$(key mac)" 2> "$work/link"; do n=$((n+1)); [ $n -lt 15 ] || fail "macOS hands the app no link: $(cat "$work/link")"; sleep 1; done
 wait_for "a link opens the Mac app and is offered" "$macdb" "$offer" 1 20; sleep 2; mac_shot garden-mac-join
 wait_for "the Mac joined nothing unasked" "$macdb" "$joined" 0 2; mac_quit
 GARDEN_DB=$macdb garden join "http://127.0.0.1:$hubport/#$(key mac)"; mac_open "$macdb"; sleep 3

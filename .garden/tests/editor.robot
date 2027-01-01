@@ -177,8 +177,9 @@ The ID, and the ID with the title, are copied with one click
         Write    ${device}    Copy ID
         Copied Should Be    ${device}    go
         ${pid}=    Write    ${device}    Copy ID and Title
+        # It says so for three seconds.
+        It Should Say For A Moment    ${device}    ${pid}    copied-${device}    Copied
         Copied Should Be    ${device}    go It sells at the till, even when many people are waiting in line
-        Should Show    ${device}    ${pid}    copied-${device}    Copied
     END
 
 The page shows all that Markdown can say
