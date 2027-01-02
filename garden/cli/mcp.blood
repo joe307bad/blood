@@ -706,7 +706,7 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
     }
     // Also where the benchmarks were left out of it.
     if ticket is .None && release is .None && x.benchmarks != "only" { lines.push("No ticket was named, so this is a full run. That is for a release, which is asked for with `release`, or for a person who wants it. For a ticket, call start_run with `ticket`.\n") }
-    lines.push("Run them with Garden's listener, which records a video and screenshots of the windows each test opens:\n")
+    lines.push("Run them with Garden's listener, which records a video and screenshots of the windows each test opens, and which version ran. Without it, or with files that aren't committed, results turn no gate green:\n")
     let env: Vec<(str, str)> = [("GARDEN_TURN", t.id.clone()), ("GARDEN_DB", whole(book_path(argv))), ("GARDEN_BIN", own_path())]
     // Tests in another repository than the application: the version is the application's.
     if !forward(tests_dir).starts_with(forward(p.project)) { env.push(("GARDEN_PROJECT", p.project.clone())) }
@@ -721,7 +721,7 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
         for (k, v) in env { lines.push("$k=${quote(v)} ") }
     }
     lines.push("robot $robot\n")
-    lines.push("${if listed == "" { "Add `--test NAME` to run one." } else { "If the project has a runner of its own, give it the same folder: the names are in ${quote(listed)}." }} Then hand in ${quote(out)} with add_evidence. Keep the turn for a short fix and a rerun. Call end_run as soon as you have handed in the results, and before any longer editing. If others ask for it, a turn without test activity for ${garden.core.span(garden.core.PATIENCE)} passes on; Garden doesn't see tests run without its listener, so call start_run again if those take longer.")
+    lines.push("${if listed == "" { "Add `--test NAME` to run one." } else { "If the project has a runner of its own, give it the same listener and folder: the names are in ${quote(listed)}." }} Then hand in ${quote(out)} with add_evidence. Keep the turn for a short fix and a rerun. Call end_run as soon as you have handed in the results, and before any longer editing. If others ask for it, a turn without test activity for ${garden.core.span(garden.core.PATIENCE)} passes on; Garden doesn't see tests run without its listener, so call start_run again if those take longer.")
     lines.push(waiting_text(t, all, t.heard))
     lines
 }
