@@ -95,6 +95,8 @@ pub struct Team { pub hub: str = "", pub offer: str = "", pub waiting: u64 = 0, 
     pub address: str = "", pub stranger: str = "", pub fingerprint: str = "", pub devices: Vec<garden.core.Device> = [], pub me: str = "", pub device: str = ""
     /// What hasn't been sent, in words; and the address somebody wants to change to, until they agree.
     pub unsent: str = "", pub moving: str = ""
+    /// The attachments among it, by id: what somebody agrees to lose is what a page named.
+    pub alone: Vec<str> = []
     /// Joining the offered team takes the old one's data away; and somebody wants to sign out, though
     /// that deletes what isn't saved.
     pub forgets: bool = false, pub leaving: bool = false }
@@ -1300,10 +1302,18 @@ fn not_saved(m: Model, mut items: Vec<plasma.View>) {
     let left = unsaved(m.drafts, m.board)
     if left != "" { items.push(.Text { text: "Written but not saved, and lost for good: $left.", style: .Body, color: .Bad }) }
 }
-/// What would be lost for good, by name: what the server doesn't have yet, and what isn't even saved.
-fn losses(m: Model, mut items: Vec<plasma.View>) {
+/// The same with what the server doesn't have yet.
+fn not_kept(m: Model, mut items: Vec<plasma.View>) {
     if m.team.unsent != "" { items.push(.Text { text: "Not sent yet, and lost for good: ${m.team.unsent}.", style: .Body, color: .Bad }) }
     not_saved(m, mut items)
+}
+/// Whether the person was taken out of the team this device shows, from what its server said.
+pub fn is_out(trouble: str) -> bool { trouble.contains("aren't in this team") }
+/// Whether showing another team deletes what is nowhere else. What isn't sent goes first, if the team still takes it.
+fn asks_to_show(m: Model) -> bool { unsaved(m.drafts, m.board) != "" || is_out(m.team.trouble) && m.team.unsent != "" }
+/// What would be lost for good, by name, or that nothing is.
+fn losses(m: Model, mut items: Vec<plasma.View>) {
+    not_kept(m, mut items)
     if m.team.unsent == "" && unsaved(m.drafts, m.board) == "" { items.push(plasma.note("Everything has been saved and sent, so nothing is lost.")) }
 }
 

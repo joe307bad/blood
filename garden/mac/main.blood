@@ -90,12 +90,12 @@ pub fn main() {
                     // What a button on a page of Teams does, one at a time: pressed twice, it would do it twice.
                     garden.app.DEED => if !m.changing {
                         m.team.typed = if m.teams_form() { plasma.mac.typed() } else { "" }
-                        m.changing = asks.try_send(Job { kind: msg.kind, what: "${m.deed(msg.arg)}\n${m.team.typed}" }) is .Ok(_)
+                        m.changing = asks.try_send(Job { kind: msg.kind, what: "${m.deed(msg.arg)}\n${m.team.typed}\n${garden.core.joined(m.team.alone, "\n")}" }) is .Ok(_)
                     }
                     // The other version of a text that two people wrote.
                     garden.app.TAKE_OTHER => if msg.arg / 2 < m.board.tickets.len() { let _ = asks.try_send(Job { kind: msg.kind, what: garden.app.editor_name(m.board.tickets[msg.arg / 2].id, msg.arg % 2 == 1) }) }
                     // Somebody has read what this deletes, so nothing more may be written until it is done.
-                    garden.app.LEAVE => if !m.changing { m.changing = asks.try_send(Job { kind: msg.kind, what: m.path() }) is .Ok(_) }
+                    garden.app.LEAVE => if !m.changing { m.changing = asks.try_send(Job { kind: msg.kind, what: garden.core.joined(m.team.alone, "\n") }) is .Ok(_) }
                     garden.app.EDIT | garden.app.EDIT_PLAN if m.changing => {}
                     garden.app.OUT => { let _ = asks.try_send(Job { kind: msg.kind, what: m.device(msg.arg) }) }
                     garden.app.MERGE => if m.marking(msg.arg) is .Some(what) { let _ = asks.try_send(Job { kind: msg.kind, what }) }
