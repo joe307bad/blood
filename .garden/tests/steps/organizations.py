@@ -358,7 +358,7 @@ class organizations(teamwork):
             f.write('*** Test Cases ***\nA card is taken\n    Log    <img src="%s">    html=yes\n' % shot)
         import sys
         subprocess.run([sys.executable, '-m', 'robot', '--outputdir', ann.home, 'tests'], cwd=ann.shop, env=ann.env, check=True, capture_output=True)
-        ann.agent(('save_app', {'id': 'till', 'name': 'A Till to Forget', 'tests': {'folder': 'tests'}}), ('add_evidence', {'app': 'till', 'output': os.path.join(ann.home, 'output.xml')}))
+        ann.agent(('save_app', {'id': 'till', 'name': 'A Till to Forget', 'tests': {'folder': 'tests'}}), ('start_run', {'app': 'till'}), ('add_evidence', {'app': 'till', 'output': os.path.join(ann.home, 'output.xml')}))
         files = os.path.join(s.folder, 'files', tills)
         assert os.listdir(files), 'the picture never got to the server'
         app = self._mac(ann.db).open(show=ROOT + '/t/%s/delete' % tills)

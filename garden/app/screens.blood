@@ -440,12 +440,12 @@ fn names(id: str, was: Vec<str>) -> Vec<str> { let out: Vec<str> = [id.clone()];
 fn state_of(tests: Vec<garden.core.Test>) -> State {
     if tests.is_empty() { return .Planned }
     let never = false
-    for t in tests { if t.last is .Some(o) { if !o.passed { return .Failing } } else { never = true } }
+    for t in tests { if t.last is .Some(o) { if !o.passed { return .Failing }; if !o.counts() { never = true } } else { never = true } }
     if never { .Untested } else { .Passing }
 }
 fn case_state(m: Model, a: garden.core.App, s: garden.core.Scenario, k: garden.core.Case) -> State {
     let (all, never) = (numbers_of(m, a, s, k), false)
-    for i in all { if m.tests[i].last is .Some(o) { if !o.passed { return .Failing } } else { never = true } }
+    for i in all { if m.tests[i].last is .Some(o) { if !o.passed { return .Failing }; if !o.counts() { never = true } } else { never = true } }
     if all.is_empty() { .Planned } else if never { .Untested } else { .Passing }
 }
 
@@ -742,10 +742,11 @@ fn test_views(m: Model, t: garden.core.Test, mut body: Vec<plasma.View>) {
     let items: Vec<plasma.View> = []
     match t.last {
         .Some(o) => {
-            let (symbol, color) = mark(if o.passed { State.Passing } else { State.Failing })
+            let (symbol, color) = mark(if !o.passed { State.Failing } else if o.counts() { State.Passing } else { State.Untested })
             items.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if o.passed { "passed" } else { "failed" } } }, plasma.text(if o.passed { "Passed" } else { "Failed" }, .Headline), plasma.note("${if o.branch == "" { "" } else { "${o.branch}, " }}${short(o.commit)}, ${moment(o.at)} on ${o.machine}")] })
             if o.message != "" { items.push(plasma.text(headline(o.message), .Callout)) }
             if !o.passed && o.why != "" { items.push(.Text { text: o.why.clone(), style: .Callout, color: .Bad }) }
+            if o.doubt != "" { items.push(plasma.text("It turns no gate green: ${o.doubt}.", .Callout)) }
             recorded(m, t.name, o.video, o.no_video, o.shots, mut items)
         }
         .None => items.push(plasma.note("Never run"))
