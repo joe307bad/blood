@@ -84,7 +84,7 @@ class rows:
         helper = os.path.join(BuiltIn().get_variable_value('${ROOT}'), 'target', 'rows.dylib')
         if not os.path.exists(helper) or os.path.getmtime(helper) < os.path.getmtime(os.path.join(HERE, 'rows.m')):
             arch = os.uname().machine
-            subprocess.run(['xcrun', '--sdk', 'iphonesimulator', 'clang', '-target', arch + '-apple-ios17.0-simulator', '-fobjc-arc', '-dynamiclib', '-framework', 'UIKit', '-framework', 'Foundation',
+            subprocess.run(['xcrun', '--sdk', 'iphonesimulator', 'clang', '-target', arch + '-apple-ios17.0-simulator', '-fobjc-arc', '-dynamiclib', '-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'QuartzCore',
                             os.path.join(HERE, 'rows.m'), '-o', helper], check=True, capture_output=True)
         self.folder, self.n = tempfile.mkdtemp(prefix='garden-rows-'), 0
         self.log = os.path.join(s.home, 'tmp', 'app.log')

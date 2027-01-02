@@ -88,28 +88,29 @@ Put Away
     Delete iPhone
 
 Words Narrow The Tickets
+    [Documentation]    Of the errands only the first is looked for: a Mac lists those that are near what is in sight.
     [Arguments]    ${widest}    ${on}
     The Filter Is Beside The Sorts    ${widest}
     Keep What Shows    filter-${on}-before
     IF    '${on}' == 'mac'    Type It    command-f
     # A part of a word, in capitals, and of an ID: nobody presses Return.
     Type It    CARD
-    Tickets Show    Pay with a card    \u00c9lan with a till    without=${{['Errand 30', 'Write a post with care']}}    says=${{['2 shown']}}
+    Tickets Show    Pay with a card    \u00c9lan with a till    without=${{['Errand 01', 'Write a post with care']}}    says=${{['2 shown']}}
     Keep What Shows    filter-${on}-typed
     IF    '${on}' == 'mac'    It Was Said    2 tickets match
     Clear It
     Type It    ay-u
-    Tickets Show    Pay with a card    without=${{['\u00c9lan with a till', 'Errand 30']}}    says=${{['1 shown']}}
+    Tickets Show    Pay with a card    without=${{['\u00c9lan with a till', 'Errand 01']}}    says=${{['1 shown']}}
     Clear It
     # Both words, in any order, one in the ID and one in the name.
     Type It    cards \u00e9lan
-    Tickets Show    \u00c9lan with a till    without=${{['Pay with a card', 'Errand 30']}}
+    Tickets Show    \u00c9lan with a till    without=${{['Pay with a card', 'Errand 01']}}
     Type It    zz
-    Tickets Show    without=${{['\u00c9lan with a till', 'Errand 30', 'Write a post with care']}}    says=${{['No ticket has \u201ccards \u00e9lanzz\u201d in its name or ID.']}}
+    Tickets Show    without=${{['\u00c9lan with a till', 'Errand 01', 'Write a post with care']}}    says=${{['No ticket has \u201ccards \u00e9lanzz\u201d in its name or ID.']}}
     Keep What Shows    filter-${on}-nothing
     Press It    Clear the Filter
     The Filter Holds    ${EMPTY}
-    Tickets Show    Errand 30    Write a post with care
+    Tickets Show    Pay with a card    Errand 01    Write a post with care
 
 It Works Beside The Others
     [Arguments]    ${on}
@@ -133,7 +134,7 @@ It Works Beside The Others
 The Words Stay
     [Arguments]    ${on}
     Type It    errand
-    Tickets Show    Errand 30    without=${{['Pay with a card']}}
+    Tickets Show    Errand 01    without=${{['Pay with a card']}}    says=${{['30 shown']}}
     A Ticket And Back Leaves It Where It Was
     The Filter Holds    errand
     Tickets Show    without=${{['Pay with a card']}}

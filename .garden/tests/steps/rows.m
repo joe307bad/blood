@@ -1,6 +1,7 @@
 // Goes into the iPhone app in a simulator and says where everything on its screen is, presses at a point as a finger
 // would, slides a line to the side, and types in the page's field as the keyboard does. It takes an order from the file `ask` in $ROWS_FOLDER, and leaves `answer-N`.
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 
 static UIWindow *window(void) {
   for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
