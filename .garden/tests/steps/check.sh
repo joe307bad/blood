@@ -445,7 +445,7 @@ M
     out=$(garden status | sed -n '/thrown away/,$p'); has "$out" "by Garden $(garden --version): 1 tests of shop at $first on main"; has "$(agent 'status {}')" "at $first on main"; told "garden status" "$out" ;;
   merged) # Once a pull request is in the main branch, its tests can pass there.
     shop; git checkout -q -b go; git commit -q --allow-empty -m "go"; head=$(git rev-parse --short=7 HEAD)
-    agent 'save_ticket {"id":"go","branch":"go","pr":"https://example.org/pull/1"}' 'add_evidence {"ticket":"go","gate":"shots","link":"https://example.org/pull/1#c"}' 'check_gates {"ticket":"go"}' >/dev/null
+    agent 'save_ticket {"id":"go","branch":"go"}' 'check_gates {"ticket":"go"}' 'save_ticket {"id":"go","pr":"https://example.org/pull/1"}' 'add_evidence {"ticket":"go","gate":"shots","link":"https://example.org/pull/1#c"}' >/dev/null
     git checkout -q main; git commit -q --allow-empty -m "something else"; ran PASS ""
     out=$(agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'check_gates {"ticket":"go"}'); has "$out" "not passed: Scenario passed"; hasnt "$(garden tickets)" "4 of 4"
     told "It passes on main, which doesn't have the ticket's work" "$(garden ticket go | grep passed:)"
