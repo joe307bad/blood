@@ -353,7 +353,11 @@ name = "Under each criterion are only tests of the ticket's own use cases"
 
 [[scenario.case]]
 id = "same"
-name = "No gate of a ticket from before changes, and it says which criteria have no test"
+name = "No gate of a ticket from before changes"
+
+[[scenario.case]]
+id = "before"
+name = "A ticket from before keeps its gates, and says which criteria have no test"
 
 [[scenario.case]]
 id = "each"

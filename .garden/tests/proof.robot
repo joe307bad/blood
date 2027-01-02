@@ -32,12 +32,12 @@ Under a criterion are only tests of the ticket's own use cases on an iPhone
 
 Each gate of a ticket from an older Garden says what it said there
     [Documentation]    The Garden that is installed on this machine makes the tickets, and both check them.
-    [Tags]    case:garden/proof/same    AC-3    AC-5
+    [Tags]    case:garden/proof/same    AC-3
     Needs An Older Garden
     Gates From Before Stay
 
 A ticket from before says which criteria have no test, on a Mac and on an iPhone
-    [Tags]    case:garden/proof/same    AC-5
+    [Tags]    case:garden/proof/before    AC-5
     Needs An Older Garden
     An Older Ticket Says What It Lacks    mac
     Begin Afresh
