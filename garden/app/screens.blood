@@ -802,7 +802,7 @@ fn case_page(m: Model, i: u64, j: u64, k: u64, mut s: plasma.Screen) {
             for (i, n) in now { body.push(live_view(m, m.turns[i], n)); names.push(m.turns[i].live.tests[n].name.clone()) }
             let told: Vec<u64> = []
             for (i, _) in now { if runs(m, m.turns[i]) && !told.contains(i) { told.push(i); run_views(m, m.turns[i], .Some(path.clone()), mut body) } }
-            if !told.is_empty() { also_running(m, "", mut body) }
+            if !told.is_empty() { let ids: Vec<str> = []; for i in told { ids.push(m.turns[i].id.clone()) }; also_running(m, ids, mut body) }
             if now.is_empty() { body.push(verdict(state == .Passing, titled(state.text()), if tests.is_empty() { "Nothing has run yet" } else { count(tests.len(), "test", "tests") })) }
             if tests.any(|t: garden.core.Test| -> bool { t.last is .Some(_) }) { body.push(promote_link(path)) }
             for t in tests { if !garden.core.among(names, t.name) { test_views(m, t, mut body) } }
@@ -926,7 +926,7 @@ fn runs_now(m: Model) -> Vec<u64> { let out: Vec<u64> = []; for i in 0..m.turns.
 fn live_state(state: str) -> (plasma.Symbol, plasma.Color, str) {
     match state {
         "running" => (plasma.Symbol.Play, plasma.Color.Accent, "running"), "passed" => (plasma.Symbol.Check, plasma.Color.Good, "passed")
-        "failed" => (plasma.Symbol.Failed, plasma.Color.Bad, "failed"), "skipped" => (plasma.Symbol.Dashed, plasma.Color.Secondary, "skipped"), _ => (plasma.Symbol.Circle, plasma.Color.Secondary, "not yet")
+        "failed" => (plasma.Symbol.Failed, plasma.Color.Bad, "failed"), "skipped" => (plasma.Symbol.Dashed, plasma.Color.Secondary, "skipped"), "stopped" => (plasma.Symbol.Dashed, plasma.Color.Secondary, "stopped"), _ => (plasma.Symbol.Circle, plasma.Color.Secondary, "not yet")
     }
 }
 fn live_row(state: str, text: str, now: bool) -> plasma.View {
@@ -954,9 +954,12 @@ fn last_at(m: Model) -> plasma.Msg {
 /// Where a run is: the results of the use case whose test it is at. Between tests, and at a test without a use case that
 /// is here, it is the run's own page, and never what another test did.
 fn run_at(m: Model, t: garden.core.Turn) -> plasma.Msg {
-    if t.live.test() is .Some(i) { if t.live.tests[i].state == "running" {
-        for tag in t.live.tests[i].tags { if tagged(m, t.app, tag) is .Some(at) { return part_of(m, number(m, at), RESULTS) } }
-    } }
+    for x in t.live.tests {
+        // One whose run went silent, beside another that goes on, isn't running.
+        if !t.at_test(x, m.now) { continue }
+        for tag in x.tags { if tagged(m, t.app, tag) is .Some(at) { return part_of(m, number(m, at), RESULTS) } }
+        break
+    }
     to_run(t.id)
 }
 
@@ -990,8 +993,10 @@ fn live_tests(m: Model, a: garden.core.App, sc: garden.core.Scenario, k: garden.
 /// A test of a run as it goes on: its steps as its file has them, the one it is at, and what was
 /// recorded so far.
 fn live_view(m: Model, t: garden.core.Turn, n: u64) -> plasma.View {
-    let x = t.live.tests[n]
-    let what = match x.state { "running" => if x.steps.is_empty() { "Running now" } else { "Running now, step ${x.step + 1} of ${x.steps.len()}" }, "" => "Runs soon, test ${n + 1} of ${t.live.tests.len()}", _ => "${titled(x.state)} just now" }
+    let x = t.live.tests[n].clone()
+    // Cut off: nothing was heard of it for too long.
+    if x.state == "running" && !t.at_test(x, m.now) { x.state = "stopped" }
+    let what = match x.state { "stopped" => if x.steps.is_empty() { "Stopped" } else { "Stopped at step ${x.step + 1} of ${x.steps.len()}" }, "running" => if x.steps.is_empty() { "Running now" } else { "Running now, step ${x.step + 1} of ${x.steps.len()}" }, "" => "Runs soon, test ${n + 1} of ${t.live.tests.len()}", _ => "${titled(x.state)} just now" }
     let items: Vec<plasma.View> = [live_row(x.state, what, true), plasma.note("${if t.branch == "" { "" } else { "${t.branch}, " }}${short(t.commit)}, by ${t.agent} on ${t.machine}")]
     if x.why != "" { items.push(.Text { text: x.why.clone(), style: .Callout, color: if x.state == "failed" { .Bad } else { .Secondary } }) }
     for i in 0..x.steps.len() { items.push(live_row(if x.state == "passed" || x.state != "" && i < x.step { "passed" } else if i > x.step { "" } else { x.state.clone() }, x.steps[i], false)) }
