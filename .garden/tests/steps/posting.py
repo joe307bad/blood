@@ -228,7 +228,9 @@ class posting:
         while True:
             d.picture(path)
             seen = words_in(path)
-            lacks = [w for w in words if w.lower() not in ' '.join(seen.split()).lower()]
+            # A nought by itself is often read as the letter.
+            plain = re.sub(r'\bO\b', '0', ' '.join(seen.split())).lower()
+            lacks = [w for w in words if w.lower() not in plain]
             if not lacks:
                 break
             if time.time() > end:
