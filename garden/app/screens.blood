@@ -1119,6 +1119,17 @@ fn workers_text(who: Vec<garden.core.Worker>) -> str { let out: Vec<str> = []; f
 /// A gate that neither passed nor failed: its results are missing, or from another commit.
 fn no_result(b: garden.core.Backing) -> str { for o in b.origins { if !o.here { return "no results at this commit" } }; if b.origins.is_empty() { "no results yet" } else { "some results are missing" } }
 
+/// A letter outside English is several bytes, and all but its first are from 128 to 191.
+fn first_letter(w: str) -> str {
+    let n = std.num.min(1, w.len())
+    while n < w.len() && w.byte(n) >= 128 && w.byte(n) < 192 { n += 1 }
+    w[..n].clone()
+}
+test "a step's initials may be in any language" {
+    assert code(garden.core.Gate { id: "g", name: "Über alle Maßen élan vital", needs: "number" }) == "ÜAMÉ" && code(garden.core.Gate { id: "g", name: "قياس السرعة", needs: "number" }) == "قا"
+    assert first_letter("") == "" && first_letter("é") == "é"
+}
+
 /// A step's short name, for a column: the usual four have their own, others their initials.
 fn code(g: garden.core.Gate) -> str {
     match g.needs {
@@ -1128,8 +1139,8 @@ fn code(g: garden.core.Gate) -> str {
         "posted" => return "PR"
         _ => {}
     }
-    let out: str = ""
-    for w in g.name.split(" ") { if w != "" && out.len() < 4 { out.push(w[..1].upper()) } }
+    let (out, n): (str, u64) = ("", 0)
+    for w in g.name.split(" ") { if w != "" && n < 4 { out.push(first_letter(w).upper()); n += 1 } }
     if out == "" { g.id.clone() } else { out }
 }
 

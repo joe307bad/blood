@@ -304,7 +304,7 @@ M
     ( cd "$work/one"; git commit -q --allow-empty -m more ); agent 'save_ticket {"id":"refunds","pr":""}' >/dev/null; check two refunds
     has "$out" "“It refunds” last ran on"; is refunds 2; told "A new commit on its own branch still asks for new runs" "$(garden ticket refunds | grep 'passed:')" ;;
   wrong) # An agent in the wrong folder, or on a branch without the tests, wipes no result or picture.
-    # Shop doesn't say which repository it is in, so any checkout is taken for it.
+    # Shop doesn't say which repository it is in, and wasn't synced from one, so any checkout is taken for it.
     shop; ran PASS ""; agent 'add_evidence {"app":"shop","output":"output.xml"}' >/dev/null
     home=$PWD; before=$(garden show shop/buy/pay; garden tickets); has "$before" "passed at"
     files=$(ls "$work/files"); [ -n "$files" ] || fail "no picture was kept"
@@ -322,6 +322,60 @@ M
     cd "$home"; has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"
     has "$(garden show shop/buy/pay)" "passed at"; for f in $files; do [ -f "$work/files/$f" ] || fail "picture $f was thrown away"; done
     garden show shop/buy/pay | grep -q . && has "$(agent 'show {"path":"shop/buy/pay"}')" "1 screenshots" ;;
+  elsewhere) # An application that was synced from a repository isn't looked for in another project's checkout.
+    shop; ran PASS ""; git remote add origin https://github.com/example/shop.git
+    agent 'add_evidence {"app":"shop","output":"output.xml"}' 'check_gates {"ticket":"go"}' >/dev/null
+    home=$PWD; head=$(git rev-parse --short=7 HEAD); before=$(garden show shop/buy/pay); has "$before" "passed at"
+    mkdir "$work/other"; cd "$work/other"; git init -q -b main .; git config user.email test@example.com; git config user.name test
+    mkdir tests; printf '*** Test Cases ***\nIt ships\n    [Tags]    case:van/drive/ship\n    Log    x\n' > tests/van.robot
+    git add .; git commit -qm other; git remote add origin https://github.com/example/van.git
+    # Before, whatever folder the agent was in was taken for it.
+    has "$(agent 'check_gates {"ticket":"go"}')" "shop/buy/pay has no test"; has "$(garden show shop/buy/pay)" "no test yet"
+    told "Before: an agent checked Shop's gates from the folder of another project" "$(garden show shop/buy/pay)"
+    sqlite3 "$GARDEN_DB" "update apps set app = json_set(app, '$.source', json('{\"repo\":\"example/shop\",\"file\":\"garden.toml\",\"commit\":\"$head\"}')) where id = 'shop'"
+    # Once its own folder is read again, its tests are back, and the other project's are gone.
+    cd "$home"; agent 'check_gates {"ticket":"go"}' >/dev/null; [ "$before" = "$(garden show shop/buy/pay)" ] || fail "its own folder didn't bring them back: $(garden show shop/buy/pay)"
+    everything=$(garden show shop; garden status; garden ticket go || true); hasnt "$everything" "It ships"
+    [ "$(sqlite3 "$GARDEN_DB" "select count(*) from tests where json_extract(test, '$.name') = 'It ships' and not json_extract(test, '$.missing')")" = 0 ] || fail "the other project's test still counts"
+    same() { [ "$before" = "$(garden show shop/buy/pay)" ] || fail "$1 changed it: $(garden show shop/buy/pay)"; hasnt "$(garden show shop/buy/pay)" "no test yet"; }
+    cd "$work/other"; why="this checkout is of https://github.com/example/van.git, not https://github.com/example/shop; work in a checkout of that, or set GARDEN_PROJECT_SHOP"
+    for call in 'start_run {"app":"shop"}' "add_evidence {\"app\":\"shop\",\"output\":\"$home/output.xml\"}" 'diagnose {"app":"shop"}'; do
+      out=$(agent "$call"); has "$out" "$why"; hasnt "$out" "It is your turn"; same "${call%% *}"
+    done
+    out=$(agent 'check_gates {"ticket":"go"}'); has "$out" "weren't read again: $why"; has "$out" "passed at $head"; same check_gates
+    told "Now: from there it reads nothing, and says why" "$(answer "$out")"; told "And the use case keeps its result" "$(garden show shop/buy/pay)"
+    # The branch of the same name there isn't the ticket's.
+    [ "$(sqlite3 "$GARDEN_DB" "select substr(json_extract(ticket, '$.head'), 1, 7) from tickets")" = "$head" ] || fail "the gates were worked out for the other project's commit"
+    # What GitHub says of a pull request doesn't depend on the folder.
+    pr=https://github.com/joe307bad/plasma/pull/35; sha=$(git ls-remote https://github.com/joe307bad/plasma refs/pull/35/head | cut -c1-7)
+    agent "save_ticket {\"id\":\"go\",\"pr\":\"$pr\"}" >/dev/null; out=$(agent 'check_gates {"ticket":"go"}')
+    hasnt "$out" "GitHub didn't say"; has "$out" "newest commit $sha"; same "check_gates with a pull request"
+    # Another project that only uses it, and has it as a remote, isn't it. Nor is a token told that is in an address.
+    agent 'save_ticket {"id":"go","pr":""}' >/dev/null; sqlite3 "$GARDEN_DB" "update tickets set ticket = json_set(ticket, '$.head', '$(cd "$home"; git rev-parse HEAD)', '$.main', 'abc', '$.behind', json('true'))"
+    git remote add shop https://github.com/example/shop.git; git remote set-url origin https://me:sesame@github.com/example/van.git
+    out=$(agent 'check_gates {"ticket":"go"}'); has "$out" "$why"; hasnt "$out" sesame; same "a remote of what is used"
+    [ "$(sqlite3 "$GARDEN_DB" "select json_extract(ticket, '$.behind') from tickets")" = 1 ] || fail "from another folder it forgot that main has moved on"
+    # Told where it is, or in a fork's checkout, or one with a token or an older name, it goes on.
+    has "$(GARDEN_PROJECT_SHOP=$home agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"; same "start_run with GARDEN_PROJECT_SHOP"
+    cd "$home"; git remote set-url origin git@github.com:somebody/shop.git; git remote add upstream git@github.com:example/shop.git
+    has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"; same "a fork"
+    git remote remove upstream; git remote set-url origin https://x-access-token:sesame@github.com/Example/shop.git
+    has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"; same "an address with a token"
+    git remote set-url origin https://github.com/example/store.git; has "$(agent 'start_run {"app":"shop"}')" "this checkout is of"
+    printf '[app]\nid = "shop"\nname = "Shop"\n' > garden.toml
+    has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"; same "a repository that got another name" ;;
+  languages) # A Robot file in any language is read whole, and its results are recorded, in one session that goes on.
+    command -v robot >/dev/null || { echo "languages: skipped, it needs Robot Framework"; exit 0; }
+    printf '*** Test Cases ***\nالدفع يعمل مرتين\n    [Tags]    case:shop/buy/pay    AC-1    دفع    café\n    Log    تم الدفع    \n    Log\tété 支払い\nL’été est payé\n    [Tags]    case:shop/buy/pay\n    Fail    pas d’argent à la caisse\n' > "tests/متجر.robot"
+    git rm -q --cached tests/shop.robot; rm tests/shop.robot; git add .; git commit -qm "Im Büro"; shop; session 3
+    said=$(ask 3 'start_run {"app":"shop","agent":"Zoë"}'); has "$said" "It is your turn"
+    sh -c "$(echo "$said" | grep -o "cd '.*robot --listener .*" | head -1)" > robot.log 2>&1 || true
+    out=$(find "$work" -name output.xml | head -1); [ -n "$out" ] || fail "Robot wrote nothing: $(tail -3 robot.log)"
+    said=$(ask 3 "add_evidence {\"app\":\"shop\",\"ticket\":\"go\",\"output\":\"$out\"}"); has "$said" "1 passed, 1 failed"
+    ask 3 'end_run {}' >/dev/null; gates=$(ask 3 'check_gates {"ticket":"go"}'); has "$gates" "“الدفع يعمل مرتين” in متجر.robot: passed at"; has "$gates" "“L’été est payé” failed: pas d’argent à la caisse"
+    told "The gates, in the same session" "$gates"
+    all=$(ask 3 'show {"path":"shop/buy/pay"}'); for line in "Log    تم الدفع" "Log    été 支払い" "Fail    pas d’argent à la caisse"; do has "$all" "$line"; done; told "The tests, with their steps" "$all"
+    has "$(sqlite3 "$GARDEN_DB" "select json_extract(test, '$.tags') from tests")" '"دفع","café"' ;;
   kept) # A session from before an update hands in other results, and what tickets need is still there.
     # Garden 0.0.7, as people had it: it threw away every run that wasn't the last of any test.
     old="$root/target/old-garden/garden"

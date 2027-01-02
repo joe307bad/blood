@@ -216,7 +216,7 @@ fn show(g: garden.core.Board, tests: Vec<garden.core.Test>, p: garden.core.Path)
     let a = g.apps[at.app]
     let out: str = "${a.name} (${a.id})${if a.about == "" { "" } else { ": ${a.about}" }}\n"
     if at.scenario is .None {
-        out.push("project: ${if a.project.git == "" { "wherever the agent works" } else { a.project.git }}${if a.project.folder == "" { "" } else { ", in ${a.project.folder}" }}\n")
+        out.push("project: ${if repo_of(a) == "" { "wherever the agent works" } else { repo_of(a) }}${if a.project.folder == "" { "" } else { ", in ${a.project.folder}" }}\n")
         out.push("tests: ${if a.tests.git == "" { "in the project" } else { a.tests.git }}${if a.tests.folder == "" { "" } else { ", in ${a.tests.folder}" }}\n")
         let gates: Vec<str> = []
         for x in a.all_gates() { gates.push(x.name.clone()) }
@@ -992,21 +992,24 @@ fn hand_in(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.
 /// Whether `old` is in what `at` names, in the checkout `project`.
 fn is_in(old: str, at: str, project: str) -> bool needs { std.sys.Process, std.sys.Clock } { git(["merge-base", "--is-ancestor", old.clone(), at.clone()], project).code == 0 }
 
-/// What the checkout `project` calls the main branch, or "".
-fn main_branch(project: str) -> str needs { std.sys.Process, std.sys.Clock } {
-    for b in ["origin/HEAD", "origin/main", "origin/master", "main", "master"] { if git(["rev-parse", "--verify", "-q", b.clone()], project).code == 0 { return b.clone() } }
+/// What the checkout `project` calls the main branch of the application's repository, or "". In a fork's checkout that is
+/// another remote than `origin`, whose main branch may be old.
+fn main_branch(a: garden.core.App, project: str) -> str needs { std.sys.Process, std.sys.Clock } {
+    let of = remote_of(project, repo_of(a))
+    if of == "" { of = "origin" }
+    for b in ["$of/HEAD", "$of/main", "$of/master", "main", "master"] { if git(["rev-parse", "--verify", "-q", b.clone()], project).code == 0 { return b.clone() } }
     ""
 }
 
 /// The newest few commits of the main branch at which tests ran and which have `commit`, the newest first.
-fn merged_into(commit: str, app: str, runs: Vec<garden.core.Recording>, project: str) -> Vec<str> needs { std.sys.Process, std.sys.Clock } {
+fn merged_into(commit: str, app: garden.core.App, runs: Vec<garden.core.Recording>, project: str) -> Vec<str> needs { std.sys.Process, std.sys.Clock } {
     let out: Vec<str> = []
     if commit == "" { return out }
-    let main_ = main_branch(project)
+    let main_ = main_branch(app, project)
     if main_ == "" || !is_in(commit, main_, project) { return out }
     let seen: Vec<str> = [commit.clone()]
     for r in runs {
-        if r.app != app || r.commit == "" || garden.core.among(seen, r.commit) { continue }
+        if r.app != app.id || r.commit == "" || garden.core.among(seen, r.commit) { continue }
         seen.push(r.commit.clone())
         if is_in(r.commit, main_, project) && is_in(commit, r.commit, project) { out.push(r.commit.clone()) }
         if out.len() == 5 { break }
@@ -1024,7 +1027,7 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
     let t = g.tickets[i]
     let a = g.apps[g.app(t.app) ?? fail garden.core.Invalid { at: t.app.clone(), why: "there is no such application" }]
     let note: str = ""
-    let where_ = try { places(a)? } catch { e => { note = " The tests' files weren't read again: ${e.why}."; Places { project: ".", tests: "" } } }
+    let where_ = try { places(a)? } catch { e => { note = " The tests' files weren't read again: ${e.why}."; Places { project: try { checkout_of(a)? } catch { _ => "" }, tests: "" } } }
     if where_.tests != "" { let _ = book.found_tests(a.id, read_tests(a, where_.tests)) catch { e => { note = " The tests' files weren't read again: ${where_.tests}: ${e.why}."; 0u64 } } }
     let head = t.head.clone()
     let merged = ""
@@ -1034,7 +1037,7 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
             .Ok(c) => { head = c.head.clone(); merged = c.merged.clone() }
             .Err(e) => note.push(" GitHub didn't say the pull request's newest commit (${e.why}), so the last one known counts.")
         }
-    } else if t.branch != "" {
+    } else if t.branch != "" && where_.project != "" {
         let r = git(["rev-parse", "--verify", "-q", "origin/${t.branch}"], where_.project)
         if r.code != 0 { r = git(["rev-parse", "--verify", "-q", t.branch.clone()], where_.project) }
         if r.code == 0 { head = last_line(r.output) }
@@ -1044,7 +1047,7 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
     let after = g.clone()
     // The pull request's newest commit counts. Once it is merged, a commit of the main branch that has it does too.
     let tries: Vec<str> = [head.clone()]
-    if where_.project != "" { for c in merged_into(if merged != "" { merged.clone() } else { head.clone() }, a.id, runs, where_.project) { tries.push(c.clone()) } }
+    if where_.project != "" { for c in merged_into(if merged != "" { merged.clone() } else { head.clone() }, a, runs, where_.project) { tries.push(c.clone()) } }
     for n in 0..tries.len() {
         let u = t.clone()
         u.head = tries[n].clone()
@@ -1064,9 +1067,12 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
     // Whether main has moved on without it. GitHub knows best; a checkout knows what it last fetched.
     let (at_main, behind): (str, bool) = if head == "" || merged != "" { ("", false) } else {
         try { garden.team.main_beside(t.pr, head, token())? } catch { _ => {
-            let b = if where_.project == "" { "" } else { main_branch(where_.project) }
-            let r = if b == "" { "" } else { last_line(git(["rev-parse", b.clone()], where_.project).output) }
-            (r.clone(), r != "" && !is_in(r, head, where_.project))
+            // With nobody to ask, what was known of this commit stays.
+            if where_.project == "" { if head == t.head { (t.main.clone(), t.behind) } else { ("", false) } } else {
+                let b = main_branch(a, where_.project)
+                let r = if b == "" { "" } else { last_line(git(["rev-parse", b.clone()], where_.project).output) }
+                (r.clone(), r != "" && !is_in(r, head, where_.project))
+            }
         } }
     }
     after.tickets[i].main = at_main
