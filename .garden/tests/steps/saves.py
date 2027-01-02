@@ -27,12 +27,12 @@ class Session:
         self.process.stdin.write(json.dumps({'jsonrpc': '2.0', 'method': method, **more}) + '\n')
         self.process.stdin.flush()
 
-    def call(self, name, **arguments):
+    def call(self, tool, /, **arguments):
         """What Garden said, and how many seconds it took."""
         with self.lock:
             self.asked += 1
             n, from_ = self.asked, time.monotonic()
-            self._say('tools/call', id=n, params={'name': name, 'arguments': arguments})
+            self._say('tools/call', id=n, params={"name": tool, "arguments": arguments})
             for line in self.process.stdout:
                 said = json.loads(line)
                 if said.get('id') != n:
@@ -43,7 +43,7 @@ class Session:
                 if said['result'].get('isError'):
                     raise Refused(text)
                 return text, time.monotonic() - from_
-        raise AssertionError(f'{name}: garden mcp ended')
+        raise AssertionError(f"{tool}: garden mcp ended")
 
     def helpers(self):
         """Its `garden plans --beside`."""
@@ -95,8 +95,9 @@ class saves:
             subprocess.run(['git', 'init', '-q', at], check=True)
             self.sessions.append(Session(at, self.db, 'garden' if i < int(n) else OLDER))
         self.app = self._one("SELECT id FROM apps LIMIT 1")
-        for i, s in enumerate(self.sessions):
-            s.call('save_ticket', id=f'plan{i}-of-session', name=f'Plan of session {i}', app=self.app, plan='As it was')
+        # A new ticket's ID gets a code from Garden, which says it.
+        self.plans = [re.search(r'Saved (\S+)\.', s.call('save_ticket', id=f'of-session-{i}', name=f'Plan of session {i}', app=self.app, plan='As it was')[0]).group(1)
+                      for i, s in enumerate(self.sessions)]
 
     @keyword
     def older_garden_is_here(self):
@@ -124,10 +125,10 @@ class saves:
         raise AssertionError('the database was in use all the time')
 
     def _plan(self, i):
-        return self._one("SELECT json_extract(ticket, '$.plan.text') FROM tickets WHERE id = ?", f'plan{i}-of-session') or ''
+        return self._one("SELECT json_extract(ticket, '$.plan.text') FROM tickets WHERE id = ?", self.plans[i]) or ''
 
     def _write_plan(self, i, text):
-        with open(os.path.join(self.sessions[i].folder, '.garden', 'plans', f'plan{i}-of-session.md'), 'w') as f:
+        with open(os.path.join(self.sessions[i].folder, '.garden', 'plans', self.plans[i] + '.md'), 'w') as f:
             f.write(text + '\n')
 
     @keyword
@@ -148,7 +149,7 @@ class saves:
         def save(i, s):
             for k in range(int(each)):
                 try:
-                    took.append(s.call('save_ticket', id=f'save{i}x{k}-at-once', name=f'Saved {i} {k}', app=self.app)[1])
+                    took.append(s.call('save_ticket', id=f'save-{i}-{k}-at-once', name=f'Saved {i} {k}', app=self.app)[1])
                 except Refused as e:
                     wrong.append(str(e))
                 time.sleep(0.5)
@@ -160,7 +161,7 @@ class saves:
         took.sort()
         logger.info(f'{len(took)} saves: half within {took[len(took) // 2]:.2f} s, the slowest {took[-1]:.2f} s', also_console=True)
         assert not wrong, wrong
-        there = self._one("SELECT count(*) FROM tickets WHERE id LIKE 'save%-at-once'")
+        there = self._one("SELECT count(*) FROM tickets WHERE id LIKE '%-at-once'")
         assert there == len(self.sessions) * int(each), there
         assert took[-1] <= float(within), took[-5:]
 
@@ -223,7 +224,7 @@ class saves:
 
     @keyword
     def a_save_is_refused_plainly_and_kept(self):
-        for tool, given in (('save_ticket', dict(id='later1-than-now', name='Saved later', app=self.app)),):
+        for tool, given in (('save_ticket', dict(id='than-now', name='Saved later', app=self.app)),):
             try:
                 said, _ = self.sessions[0].call(tool, **given)
                 raise AssertionError(f'it said that it was saved: {said}')
@@ -239,4 +240,4 @@ class saves:
     @keyword
     def the_same_works_later(self):
         self.sessions[0].call('save_ticket', **self.given)
-        assert self._one("SELECT count(*) FROM tickets WHERE id = 'later1-than-now'") == 1
+        assert self._one("SELECT count(*) FROM tickets WHERE id LIKE '%-than-now'") == 1

@@ -232,11 +232,32 @@ fn Book.keep_marks(mut b: Book, before: garden.core.Board, after: garden.core.Bo
     for t in before.tickets { if t.required.len() > 0 { let still = false; for x in after.tickets { if x.id == t.id { still = true } }; if !still { b.gone("recordings", "required-${t.id}")? } } }
 }
 
+/// The one with this id, which mostly is where it was.
+fn alike<T: std.Clone>(all: Vec<T>, i: u64, id: str, name: T -> str) -> Option<T> {
+    if i < all.len() && name(all[i]) == id { return .Some(all[i].clone()) }
+    for x in all { if name(x) == id { return .Some(x.clone()) } }
+    .None
+}
+
 /// Writes what changed between `before` and `after`, and takes away what is gone.
 pub fn Book.keep(mut b: Book, before: garden.core.Board, after: garden.core.Board) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    for a in after.apps { b.put("apps", a.id, std.json.encode(a))? }
-    for t in after.tickets { b.put("tickets", t.id, std.json.encode(t))? }
-    for a in after.attachments { b.put("tickets", a.id(), std.json.encode(a))? }
+    // Only these. Another version of Garden writes the same things a little differently: compared with what is in the file,
+    // everything would be another, and each save would write it all anew and send it, and so would the other version's.
+    for i in 0..after.apps.len() {
+        let x = after.apps[i].clone()
+        if alike(before.apps, i, x.id, |y: garden.core.App| -> str { y.id.clone() }) is .Some(y) { if y == x { continue } }
+        b.put("apps", x.id, std.json.encode(x))?
+    }
+    for i in 0..after.tickets.len() {
+        let x = after.tickets[i].clone()
+        if alike(before.tickets, i, x.id, |y: garden.core.Ticket| -> str { y.id.clone() }) is .Some(y) { if y == x { continue } }
+        b.put("tickets", x.id, std.json.encode(x))?
+    }
+    for i in 0..after.attachments.len() {
+        let x = after.attachments[i].clone()
+        if alike(before.attachments, i, x.id(), |y: garden.core.Attachment| -> str { y.id() }) is .Some(y) { if y == x { continue } }
+        b.put("tickets", x.id(), std.json.encode(x))?
+    }
     b.keep_marks(before, after)?
     b.rename_releases(after)?
     for a in before.attachments { let still = false; for x in after.attachments { if x.id() == a.id() { still = true } }; if !still { b.gone("tickets", a.id())? } }
@@ -298,7 +319,12 @@ test "a test's application and when it last ran are told from its text as from t
 pub fn Book.found_tests(mut b: Book, app: str, found: Vec<garden.core.Test>) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let known = b.known_tests(app)?
     let all = garden.core.look_again(app, known, found) catch { e => fail Error { why: e.why.clone() } }
-    for t in all { b.put("tests", t.id, std.json.encode(t))? }
+    // Only what is another now, as in `keep`.
+    for i in 0..all.len() {
+        let x = all[i].clone()
+        if alike(known, i, x.id, |y: garden.core.Test| -> str { y.id.clone() }) is .Some(y) { if y == x { continue } }
+        b.put("tests", x.id, std.json.encode(x))?
+    }
     found.len()
 }
 /// How one test went, in place of how it went before.
@@ -450,12 +476,36 @@ test "a save goes before the reads that come after it, and an open book that nob
         // process that hangs must not keep everybody from reading.
         let held = take_turn(path)?
         let began = std.sys.Clock.now()
-        assert other.machines()?.len() == 1
+        let seen = try { other.machines()?.len() } catch { _ => 0u64 }
         let took = std.sys.Clock.now() - began
         held.release()
-        assert took >= LETS_PASS_NS.to_u64() && took < LETS_PASS_NS.to_u64() * 3
+        assert seen == 1 && took >= LETS_PASS_NS.to_u64() && took < LETS_PASS_NS.to_u64() * 3
         let after = std.sys.Clock.now()
         let _ = other.machines()?
         assert std.sys.Clock.now() - after < 1_000_000_000
+    }
+}
+
+test "a save writes only what it changed, though another version of Garden wrote the rest in other words" {
+    provide { std.sys.Host } {
+        let path = "/tmp/garden-words-${std.sys.Clock.wall().ns}.db"
+        defer { for f in [path.clone(), "$path-journal", "$path-wal"] { std.sys.Fs.remove(f) ?? () } }
+        let b = Book.open(path)?
+        defer b.close()
+        let g = garden.core.Board {}.save_app(garden.core.AppChange { id: "shop", name: .Some("Shop") })?
+        for i in 1..4 { g = g.save_ticket(garden.core.TicketChange { id: "ticket-$i", name: .Some("Ticket $i"), app: .Some("shop") }, .None)? }
+        b.keep(garden.core.Board {}, g)?
+        // The same ticket as another version writes it.
+        let other = "{\"name\":\"Ticket 1\",\"id\":\"ticket-1\",\"app\":\"shop\"}"
+        let _ = b.change("UPDATE tickets SET ticket = ? WHERE id = 'ticket-1'", [bsqlite.OwnedVal.text(other)], "", "", false)?
+        let was = b.board()?
+        let now = was.save_ticket(garden.core.TicketChange { id: "ticket-2", goal: .Some("Sell more") }, .None)?
+        b.keep(was, now)?
+        assert b.text_of("SELECT ticket FROM tickets WHERE id = 'ticket-1'", [])? == other
+        assert b.text_of("SELECT ticket FROM tickets WHERE id = 'ticket-2'", [])?.contains("Sell more")
+        // All are there as they were saved; the one saved last is read last.
+        let read = b.board()?
+        assert read.tickets.len() == 3 && read.apps == now.apps
+        for t in now.tickets { assert read.tickets[read.ticket(t.id) ?? fail Error { why: "no ${t.id}" }] == t }
     }
 }

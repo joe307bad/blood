@@ -28,7 +28,7 @@ fn is_committed(top: str, path: str) -> bool needs { std.sys.Process, std.sys.Cl
 /// take the lock, and then it looks again.
 fn plans_once(argv: Vec<str>, at: Here) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
     if at.top == "" { return false }
-    plans_from(argv, at, look_over(argv)?.board)
+    plans_from(argv, at, look_over(argv)?.board)?
 }
 /// The same, where somebody has just read the board.
 fn plans_from(argv: Vec<str>, at: Here, g: garden.core.Board) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
@@ -174,7 +174,7 @@ fn book_stamp(argv: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs } { let b =
 fn watch_beside(argv: Vec<str>, at: Here) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     let of = std.num.parse_u64(option(argv, "--of", "0")) ?? 0
     let git = if at.top == "" { "" } else { last_line(git(["rev-parse", "--absolute-git-dir"], at.top).output) }
-    let (me, file) = (Session { of, at, git }, "${sessions_folder(argv)}/${std.sys.Process.pid()}.json")
+    let (me, file) = (Session { of, at: at.clone(), git }, "${sessions_folder(argv)}/${std.sys.Process.pid()}.json")
     let told: u64 = 0
     loop {
         told = say_here(me, file, told)
@@ -203,9 +203,11 @@ fn say_here(me: Session, file: str, told: u64) -> u64 needs { std.sys.Fs, std.sy
     now
 }
 
+/// The longest a change waits to be looked at because the look before it took long.
+const LOOKS_AGAIN_NS: u64 = 2_000_000_000
 /// For all sessions, until this one ends: keeps the plans the same, says that the agents there still work, and notices within
 /// seconds when somebody has signed in, so the link doesn't run out while an agent waits. The database is read only when it
-/// or a plan's file has changed, and then no more than a fifth of the time.
+/// or a plan's file has changed, and then not all the time.
 fn watch_all(argv: Vec<str>, me: Session, file: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     let (known, all, seen): (Looked, Vec<Watched>, str) = (Looked { board: garden.core.Board {} }, [], "")
     let (turn, told, again): (u64, u64, u64) = (0, 0, 0)
@@ -217,7 +219,8 @@ fn watch_all(argv: Vec<str>, me: Session, file: str) needs { std.sys.Env, std.sy
         if at != seen && std.sys.Clock.now() >= again {
             let from = std.sys.Clock.now()
             try { known = look_over(argv)?; seen = at; fresh = true } catch { garden.core.Invalid { at, why } => { trouble = "$at: $why" } }
-            again = std.sys.Clock.now() + (std.sys.Clock.now() - from) * 4
+            // Most of a long look is standing in line, which costs nobody anything: it mustn't make this blind for long.
+            again = std.sys.Clock.now() + std.num.min((std.sys.Clock.now() - from) * 4, LOOKS_AGAIN_NS)
         }
         if seen != "" { for i in 0..all.len() {
             let w = all[i].clone()

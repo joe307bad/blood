@@ -312,6 +312,8 @@ fn describe_ticket(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec
 /// One tool call: what to say, or why not. Bad arguments are answers too, so an agent can correct itself.
 fn answer(argv: Vec<str>, mut given: Vec<Given>, call: mcp.Tool.Call, me: Begun) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid, std.json.Bad } {
     let ask_for = gate(argv, 20)
+    // Nobody has to sign in for this one: the same call works later.
+    if was_busy(ask_for) { fail garden.core.Invalid { at: "garden", why: ask_for } }
     if ask_for != "" { return ask_for }
     // What somebody has just written in a plan's file counts before anything else is done.
     if call.name == "show_ticket" || call.name == "save_ticket" { let _ = try plans_once(argv, here()) }
