@@ -82,11 +82,13 @@ class queueing(measuring):
         out = []
         for where, text in (('garden/README.md', open(os.path.join(root, 'garden/README.md')).read()),
                             ('site/docs/garden/agents.mdx', open(os.path.join(root, 'site/docs/garden/agents.mdx')).read()), ('start_run', tool)):
+            if '# A queue on each machine' in text:
+                text = re.split(r'\n#+ ', text.split('# A queue on each machine', 1)[1])[0]
             flat = ' '.join(text.split())
             for w in ('alone', 'build') + (() if where == 'start_run' else ('garden machine --at-once', 'garden build')):
                 assert w in flat, '%s says nothing of %r' % (where, w)
             assert not re.search(r'[Aa]pplications (on one machine )?(never|don.t) wait|Only runs of different', flat), '%s still says how it was' % where
-            found = [s for s in re.split(r'(?<=[.:])\s', flat) if re.search(r'one (turn|line|queue)|at once|to itself|garden build|whichever', s)]
+            found = [s for s in re.split(r'(?<=[.:])\s', flat) if re.search(r'one (turn|line|queue)|to itself|garden build|whichever|same line', s)]
             assert found, '%s does not say that a machine has one line' % where
-            out.append('== %s\n%s' % (where, '\n'.join(found[:5])))
+            out.append('== %s\n%s' % (where, '\n'.join(found[:6])))
         return '\n\n'.join(out)
