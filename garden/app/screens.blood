@@ -899,9 +899,12 @@ fn live_row(state: str, text: str, now: bool) -> plasma.View {
 }
 
 /// Where the use case that `tag` names is, if the application has it.
-fn tagged(m: Model, app: str, tag: str) -> Option<garden.core.Spot> {
+fn tagged(m: Model, app: str, tag: str) -> Option<garden.core.Spot> { tagged_in(m.board, app, tag) }
+/// Whether the dot may lead to this test: it is tagged with a use case that is there.
+pub fn leads_somewhere(g: garden.core.Board, t: garden.core.Test) -> bool { for tag in t.tags { if tagged_in(g, t.app, tag) is .Some(_) { return true } }; false }
+fn tagged_in(g: garden.core.Board, app: str, tag: str) -> Option<garden.core.Spot> {
     if !tag.starts_with("case:$app/") { return .None }
-    let at = try { m.board.find(garden.core.Path.parse(tag[5..].clone())?)? } catch { _ => return .None }
+    let at = try { g.find(garden.core.Path.parse(tag[5..].clone())?)? } catch { _ => return .None }
     if at.case is .Some(_) { .Some(at) } else { .None }
 }
 

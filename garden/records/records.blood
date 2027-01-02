@@ -141,6 +141,46 @@ pub fn Book.known_tests(mut b: Book, app: str = "") -> Vec<garden.core.Test> nee
     for t in b.texts("tests", "id")? { try { let x = std.json.decode<garden.core.Test>(t)?; if app == "" || x.app == app { out.push(x) } } catch { std.json.Bad { .. } => {} } }
     out
 }
+/// A test as it is kept, not read yet: whether it is of an application that was asked for, and when it last ran, if that can
+/// be told from its text.
+pub struct Kept { pub text: str, pub asked: bool, pub at: str }
+pub fn Kept.test(k: Kept) -> Option<garden.core.Test> { try { .Some(std.json.decode<garden.core.Test>(k.text)?) } catch { std.json.Bad { .. } => .None } }
+
+/// Every test in the order of `known_tests`, for who needs only some: reading them all is most of what opening a page costs.
+pub fn Book.kept_tests(mut b: Book, apps: Vec<str>) -> Vec<Kept> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: Vec<Kept> = []
+    for t in b.texts("tests", "id")? { let (asked, at) = (is_of(t, apps), last_ran(t)); out.push(Kept { text: t.clone(), asked, at }) }
+    out
+}
+/// The runs of some applications.
+pub fn Book.recordings_of(mut b: Book, apps: Vec<str>) -> Vec<garden.core.Recording> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: Vec<garden.core.Recording> = []
+    for t in b.texts("recordings", "at DESC, id")? { if is_of(t, apps) { try { out.push(std.json.decode<garden.core.Recording>(t)?) } catch { std.json.Bad { .. } => {} } } }
+    out
+}
+/// Whether a test's or a run's text names one of these as its application. A quote inside of a text has a backslash before it,
+/// so this finds only the field. What doesn't look as expected counts as asked for.
+fn is_of(text: str, apps: Vec<str>) -> bool {
+    let field = "\"app\":\""
+    let i = (text.find(field) ?? return true) + field.len()
+    for a in apps { if text[i..].starts_with("$a\"") { return true } }
+    false
+}
+fn last_ran(text: str) -> str {
+    let (last, field) = ("\"last\":{", "\"at\":\"")
+    let i = text.find(last) ?? return ""
+    let j = i + (text[i..].find(field) ?? return "") + field.len()
+    text[j..j + (text[j..].find("\"") ?? return "")].clone()
+}
+test "a test's application and when it last ran are told from its text as from the test" {
+    let o = garden.core.Outcome { passed: true, why: "said \"at\":\"noon\" and \"app\":\"car\"", at: "2026-01-02T00:00:00Z" }
+    let t = garden.core.Test { id: "x \"app\":\"car\"", app: "shop", name: "\"last\":{\"at\":\"never\"", file: "é.robot", last: .Some(o) }
+    let text = std.json.encode(t)
+    assert is_of(text, ["car", "shop"]) && !is_of(text, ["car", "sho", "shops"]) && last_ran(text) == "2026-01-02T00:00:00Z"
+    t.last = .None
+    assert last_ran(std.json.encode(t)) == "" && is_of("{}", [])
+}
+
 /// The tests an application's files have now: see `garden.core.look_again`. No result is lost.
 pub fn Book.found_tests(mut b: Book, app: str, found: Vec<garden.core.Test>) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let known = b.known_tests(app)?
