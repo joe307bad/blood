@@ -162,10 +162,10 @@ A running test whose use case isn't in Garden yet opens its run, with its steps 
     Open The Mac App At    shop/sell/till\#results
     Click Mac Tool    Shop Tests Running
     Mac Window Should Say    ${MAC}    running-mac-unknown    Shop Tests    A coupon is taken    Running now, step 3    without=The till opens
-    Show On Mac    This Run
-    Mac Window Should Say    ${MAC}    running-mac-unknown-run    Claude    joes-mac    ${COMMIT}
     # The picture that was taken when the test's window showed.
     Wait Until Keyword Succeeds    20s    1s    Mac Page Has A Picture    After \u201cthe window showed
+    # Another picture may come meanwhile, and moves what is below it.
+    Wait Until Keyword Succeeds    3x    2s    This Run Shows On The Mac
     Look Into The iPhone At    shop/sell/till\#results
     Press On iPhone    Shop Tests Running
     iPhone Should Say    running-iphone-unknown    A coupon is taken    Running now
@@ -241,6 +241,10 @@ Everything stands still within ten seconds of the end of a run, or of its agent
 The Mac Is Between Two Tests
     Click Mac Tool    Shop Tests Running
     Mac Window Should Say    ${MAC}    running-mac-between    Between two tests    A card is taken    1 of 2 done
+
+This Run Shows On The Mac
+    Show On Mac    This Run
+    Mac Window Should Say    ${MAC}    running-mac-unknown-run    Claude    joes-mac    ${COMMIT}
 
 Mac Page Has A Picture
     [Arguments]    ${says}
