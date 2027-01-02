@@ -1,6 +1,5 @@
 namespace garden.records
 
-
 /// The team this device has joined, when it last heard from the hub, and what went wrong since.
 @derive(Eq, Show)
 pub struct Joined { pub team: garden.core.Team, pub synced: str, pub trouble: str }
@@ -197,17 +196,33 @@ pub fn Book.waiting_rows(mut b: Book) -> Vec<(str, str)> needs { std.sys.Fs, std
     out
 }
 
-/// One change in a transaction. With a `table`, the row is queued for the team too.
+/// From here until `end_together` every change is part of one transaction: all of it is kept, or nothing. Each change by
+/// itself takes as long as all of them do, and the others stand in line meanwhile. Gives the turn, for the caller to release.
+fn Book.begin_together(mut b: Book) -> std.sys.Fs.Lock needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let held = take_turn(b.at)?
+    b.begin() catch { e => { held.release(); fail e } }
+    b.together = true
+    held
+}
+fn Book.undo_together(mut b: Book) needs { std.sys.Fs } { b.together = false; let _ = try { let _ = b.db.exec("ROLLBACK")?; true } catch { _ => false } }
+fn Book.end_together(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let from = std.sys.Clock.now()
+    loop { let _ = b.db.exec("COMMIT") catch { e => { wait(from, from_db(e), IN_TURN) catch { x => { b.undo_together(); fail x } }; continue } }; break }
+    b.together = false
+}
+
+/// One change in a transaction, or part of the one that is going on. With a `table`, the row is queued for the team too.
 fn Book.change(mut b: Book, sql: str, row: Vec<bsqlite.OwnedVal>, table: str, id: str, gone: bool) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    // Part of something larger: see `Book.keep`.
-    if b.whole { return b.change_row(sql, row, table, id, gone)? }
+    if b.together { return b.change_row(sql, row, table, id, gone)? }
     let held = take_turn(b.at)?
     defer held.release()
     b.begin()?
     let done = false
     defer { if !done { let _ = try { let _ = b.db.exec("ROLLBACK")?; true } catch { _ => false } } }
     let n = b.change_row(sql, row, table, id, gone)?
-    b.commit()?
+    // Somebody reading holds this up; what was changed is still there to commit.
+    let from = std.sys.Clock.now()
+    loop { let _ = b.db.exec("COMMIT") catch { e => { wait(from, from_db(e), IN_TURN)?; continue } }; break }
     done = true
     n
 }
@@ -217,10 +232,5 @@ fn Book.change_row(mut b: Book, sql: str, row: Vec<bsqlite.OwnedVal>, table: str
         try { if gone { sync.local.removed(mut b.db, table, id)? } else { sync.local.changed(mut b.db, table, id)? } } catch { sync.local.Error { why } => fail Error { why } }
     }
     n.to_u64()
-}
-/// Somebody reading holds this up; what was changed is still there to commit.
-fn Book.commit(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    let from = std.sys.Clock.now()
-    loop { let _ = b.db.exec("COMMIT") catch { e => { wait(from, from_db(e), IN_TURN)?; continue } }; break }
 }
 

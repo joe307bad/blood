@@ -159,11 +159,13 @@ class saves:
         for t in all_:
             t.join()
         took.sort()
-        logger.info(f'{len(took)} saves: half within {took[len(took) // 2]:.2f} s, the slowest {took[-1]:.2f} s', also_console=True)
+        told = f'{len(took)} saves: half within {took[len(took) // 2]:.2f} s, the slowest {took[-1]:.2f} s'
+        logger.info(told, also_console=True)
         assert not wrong, wrong
         there = self._one("SELECT count(*) FROM tickets WHERE id LIKE '%-at-once'")
         assert there == len(self.sessions) * int(each), there
         assert took[-1] <= float(within), took[-5:]
+        return told
 
     def _watchers(self):
         return [p for s in self.sessions for p in s.helpers()]
@@ -236,6 +238,7 @@ class saves:
             file = re.search(r'is kept in (\S+\.json)', said).group(1)
             assert json.load(open(file)) == given
         self.given = given
+        return said.replace(os.path.dirname(self.db), '~/.garden')
 
     @keyword
     def the_same_works_later(self):
