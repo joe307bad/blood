@@ -530,6 +530,16 @@ T
     told "Its branch is checked out in another folder" "$(answer "$out" "Run them"; answer "$out" " && " | tail -1)"
     # Once the main branch has its work, what is checked out there counts.
     git merge -q --no-ff -m merged go; has "$(agent 'start_run {"app":"shop","ticket":"go"}')" "at main, $(git rev-parse --short=7 main)" ;;
+  enough) # For a ticket its own tests are enough, and no command runs everything unless that was asked for.
+    shop; printf 'It ships\n    Log    shipped\n' >> tests/shop.robot; git commit -qam more
+    out=$(agent 'start_run {"app":"shop","ticket":"go"}'); has "$out" "A ticket needs only its own tests"; has "$out" "The full run is for a release"; has "$out" "--argumentfile"; told "A ticket with a test to run" "$(answer "$out" "Run them")"
+    ran PASS ""; out=$(agent 'start_run {"app":"shop","ticket":"go"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'start_run {"app":"shop","ticket":"go"}'); has "$out" "nothing is left to run for it, and it needs no full run"
+    list=$(find "$work/runs" -name tests.txt | sort | tail -1); dry=$(robot --dryrun --output NONE --log NONE --report NONE --argumentfile "$list" tests); has "$dry" "It pays"; hasnt "$dry" "It ships"
+    told "Once they have passed" "$(answer "$(agent 'start_run {"app":"shop","ticket":"go"}')" "Run them")"
+    out=$(agent 'save_scenario {"app":"shop","id":"send","name":"Somebody sends","cases":[{"id":"parcel","name":"It is sent"}]}' 'save_ticket {"id":"new","name":"New","app":"shop","cases":["shop/send/parcel"]}' 'start_run {"app":"shop","ticket":"new"}'); has "$out" "So there is no command"; hasnt "$out" "robot --listener"; told "A ticket whose tests aren't tagged yet" "$(answer "$out")"
+    out=$(agent 'start_run {"app":"shop"}'); has "$out" "No ticket was named, so this is a full run"; told "Without a ticket" "$(answer "$out" "Run them")"
+    # The same is in the directions that each agent gets when it begins.
+    how=$(hello | garden mcp | head -1); for w in "the ticket's own tests" "A full run belongs to a release" "No ticket, pull request or merge waits for it"; do has "$how" "$w"; done ;;
   commit) # A commit nobody has is refused, and an agent hears when a folder isn't what it says it tests.
     shop; out=$(agent 'start_run {"app":"shop","commit":"0123456789012345678901234567890123456789"}'); has "$out" "there is no commit 0123456"; hasnt "$out" "It is your turn"; hasnt "$(garden status)" "tests since"
     told "A commit that isn't there" "$(answer "$out" "Run them")"

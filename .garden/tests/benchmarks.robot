@@ -58,9 +58,11 @@ A full run leaves benchmarks out, and they can run by themselves
     ${said}    ${ran}=    The Shop Is Measured    joes-mac    80
     Should Be Equal    ${ran}    ${{['Somebody pays']}}
     Should Contain    ${said}    leaves out 1
+    Should Contain    ${said}    this is a full run
     # What ran has passed, and nothing was measured.
     The Page Is Shown    mac    benchmark-mac-left-out    Somebody pays    Nothing measured yet
     ${said}    ${ran}=    The Shop Is Measured    joes-mac    80    benchmarks=only
+    Should Not Contain    ${said}    this is a full run
     Should Be Equal    ${ran}    ${{['Paying is quick']}}
     The Page Is Shown    mac    benchmark-mac-alone    Somebody pays    80 ms    The newest, in range
 
