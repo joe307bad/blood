@@ -17,7 +17,7 @@ pub fn left_to_run(t: Ticket, found: Vec<Test>, known: Vec<Test>, runs: Vec<Reco
     let lacking: Vec<str> = []
     for k in u.cases { if a.benchmark(k) is .Some(b) { if b.lacks(a, k, of_case(u, k, mine)) != "" { lacking.push(k.clone()) } } }
     for x in mine {
-        let done = if x.last is .Some(o) { o.passed && same(o.commit, commit) } else { false }
+        let done = if x.last is .Some(o) { o.counts() && same(o.commit, commit) } else { false }
         for k in x.cases() { if among(lacking, k) { done = false } }
         if !done { out.push(x.clone()) }
     }

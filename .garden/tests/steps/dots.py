@@ -71,6 +71,21 @@ class dots:
         return self._tell(FIND % (MAC, SAYS % ('NSButton', gate)) + LABELS, JOINED).split('|')
 
     @keyword
+    def mac_page_has_lines(self, *lines):
+        """Whole lines of text on the page, as the app has them: nothing is read from a picture, which takes a small j for an i."""
+        said = self._tell(FIND % (MAC, '(bool)[v isKindOfClass:(Class)objc_getClass("NSTextField")]') + NEW % 'w'
+                          + 'for (unsigned long i = 0; i < (unsigned long)[theFound count]; i++) { id s = (id)[(id)[theFound objectAtIndex:i] stringValue]; if (s) (void)[w addObject:s]; } ', JOINED).split('|')
+        missing = [l for l in lines if l not in said]
+        assert not missing, 'the page lacks %s: %s' % (missing, said)
+
+    @keyword
+    def mac_page_says(self, words):
+        """Something on the page that VoiceOver calls this, such as a picture."""
+        says = '(bool)[v isKindOfClass:(Class)objc_getClass("NSImageView")]'
+        said = self._tell(FIND % (MAC, says) + LABELS, JOINED)
+        assert words in said, 'no picture says %r: %s' % (words, said)
+
+    @keyword
     def click_mac_dot(self, gate, line):
         """The dot of a gate, on a line counted from 0."""
         self._tell(FIND % (MAC, SAYS % ('NSButton', gate)) + '(void)[(id)[theFound objectAtIndex:%d] performClick:(id)0]; ' % int(line) + WAKE)

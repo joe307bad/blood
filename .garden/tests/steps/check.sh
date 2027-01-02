@@ -19,7 +19,8 @@ call() { echo "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/call\",\"params
 agent() { { hello; n=1; for c in "$@"; do call $n "$c"; n=$((n+1)); done; } | garden mcp; }
 
 # A project with one Robot test of its own, tagged with a use case and a criterion.
-git init -q -b main .; git config user.email test@example.com; git config user.name test
+git init -q -b main .; printf '/*\n!/tests\n!/.garden\n!/quick\n!/new-*\n' > .git/info/exclude # what these tests themselves write here
+git config user.email test@example.com; git config user.name test
 mkdir tests; cat > tests/shop.robot <<'R'
 *** Test Cases ***
 It pays
@@ -27,8 +28,10 @@ It pays
     Log    paid
 R
 git add .; git commit -qm one
-# What Robot would write after running it: passed or not.
-ran() { cat > output.xml <<X
+# What Garden's listener notes of a run at what is checked out now: seen [LONGNAME]
+seen() { printf '{"tests":[{"longname":"%s","ms":20.0,"no_video":"the test opened no window"}],"seen":{"run":"1","branch":"%s","commits":["%s"],"changed":[]}}' "${1:-Tests.Shop.It pays}" "$(git rev-parse --abbrev-ref HEAD)" "$(git rev-parse HEAD)" > garden.json; }
+# What Robot would write after running it, with Garden's listener: passed or not.
+ran() { seen; cat > output.xml <<X
 <?xml version="1.0" encoding="UTF-8"?>
 <robot generator="Robot 7.1" rpa="false" schemaversion="5">
 <suite id="s1" name="Tests" source="$work/tests">
@@ -289,7 +292,7 @@ M
     fi ;;
   evidence) # A run handed in is recorded at its commit, with its pictures, and a failure says why.
     shop; has "$(agent 'start_run {"app":"shop"}')" "It is your turn"
-    ran FAIL "it didn't pay"; out=$(agent 'add_evidence {"app":"shop","output":"output.xml"}' 'show {"path":"shop/buy/pay"}')
+    ran FAIL "it didn't pay"; rm garden.json; out=$(agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'end_run {}' 'show {"path":"shop/buy/pay"}')
     has "$out" "1 failed; 1 screenshots"; has "$out" "FAILED at $(git rev-parse --short=7 HEAD)"; has "$out" "it didn't pay"; has "$out" "without Garden's listener"
     ran PASS ""; has "$(agent 'add_evidence {"app":"shop","output":"output.xml"}')" "1 passed, 0 failed"
     # A test that was skipped didn't fail: it is said, and what was known of it stays.
@@ -300,7 +303,7 @@ M
     out=$(agent 'check_gates {"ticket":"go"}'); has "$out" "passed: AC written"; has "$out" "passed: Scenario written"; has "$out" "passed: Scenario passed"; has "$out" "not passed: Screenshots in the PR (shots), no pull request yet"
     echo more >> tests/shop.robot; git commit -qam two
     out=$(agent 'check_gates {"ticket":"go"}'); has "$out" "not passed: Scenario passed"; has "$out" "not $(git rev-parse --short=7 HEAD)"
-    has "$(agent 'add_evidence {"app":"shop","ticket":"go","output":"output.xml"}' 'check_gates {"ticket":"go"}')" "passed: Scenario passed"
+    seen; has "$(agent 'add_evidence {"app":"shop","ticket":"go","output":"output.xml"}' 'check_gates {"ticket":"go"}')" "passed: Scenario passed"
     # The PR shows the screenshots: its address, and a link to them, are handed in. GitHub can't be
     # asked about example.org, so the commit last checked stands.
     out=$(agent 'save_ticket {"id":"go","pr":"https://example.org/pull/1"}' 'check_gates {"ticket":"go"}'); has "$out" "not passed: Screenshots in the PR (shots), no link to the screenshots"
@@ -317,6 +320,7 @@ M
       { echo "<robot><suite name=\"Shop\" source=\"$PWD/tests/shop.robot\">"
         for x in "It pays|pay|$3" ${4:+"It refunds|refund|$4"}; do echo "<test name=\"${x%%|*}\"><kw name=\"Log\"><msg level=\"INFO\" html=\"true\">&lt;img src=\"shot.png\"&gt;</msg><status status=\"PASS\"/></kw><tag>case:shop/buy/$(echo "$x" | cut -d'|' -f2)</tag><status status=\"${x##*|}\">no money</status></test>"; done
         echo "</suite></robot>"; } > output.xml
+      echo "{\"tests\":[{\"longname\":\"Shop.It pays\",\"ms\":0.0},{\"longname\":\"Shop.It refunds\",\"ms\":0.0}],\"seen\":{\"commits\":[\"$(git rev-parse HEAD)\"]}}" > garden.json
       agent 'start_run {"app":"shop"}' "add_evidence {\"app\":\"shop\",\"ticket\":\"$2\",\"output\":\"output.xml\"}" 'end_run {"app":"shop"}'; }
     # check FOLDER TICKET: asked from that folder. The app and every other way to ask must say the same.
     check() { out=$(cd "$work/$1"; agent "check_gates {\"ticket\":\"$2\"}"); }
@@ -351,7 +355,7 @@ M
     # even when a run was handed in from there and old runs were cleared.
     cd "$work/other"; mkdir tests; printf '*** Test Cases ***\nOther\n    Log    x\n' > tests/other.robot
     has "$(agent 'start_run {"app":"shop"}')" "It is your turn"
-    sed -e 's/It pays/Other/' -e "s#$work/tests/shop.robot#$work/other/tests/other.robot#" "$home/output.xml" > output.xml; printf 'other' > shot.png
+    sed -e 's/It pays/Other/' -e "s#$work/tests/shop.robot#$work/other/tests/other.robot#" "$home/output.xml" > output.xml; printf 'other' > shot.png; seen Tests.Shop.Other
     has "$(agent 'add_evidence {"app":"shop","output":"output.xml"}')" "1 passed"
     cd "$home"; has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"
     has "$(garden show shop/buy/pay)" "passed at"; for f in $files; do [ -f "$work/files/$f" ] || fail "picture $f was thrown away"; done
@@ -452,7 +456,7 @@ M
     told "It passes on main, which doesn't have the ticket's work" "$(garden ticket go | grep passed:)"
     git merge -q --no-ff -m merged go; at=$(git rev-parse --short=7 HEAD)
     out=$(agent 'check_gates {"ticket":"go"}'); hasnt "$out" "go): 4 of 4"; has "$out" "not passed: Scenario passed"
-    out=$(agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'check_gates {"ticket":"go"}'); has "$out" "passed at $at"; has "$(garden tickets)" "go): 4 of 4 gates"
+    seen; out=$(agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'check_gates {"ticket":"go"}'); has "$out" "passed at $at"; has "$(garden tickets)" "go): 4 of 4 gates"
     told "It passes on main at $at, which has $head" "$(garden ticket go | grep passed:)"
     # A failure on main after that isn't the pull request's: a pass at a commit that has it still counts.
     git commit -q --allow-empty -m later; ran FAIL "broken later"; agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'check_gates {"ticket":"go"}' >/dev/null; has "$(garden tickets)" "go): 4 of 4 gates" ;;

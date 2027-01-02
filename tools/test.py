@@ -65,7 +65,7 @@ GROUPS = [
 # keeps several processors busy while it starts.
 IPHONES = 4
 PHONES, MACHINES = threading.Semaphore(IPHONES), threading.Semaphore(2)
-PHONE_TESTS = r'^(apps|editor|iphone|team|attachments|where|working|posts|benchmarks|releases)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches|^site .*phone'
+PHONE_TESTS = r'^(apps|editor|iphone|minutes|team|attachments|where|working|posts|benchmarks|releases)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches|^site .*phone'
 # Those that need Garden for Linux.
 LINUX_TESTS = r'^(server|systems) |deployed again'
 NEEDS = [(PHONES, PHONE_TESTS),
@@ -181,7 +181,8 @@ class Told:
     first has begun. Each group's own listener says the rest. Nothing of the run depends on it."""
     def __init__(self, planned, folder):
         self.turn, self.file, self.done = os.environ.get('GARDEN_TURN'), os.path.join(folder, 'told.json'), threading.Event()
-        self.run = {'id': 'plan-%d' % os.getpid(), 'pid': os.getpid(), 'running': True}
+        # It tests nothing itself, so a ticket's run never waits for it: see `Turn.aside` in garden/core/queue.blood.
+        self.run = {'id': 'plan-%d' % os.getpid(), 'pid': os.getpid(), 'running': True, 'aside': True}
         # A Garden from before a turn held several runs would take each word of this for all there is.
         if self.turn and not self.knows():
             self.turn = None
