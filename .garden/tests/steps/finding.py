@@ -145,10 +145,16 @@ class OnIPhone:
             assert self.rows._ask('type', c) == 'typed'
 
     def presses(self, name):
-        b = until(name, lambda: next((o for o in self.rows._all() if o.kind == 'button' and re.match(('' if name.endswith(',') else '(Tickets: )?') + re.escape(name), o.text) and o.w > 20), None))
-        b = self.rows.into_sight(b)
-        said = self.rows._ask('press', *b.middle)
-        assert said.split(',')[0] == b.text.split(',')[0], 'a finger on %r presses %r' % (b.text, said)
+        find = lambda: next((o for o in self.rows._all() if o.kind == 'button' and re.match(('' if name.endswith(',') else '(Tickets: )?') + re.escape(name), o.text) and o.w > 20), None)
+        for left in (2, 1, 0):
+            b = self.rows.into_sight(until(name, find))
+            said = self.rows._ask('press', *b.middle)
+            if said != 'nothing' or not left:
+                break
+            # The line can still have been on its way to where somebody types. A person looks for it again.
+            logger.warn('%r was at %s, and is at %s' % (b.text, b.middle, (find() or b).middle))
+            time.sleep(0.5)
+        assert said.split(',')[0] == b.text.split(',')[0], 'a finger on %r at %s presses %r' % (b.text, b.middle, said)
 
     def opens(self, name):
         self.presses(name)
@@ -164,7 +170,7 @@ class OnIPhone:
         until('the way back', lambda: self.rows._ask('back') == 'back')
 
     def news(self):
-        self.presses('Refresh')
+        until('Refresh in the bar', lambda: self.rows._ask('bar', 'Refresh') == 'pressed')
 
     def picture(self, path):
         subprocess.run(['xcrun', 'simctl', 'io', self.screen.phone, 'screenshot', path], check=True, capture_output=True)
@@ -316,7 +322,7 @@ class finding:
 
     @keyword
     def each_letter_shows_within(self, ms, text):
-        """From each key to the page that is drawn for it. The slowest but one counts: one may meet something else."""
+        """From each key to the page that is drawn for it. The first counts, and the slowest but one: one may meet something else."""
         if isinstance(self.d, OnIPhone):
             took = []
             for c in text:
@@ -324,7 +330,7 @@ class finding:
                 took.append(until('the page after %r' % c, lambda: max(0, float(self.d.rows._ask('took')))))
                 time.sleep(0.1)
             logger.info('milliseconds: %s' % ', '.join('%.0f' % t for t in took), also_console=True)
-            assert sorted(took)[-2] <= float(ms), 'a letter took %.0f ms: %s' % (sorted(took)[-2], took)
+            self._quick(took, ms)
             return
         from_ = len(self.d.said())
         for c in text:
@@ -343,4 +349,8 @@ class finding:
                 key = None
         logger.info('milliseconds: %s' % ', '.join('%.0f' % t for t in took), also_console=True)
         assert len(took) == len(text), '%d of %d letters were measured' % (len(took), len(text))
+        self._quick(took, ms)
+
+    def _quick(self, took, ms):
+        assert took[0] <= float(ms), 'the first letter took %.0f ms: %s' % (took[0], took)
         assert sorted(took)[-2] <= float(ms), 'a letter took %.0f ms: %s' % (sorted(took)[-2], took)

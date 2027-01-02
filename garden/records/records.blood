@@ -5,7 +5,10 @@ namespace garden.records
 @derive(Eq, Show)
 pub struct Error { pub why: str }
 
-pub linear struct Book { pub db: bsqlite.Database }
+/// `at` is where its file is. `aside`: it lets those who save go first, which is for whoever only reads. Who reads in order
+/// to save doesn't: a save reads several times, and would be overtaken each time. `together`: what is changed now is one
+/// transaction, see `Book.begin_together`.
+pub linear struct Book { pub db: bsqlite.Database, at: str, aside: bool, together: bool = false }
 
 /// What a team shares. Each row holds one thing as JSON, and the time it last changed. The hub's
 /// Postgres has the same tables, with a `team` column besides.
@@ -32,25 +35,75 @@ fn from_sync(e: sync.local.Error) -> Error { Error { why: e.why.clone() } }
 fn from_db(e: bsqlite.Error) -> Error { Error { why: "$e" } }
 
 /// Another agent, the app or a sync may be writing. Each write is short, so wait for it.
-const PATIENCE_NS: u64 = 10_000_000_000
+const PATIENCE_NS: u64 = 20_000_000_000
 
-fn wait(from: u64, e: Error) needs { std.sys.Clock } fails { Error } {
-    if e.why != "Error.Busy" || std.sys.Clock.now() - from > PATIENCE_NS { fail e.clone() }
-    // Uneven waits, so that two that collided don't collide again.
-    std.sys.Clock.sleep(std.time.millis(5 + (std.sys.Clock.now() / 1000 % 40).to_i64()))
+/// How long somebody who only reads lets those who are saving go first.
+const LETS_PASS_NS: i64 = 2_000_000_000
+
+/// SQLite lets nobody write while anybody reads, and has no queue: with many who read all the time, a save may never find a
+/// moment. So whoever writes holds this turn until they are done, and whoever reads stops at it before they begin. The
+/// ones that read already finish. An older Garden doesn't know of it, and is waited for as before.
+fn turn_at(path: str) -> str { "$path.turn" }
+/// The turn is given back also if this process is killed.
+fn take_turn(path: str) -> std.sys.Fs.Lock needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    stand_in_line(turn_at(path), PATIENCE_NS) catch { e => fail if e.kind == .TimedOut { busy() } else { Error { why: "$e" } } }
+}
+/// Waits for a lock. Who has waited longest looks most often, so that hardly anybody is overtaken. `lock_path_within`
+/// looks less and less often: on a busy computer one of ten could be overtaken again and again.
+pub fn stand_in_line(path: str, patience: u64) -> std.sys.Fs.Lock needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let from = std.sys.Clock.now()
+    loop {
+        break std.sys.Fs.lock_path_within(path, std.time.Duration { ns: 0 }) catch { e => {
+            let waited = std.sys.Clock.now() - from
+            if e.kind != .TimedOut || waited > patience { fail e }
+            std.sys.Clock.sleep(std.time.millis(looks_after(waited / 1_000_000)))
+            continue
+        } }
+    }
+}
+/// After how many milliseconds somebody who has waited this many looks again.
+fn looks_after(waited: u64) -> i64 { if waited < 100 { 16 } else if waited < 300 { 8 } else if waited < 700 { 4 } else { 2 } }
+
+fn let_pass(path: str) needs { std.sys.Fs, std.sys.Clock } {
+    // Without one, or in a folder that can only be read, there is nobody to wait for.
+    let held = std.sys.Fs.lock_path_within(turn_at(path), std.time.Duration { ns: LETS_PASS_NS }, .Shared) catch { _ => return }
+    held.release()
 }
 
-pub fn Book.open(path: str) -> Book needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    let from = std.sys.Clock.now()
-    let b = loop { break open_once(path) catch { e => { wait(from, e)?; continue } } }
+/// What SQLite says when somebody else has the file.
+const BUSY: str = "Error.Busy"
+/// How a save that never got its turn is told from one that can't be done: whoever asked can ask again.
+pub const IN_USE: str = "Garden's data on this computer was in use all the time"
+fn busy() -> Error { Error { why: "$IN_USE for ${PATIENCE_NS / 1_000_000_000} seconds" } }
+
+const IN_TURN: u64 = 9
+/// Whoever has the turn holds up all who stand in line, so they look again sooner: `most` is the longest wait in milliseconds.
+fn wait(from: u64, e: Error, most: u64 = 45) needs { std.sys.Clock } fails { Error } {
+    if e.why != BUSY { fail e.clone() }
+    if std.sys.Clock.now() - from > PATIENCE_NS { fail busy() }
+    // Uneven waits, so that two that collided don't collide again.
+    std.sys.Clock.sleep(std.time.millis((most / 9 + std.sys.Clock.now() / 1000 % (most - most / 9)).to_i64()))
+}
+
+pub fn Book.open(path: str, aside: bool = true) -> Book needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    if aside { let_pass(path) }
+    let b = open_once(path, aside) catch { e => if e.why == BUSY { open_in_turn(path, aside)? } else { fail e } }
     b.carry_over() catch { e => { b.close(); fail e } }
     b
 }
+/// Each try reads the file, so many who try again and again keep each other out. In turn, one tries at a time.
+fn open_in_turn(path: str, aside: bool) -> Book needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let held = take_turn(path)?
+    defer held.release()
+    let from = std.sys.Clock.now()
+    loop { break open_once(path, aside) catch { e => { wait(from, e, IN_TURN)?; continue } } }
+}
 /// Opens it only to be read, for what shows it. Nothing is set up, so this is quicker, and nobody who is
 /// writing has to finish first. Fails on one that `open` hasn't set up yet.
-pub fn Book.open_to_read(path: str) -> Book needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+pub fn Book.open_to_read(path: str, aside: bool = true) -> Book needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    if aside { let_pass(path) }
     let from = std.sys.Clock.now()
-    let b = Book { db: loop { break bsqlite.Database.open(path) catch { e => { wait(from, from_db(e))?; continue } } } }
+    let b = Book { db: loop { break bsqlite.Database.open(path) catch { e => { wait(from, from_db(e))?; continue } } }, at: path.clone(), aside }
     let old = b.has_table("catalogues") catch { e => { b.close(); fail e } }
     if old { b.close(); fail Error { why: "an older Garden wrote it" } }
     b
@@ -58,21 +111,32 @@ pub fn Book.open_to_read(path: str) -> Book needs { std.sys.Fs, std.sys.Clock } 
 fn Book.begin(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let from = std.sys.Clock.now()
     loop {
-        let _ = b.db.exec("BEGIN IMMEDIATE") catch { e => { wait(from, from_db(e))?; continue } }
+        let _ = b.db.exec("BEGIN IMMEDIATE") catch { e => { wait(from, from_db(e), IN_TURN)?; continue } }
         return
     }
 }
 
-fn open_once(path: str) -> Book needs { std.sys.Fs } fails { Error } {
+/// Whether everything that opening it sets up is there: one question, in place of a statement for each. These are the tables
+/// above, and Sync's with its index.
+const ALL_OF_IT: str = "'apps', 'tickets', 'tests', 'recordings', 'turns', 'machines', 'logins', 'deleted', 'place', 'moving', 'device', 'trusted', 'team', 'login', 'ps_buckets', 'ps_oplog', 'ps_oplog_row', 'ps_changed', 'ps_crud', 'ps_meta'"
+const HOW_MANY: i64 = 20
+fn is_set_up(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } fails { Error } {
+    let r = db.query("SELECT count(*) FROM sqlite_master WHERE name IN ($ALL_OF_IT)") catch { e => fail from_db(e) }
+    if r.len() > 0 { if r.cell(0, 0) is .Some(.Int(n)) { return n == HOW_MANY } }
+    false
+}
+fn open_once(path: str, aside: bool) -> Book needs { std.sys.Fs } fails { Error } {
     let db = bsqlite.Database.open_rw(path) catch { e => fail from_db(e) }
+    let ready = is_set_up(mut db) catch { e => { bsqlite.Database.close(move db); fail e } }
+    if ready { return Book { db, at: path.clone(), aside } }
     for i in 0..OURS.len() {
         let _ = db.exec("CREATE TABLE IF NOT EXISTS ${OURS[i]} (id TEXT PRIMARY KEY, at TEXT NOT NULL, ${COLUMN[i]} TEXT NOT NULL)") catch { e => { bsqlite.Database.close(move db); fail from_db(e) } }
     }
     for t in LOCAL { let _ = db.exec(t) catch { e => { bsqlite.Database.close(move db); fail from_db(e) } } }
     sync.local.setup(mut db) catch { e => { bsqlite.Database.close(move db); fail from_sync(e) } }
-    Book { db }
+    Book { db, at: path.clone(), aside }
 }
-pub fn Book.close(move b: Book) needs { std.sys.Fs } { let Book { db } = b; bsqlite.Database.close(move db) }
+pub fn Book.close(move b: Book) needs { std.sys.Fs } { let Book { db, at: _, aside: _, together: _ } = b; bsqlite.Database.close(move db) }
 
 fn now() -> str needs { std.sys.Clock } { std.time.format_rfc3339(std.sys.Clock.wall()) }
 
@@ -93,8 +157,16 @@ fn Book.text_of(mut b: Book, sql: str, row: Vec<bsqlite.OwnedVal>) -> str needs 
     if r.len() > 0 { if r.cell(0, 0) is .Some(.Text(t)) { return std.text.from_utf8_lossy(t) } }
     ""
 }
+/// Says in a few words what the tables hold that gates are worked out from. It is another text after every change: a row
+/// that is written gets another number, another time or another length.
+pub fn Book.gates_from(mut b: Book) -> str needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: str = ""
+    for t in ["apps", "tickets", "tests", "recordings", "machines"] { out = "$out${b.text_of("SELECT count(*) || ' ' || coalesce(max(rowid), 0) || ' ' || coalesce(sum(rowid), 0) || ' ' || coalesce(max(at), '') || ' ' || coalesce(sum(unixepoch(at)), 0) || ' ' || coalesce(sum(length(${COLUMN[index(t)]})), 0) FROM $t", [])?}\n" }
+    out
+}
 /// Every row of a table, as text, in the order asked for.
 fn Book.texts(mut b: Book, table: str, order: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    if b.aside && !b.together { let_pass(b.at) }
     let from = std.sys.Clock.now()
     let rows = loop { break b.db.query("SELECT ${COLUMN[index(table)]} FROM $table ORDER BY $order") catch { e => { wait(from, from_db(e))?; continue } } }
     let out: Vec<str> = []
@@ -198,11 +270,38 @@ fn Book.keep_marks(mut b: Book, before: garden.core.Board, after: garden.core.Bo
     for t in before.tickets { if t.required.len() > 0 { let still = false; for x in after.tickets { if x.id == t.id { still = true } }; if !still { b.gone("recordings", "required-${t.id}")? } } }
 }
 
+/// The one with this id, which mostly is where it was.
+fn alike<T: std.Clone>(all: Vec<T>, i: u64, id: str, name: T -> str) -> Option<T> {
+    if i < all.len() && name(all[i]) == id { return .Some(all[i].clone()) }
+    for x in all { if name(x) == id { return .Some(x.clone()) } }
+    .None
+}
+
 /// Writes what changed between `before` and `after`, and takes away what is gone.
 pub fn Book.keep(mut b: Book, before: garden.core.Board, after: garden.core.Board) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    for a in after.apps { b.put("apps", a.id, std.json.encode(a))? }
-    for t in after.tickets { b.put("tickets", t.id, std.json.encode(t))? }
-    for a in after.attachments { b.put("tickets", a.id(), std.json.encode(a))? }
+    let held = b.begin_together()?
+    defer held.release()
+    b.keep_changes(before, after) catch { e => { b.undo_together(); fail e } }
+    b.end_together()?
+}
+fn Book.keep_changes(mut b: Book, before: garden.core.Board, after: garden.core.Board) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    // Only these. Another version of Garden writes the same things a little differently: compared with what is in the file,
+    // everything would be another, and each save would write it all anew and send it, and so would the other version's.
+    for i in 0..after.apps.len() {
+        let x = after.apps[i].clone()
+        if alike(before.apps, i, x.id, |y: garden.core.App| -> str { y.id.clone() }) is .Some(y) { if y == x { continue } }
+        b.put("apps", x.id, std.json.encode(x))?
+    }
+    for i in 0..after.tickets.len() {
+        let x = after.tickets[i].clone()
+        if alike(before.tickets, i, x.id, |y: garden.core.Ticket| -> str { y.id.clone() }) is .Some(y) { if y == x { continue } }
+        b.put("tickets", x.id, std.json.encode(x))?
+    }
+    for i in 0..after.attachments.len() {
+        let x = after.attachments[i].clone()
+        if alike(before.attachments, i, x.id(), |y: garden.core.Attachment| -> str { y.id() }) is .Some(y) { if y == x { continue } }
+        b.put("tickets", x.id(), std.json.encode(x))?
+    }
     b.keep_marks(before, after)?
     b.rename_releases(after)?
     for a in before.attachments { let still = false; for x in after.attachments { if x.id() == a.id() { still = true } }; if !still { b.gone("tickets", a.id())? } }
@@ -264,7 +363,18 @@ test "a test's application and when it last ran are told from its text as from t
 pub fn Book.found_tests(mut b: Book, app: str, found: Vec<garden.core.Test>) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let known = b.known_tests(app)?
     let all = garden.core.look_again(app, known, found) catch { e => fail Error { why: e.why.clone() } }
-    for t in all { b.put("tests", t.id, std.json.encode(t))? }
+    // Only what is another now, as in `keep`.
+    let news: Vec<garden.core.Test> = []
+    for i in 0..all.len() {
+        let x = all[i].clone()
+        if alike(known, i, x.id, |y: garden.core.Test| -> str { y.id.clone() }) is .Some(y) { if y == x { continue } }
+        news.push(x)
+    }
+    if news.is_empty() { return found.len() }
+    let held = b.begin_together()?
+    defer held.release()
+    for x in news { b.put("tests", x.id, std.json.encode(x)) catch { e => { b.undo_together(); fail e } } }
+    b.end_together()?
     found.len()
 }
 /// How one test went, in place of how it went before.
@@ -395,4 +505,108 @@ test "an old catalogue is carried over, tickets and all" {
     assert g.apps[0].scenarios[0].cases[0].name == "K"
     assert g.tickets[0].app == "plasma" && g.tickets[0].plan.criteria[1].id == "AC-2"
     g.check()?
+}
+
+test "who waits for a lock gets it once it is free, looks more often the longer it takes, and gives up in the end" {
+    provide { std.sys.Host } {
+        let path = "/tmp/garden-line-${std.sys.Clock.wall().ns}"
+        let held = stand_in_line(path, 0)?
+        let from = std.sys.Clock.now()
+        let second = try { let x = stand_in_line(path, 150_000_000)?; x.release(); true } catch { _ => false }
+        let took = std.sys.Clock.now() - from
+        held.release()
+        assert !second && took >= 150_000_000 && took < 5_000_000_000
+        let after = stand_in_line(path, 0)?
+        after.release()
+        assert looks_after(0) > looks_after(150) && looks_after(150) > looks_after(400) && looks_after(400) > looks_after(5000) && looks_after(5000) > 0
+    }
+}
+
+test "a save goes before the reads that come after it, and an open book that nobody reads from holds nobody up" {
+    provide { std.sys.Host } {
+        let path = "/tmp/garden-turns-${std.sys.Clock.wall().ns}.db"
+        defer { for f in [path.clone(), "$path-journal", "$path-wal"] { std.sys.Fs.remove(f) ?? () } }
+        let one = Book.open(path)?
+        defer one.close()
+        // Others have it open, and have read from it.
+        let other = Book.open_to_read(path)?
+        defer other.close()
+        assert other.board()?.tickets.is_empty()
+        let second = Book.open(path)?
+        defer second.close()
+        let from = std.sys.Clock.now()
+        let _ = one.seen(garden.core.Machine { name: "till" })?
+        assert std.sys.Clock.now() - from < 1_000_000_000 && other.machines()?.len() == 1 && second.machines()?.len() == 1
+        // While somebody has the turn, whoever comes to read lets them go first, but not for ever: an older Garden or a
+        // process that hangs must not keep everybody from reading.
+        let held = take_turn(path)?
+        let began = std.sys.Clock.now()
+        let seen = try { other.machines()?.len() } catch { _ => 0u64 }
+        let took = std.sys.Clock.now() - began
+        held.release()
+        assert seen == 1 && took >= LETS_PASS_NS.to_u64() && took < LETS_PASS_NS.to_u64() * 3
+        let after = std.sys.Clock.now()
+        let _ = other.machines()?
+        assert std.sys.Clock.now() - after < 1_000_000_000
+    }
+}
+
+test "a save writes only what it changed, though another version of Garden wrote the rest in other words" {
+    provide { std.sys.Host } {
+        let path = "/tmp/garden-words-${std.sys.Clock.wall().ns}.db"
+        defer { for f in [path.clone(), "$path-journal", "$path-wal"] { std.sys.Fs.remove(f) ?? () } }
+        let b = Book.open(path)?
+        defer b.close()
+        let g = garden.core.Board {}.save_app(garden.core.AppChange { id: "shop", name: .Some("Shop") })?
+        for i in 1..4 { g = g.save_ticket(garden.core.TicketChange { id: "ticket-$i", name: .Some("Ticket $i"), app: .Some("shop") }, .None)? }
+        b.keep(garden.core.Board {}, g)?
+        // The same ticket as another version writes it.
+        let other = "{\"name\":\"Ticket 1\",\"id\":\"ticket-1\",\"app\":\"shop\"}"
+        let _ = b.change("UPDATE tickets SET ticket = ? WHERE id = 'ticket-1'", [bsqlite.OwnedVal.text(other)], "", "", false)?
+        let was = b.board()?
+        let now = was.save_ticket(garden.core.TicketChange { id: "ticket-2", goal: .Some("Sell more") }, .None)?
+        b.keep(was, now)?
+        assert b.text_of("SELECT ticket FROM tickets WHERE id = 'ticket-1'", [])? == other
+        assert b.text_of("SELECT ticket FROM tickets WHERE id = 'ticket-2'", [])?.contains("Sell more")
+        // All are there as they were saved; the one saved last is read last.
+        let read = b.board()?
+        assert read.tickets.len() == 3 && read.apps == now.apps
+        for t in now.tickets { assert read.tickets[read.ticket(t.id) ?? fail Error { why: "no ${t.id}" }] == t }
+    }
+}
+
+test "a save of several things is kept whole or not at all, and the next one works" {
+    provide { std.sys.Host } {
+        let path = "/tmp/garden-together-${std.sys.Clock.wall().ns}.db"
+        defer { for f in [path.clone(), "$path-journal", "$path-wal"] { std.sys.Fs.remove(f) ?? () } }
+        let b = Book.open(path)?
+        defer b.close()
+        let g = garden.core.Board {}.save_app(garden.core.AppChange { id: "shop", name: .Some("Shop") })?
+        for i in 1..30 { g = g.save_ticket(garden.core.TicketChange { id: "ticket-$i", name: .Some("Ticket $i"), app: .Some("shop") }, .None)? }
+        let held = b.begin_together()?
+        b.keep_changes(garden.core.Board {}, g) catch { e => { held.release(); fail e } }
+        b.undo_together()
+        held.release()
+        assert b.board()? == garden.core.Board {}
+        b.keep(garden.core.Board {}, g)?
+        let other = Book.open_to_read(path)?
+        defer other.close()
+        assert b.board()? == g && other.board()? == g
+    }
+}
+
+test "what says that a database is set up knows everything that is, and one from an older Garden gets what it lacks" {
+    provide { std.sys.Host } {
+        let path = "/tmp/garden-set-up-${std.sys.Clock.wall().ns}.db"
+        defer { for f in [path.clone(), "$path-journal", "$path-wal"] { std.sys.Fs.remove(f) ?? () } }
+        let b = Book.open(path)?
+        defer b.close()
+        // A new table, here or in Sync, has to be in the list too, or nobody who has a database already would get it.
+        assert b.text_of("SELECT group_concat(name) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT IN ($ALL_OF_IT)", [])? == ""
+        assert b.text_of("SELECT 'n' || count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'", [])? == "n$HOW_MANY"
+        let _ = b.change("DROP TABLE ps_meta", [], "", "", false)?
+        let c = Book.open(path)?
+        defer c.close()
+        assert c.has_table("ps_meta")? && c.board()? == garden.core.Board {}
+    }
 }

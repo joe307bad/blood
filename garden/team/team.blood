@@ -45,6 +45,7 @@ pub fn needs_login(trouble: str) -> bool { trouble.contains("sign in again") }
 /// agreed to lose what `lost` names. Only files that Garden made, for the folder may hold others.
 pub fn wipe(db: str) needs { std.sys.Fs, std.sys.Clock } {
     std.sys.Fs.remove(view_file(db)) ?? ()
+    std.sys.Fs.remove(gates_file(db)) ?? ()
     std.sys.Fs.remove("$db.plans.json") ?? ()
     forget_drafts(db)
     forget_agreed(db)
@@ -161,6 +162,28 @@ pub fn read(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } f
     model(mut b, path)?
 }
 
+/// Where a device keeps how every ticket stood, with what the database held then.
+fn gates_file(db: str) -> str { "$db.gates.json" }
+
+/// For an app that keeps nothing in memory between two letters that somebody types: the gates are worked out when Track is
+/// drawn, and kept beside the database for as long as that is the same. With many tickets this is most of what a page costs.
+/// `app` says which build asks: another one may have other rules.
+pub fn read_again(path: str, app: str = "") -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    try {
+        let b = garden.records.Book.open_to_read(path)?
+        defer b.close()
+        // Before the rest is read: what comes in between is then worked out again the next time, and never missed.
+        let of = "$app\n${b.gates_from()?}"
+        let m = model(mut b, path)?
+        let kept = try { std.json.decode<garden.app.Judged>(std.sys.Fs.read_text(gates_file(path))?)? } catch { _ => m.judged("") }
+        if m.knows(kept, of) { return m }
+        m.judge()
+        std.sys.write_text(gates_file(path), std.json.encode(m.judged(of))) ?? ()
+        return m
+    } catch { _ => () }
+    read(path)?
+}
+
 /// For the page of ticket number `n`, and no other.
 pub fn read_ticket(path: str, n: u64) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
     try {
@@ -230,7 +253,7 @@ fn read_waits(path: str) -> bool needs { std.sys.Fs } { for d in drafts(path) { 
 /// replaced is saved instead. The team isn't told yet: that is the next look's.
 pub fn save(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
     try {
-        let b = garden.records.Book.open(path)?
+        let b = garden.records.Book.open(path, false)?
         defer b.close()
         if kind == garden.app.TAKE_OTHER { let (id, plan) = garden.app.edited(what); take_other(mut b, path, id, plan)?; return Done { changed: true, reached: true } }
         let held = std.sys.Fs.lock_path_within(look_lock(path), std.time.seconds(60)) catch { _ => return Done { changed: false, reached: true, why: "another look at the server takes long, so the text is saved at the next" } }
@@ -274,7 +297,7 @@ pub fn act(path: str, kind: u32, what: str, about: Named = Named {}) -> Done nee
 }
 fn act_now(path: str, kind: u32, what: str, about: Named) -> Done needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
     try {
-        let b = garden.records.Book.open(path)?
+        let b = garden.records.Book.open(path, false)?
         defer b.close()
         do_it(mut b, path, kind, what, about)?
     } catch { garden.core.Invalid { at, why } => Done { changed: false, reached: true, why: "$at $why" }, garden.records.Error { why } => Done { changed: false, reached: true, why } }
@@ -329,7 +352,7 @@ fn change_release(mut b: garden.records.Book, g: garden.core.Board, verb: str, a
 /// Marks a use case as a benchmark, changes its range, or what a ticket can't do without. `what` is from `garden.app.Model.marks`.
 fn change_marks(mut b: garden.records.Book, path: str, what: str) -> Done needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
     // As an agent that changes something does, so that neither writes over the other.
-    let held = std.sys.Fs.lock_path_within("$path.lock", std.time.seconds(5)) catch { _ => fail garden.records.Error { why: "an agent is changing something here right now; try again" } }
+    let held = garden.records.stand_in_line("$path.lock", 5_000_000_000) catch { _ => fail garden.records.Error { why: "an agent is changing something here right now; try again" } }
     defer held.release()
     let p = what.split("\n")
     if p.len() < 4 { fail garden.core.Invalid { at: "it", why: "has changed since: look at the page again" } }
@@ -534,6 +557,12 @@ fn says(path: str, want: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let (ahead, now) = (read_judged(path) catch { _ => return false }, read(path) catch { _ => return false })
     ahead.now = now.now.clone()
     let page = garden.app.draw(ahead)
+    // And as an iPhone has it while somebody types: worked out the first time, and the same as it was kept at the next.
+    for _ in 0..2 {
+        let kept = read_again(path, "this one") catch { _ => return false }
+        kept.now = now.now.clone()
+        if garden.app.draw(kept) != page { return false }
+    }
     page == garden.app.draw(now) && page.subtitle == want
 }
 
@@ -555,6 +584,13 @@ test "gates that were worked out ahead are those of what is in the database now,
             assert says(path, "0 of 2 tickets all green")
             assert act(path, garden.app.SAVE, "one\n- It goes").changed
             assert says(path, "0 of 2 tickets all green")
+            // Kept for the build that worked them out, and for no other.
+            let kept = std.sys.Fs.read_text(gates_file(path))?
+            assert kept.contains("AC written")
+            let _ = read_again(path, "this one")?
+            assert std.sys.Fs.read_text(gates_file(path))? == kept
+            let _ = read_again(path, "the next one")?
+            assert std.sys.Fs.read_text(gates_file(path))? != kept
             // A result arrives, then a newer one that failed, then a run of its own that passed.
             let t = garden.core.Test { id: "car-1", app: "car", name: "It goes far", file: "a.robot", tags: ["case:car/go/far"], last: .Some(garden.core.Outcome { passed: true, commit: "aaaaaaa", at: "2026-01-01T00:00:00Z" }) }
             b.outcome(t)?
