@@ -132,6 +132,12 @@ class origins:
         self.run, self.sessions = None, []
 
     @keyword
+    def no_dot_turns_on_the_mac(self):
+        """The app has heard that whoever worked has stopped. Else the next look would find the dot of the one before."""
+        said = BuiltIn().get_library_instance('dots').mac_dots('Scenario passed')
+        assert not [s for s in said if 'in progress' in s], said
+
+    @keyword
     def results_as_they_are_now(self):
         """A copy of the database with what was written last, which SQLite keeps beside it while others have it open."""
         now = os.path.join(os.path.dirname(self.database), 'now.db')
@@ -242,11 +248,7 @@ class origins:
             box = {(dx, dy): rows[int(y) + dy][(int(x) + dx) * 4:(int(x) + dx) * 4 + 3] for dx in range(-half, half + 1) for dy in range(-half, half + 1)}
             first = first or box
             moved |= {k for k in box if sum(abs(a - b) for a, b in zip(box[k], first[k])) > 60}
-        # A corner of a square outline is this far from the dot's middle; a round one never comes near it.
-        far = ((size + 5.5) * 0.46 + 0.25) * scale
-        corner = lambda sx, sy: any(abs(dx - sx * far) <= 0.9 * scale and abs(dy - sy * far) <= 0.9 * scale for dx, dy in moved)
-        left, right = corner(-1, -1) and corner(-1, 1), corner(1, -1) and corner(1, 1)
-        form = {(False, False): 'round', (True, True): 'square', (False, True): 'half'}.get((left, right), 'strange')
+        form = form_of(moved, size, scale)
         if want == 'still':
             assert not moved, '%d pixels around the dot of “%s” change' % (len(moved), TICKETS[ticket])
             # All around, in every picture.
@@ -323,6 +325,17 @@ class origins:
             return pictures.pixels(path)[2], scale, size, [at[0] + (ticket,)]
         self._outline(take, ticket, form)
         show(name)
+
+
+def form_of(moved, size, scale):
+    """`round` if what moves reaches equally far from the dot's middle in every direction. A square goes on into its corners."""
+    far = {}
+    for dx, dy in moved:
+        r = math.hypot(dx, dy) / scale
+        if r > size / 2:
+            way = int(math.degrees(math.atan2(dy, dx)) % 360 // 15)
+            far[way] = max(far.get(way, 0), r)
+    return 'round' if len(far) == 24 and max(far.values()) - min(far.values()) <= 1.3 else 'not round: %s' % sorted(round(r, 1) for r in far.values())
 
 
 def by_name(name):

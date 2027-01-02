@@ -45,6 +45,7 @@ On a Mac, a round line turns around a dot whichever kind of machine runs its tes
     An Agent At Home Works On    new    passed
     The Outline On A Mac Is    ${app.pid}    new    round    Claude on ${HOME}    origin-mac-both-run
     Nobody Works
+    Wait Until Keyword Succeeds    20s    1s    No Dot Turns On The Mac
     An Agent At Home Works On    own    passed
     The Outline On A Mac Is    ${app.pid}    own    round    in progress by Claude on ${HOME}    origin-mac-own-runs
 
