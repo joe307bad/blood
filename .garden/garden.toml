@@ -69,6 +69,10 @@ id = "refuse"
 name = "A bad call is explained, and changes nothing"
 
 [[scenario.case]]
+id = "alike"
+name = "A new ticket never takes the place of another one that is called alike"
+
+[[scenario.case]]
 id = "together"
 name = "Several agents work at once without losing anything"
 
