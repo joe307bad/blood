@@ -26,24 +26,24 @@ fn is_committed(top: str, path: str) -> bool needs { std.sys.Process, std.sys.Cl
 
 /// Looks once, and answers whether a ticket changed. Only when there is something to do does it
 /// take the lock, and then it looks again.
-fn plans_once(argv: Vec<str>, at: Here) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+fn plans_once(argv: Vec<str>, at: Here, aside: bool = true) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
     if at.top == "" { return false }
-    plans_from(argv, at, look_over(argv)?.board)?
+    plans_from(argv, at, look_over(argv, aside)?.board)?
 }
 /// The same, where somebody has just read the board.
 fn plans_from(argv: Vec<str>, at: Here, g: garden.core.Board) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
     if !(plans_pass(argv, at, g, false)?).0 { return false }
     let held = lock(argv)?
     defer held.release()
-    (plans_pass(argv, at, look_over(argv)?.board, true)?).1
+    (plans_pass(argv, at, look_over(argv, false)?.board, true)?).1
 }
 
 /// What a watcher has to know of the database.
 struct Looked { board: garden.core.Board, turns: Vec<garden.core.Turn> = [], working: Vec<u64> = [], signing_in: str = "" }
 /// Reads it, and closes it again before anything else is done: nobody can save while it is read.
-fn look_over(argv: Vec<str>) -> Looked needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+fn look_over(argv: Vec<str>, aside: bool = true) -> Looked needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
     // Only one that is set up can be opened just to be read.
-    let book = garden.records.Book.open_to_read(book_path(argv)) catch { _ => open(argv)? }
+    let book = garden.records.Book.open_to_read(book_path(argv), aside) catch { _ => open(argv, aside)? }
     defer book.close()
     try {
         let out = Looked { board: book.board()? }
@@ -113,7 +113,7 @@ fn plans_pass(argv: Vec<str>, at: Here, g: garden.core.Board, act: bool) -> (boo
         std.sys.Fs.write_atomic(plan_book(argv), std.bytes.of_str(std.json.encode(known)).view_of()) catch { e => fail garden.core.Invalid { at: plan_book(argv), why: "$e" } }
     }
     if after == g { return (todo, false) }
-    let book = open(argv)?
+    let book = open(argv, false)?
     defer book.close()
     book.keep(g, after) catch { e => fail sorry(e) }
     (true, true)
