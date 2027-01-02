@@ -115,6 +115,23 @@ fn tests_for(g: garden.core.Board, kept: Vec<garden.records.Kept>) -> Vec<garden
     out
 }
 
+/// This device's clock over the last year or so, which is longer than a page looks back: how far it is ahead of UTC, and since
+/// when. Empty if the system doesn't say, and then a day is UTC's.
+fn zone_here() -> Vec<garden.core.Shift> needs { std.sys.Clock } {
+    let (out, now): (Vec<garden.core.Shift>, i64) = ([], std.sys.Clock.wall().ns / 1_000_000_000)
+    for n in 0i64..400 {
+        let at = now / 3600 * 3600 - (399 - n) * 86400
+        let is_now = ahead_at(at)
+        if out.len() > 0 && out[out.len() - 1].ahead == is_now { continue }
+        let from = at
+        // The hour in which it changed, since the day before.
+        if out.len() > 0 { for h in 1i64..24 { if ahead_at(at - h * 3600) != is_now { break }; from = at - h * 3600 } }
+        out.push(garden.core.Shift { from: if from < 0 { 0 } else { from.to_u64() }, ahead: is_now })
+    }
+    out
+}
+fn ahead_at(at: i64) -> i64 needs { std.sys.Clock } { std.sys.Clock.zone_offset(std.time.Timestamp { ns: at * 1_000_000_000 }) catch { _ => 0 } }
+
 fn filled(mut b: garden.records.Book, db: str, move g: garden.core.Board, known: Vec<garden.core.Test>, move runs: Vec<garden.core.Recording>, move written_: Vec<garden.app.Draft>) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
     let m = garden.app.Model.new(move g, garden.core.present(known))
     for t in known { if t.missing { m.away.push(t.clone()) } }
@@ -123,6 +140,7 @@ fn filled(mut b: garden.records.Book, db: str, move g: garden.core.Board, known:
     m.gone = b.removed()?
     m.releases = b.releases()?
     m.now = std.time.format_rfc3339(std.sys.Clock.wall())
+    m.zone = zone_here()
     m.turns = b.turns()?
     m.machines = b.machines()?
     m.files = files_folder(db)
@@ -634,4 +652,15 @@ fn same_pages(path: str, n: u64) -> bool needs { std.sys.Fs, std.sys.Clock } fai
         if "${garden.app.draw(all)}" != "${garden.app.draw(few)}" || all.path() != few.path() { return false }
     }
     true
+}
+
+layer InNewYork: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 1_798_880_400_000_000_000 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { let s = t.ns / 1_000_000_000; if s >= 1_793_512_800 || s < 1_772_953_200 { -18000 } else { -14400 } }
+    fn sleep(_d: std.time.Duration) {}
+}
+test "a page's days are this device's own, and a change of its clock is found to the hour" {
+    let z = provide { InNewYork } { zone_here() }
+    assert z.len() == 3 && z[1] == garden.core.Shift { from: 1_772_953_200, ahead: -14400 } && z[2] == garden.core.Shift { from: 1_793_512_800, ahead: -18000 }
 }
