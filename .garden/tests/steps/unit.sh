@@ -6,6 +6,7 @@ bad=0
 for part in garden/*/; do
   part=${part%/}
   [ -f "$part/package.blood" ] || continue
+  grep -q '^test "' "$part"/*.blood || { echo "$part: has none"; continue; }
   said=$(blood test "$part" 2>&1); line=$(printf '%s\n' "$said" | grep 'picked=' | tail -1)
   case "$line" in
     "ok "*" failed=0 "*" refused=0"*) echo "$part: $(echo "$line" | sed 's/.*passed=\([0-9]*\).*/\1/') unit tests pass" ;;
