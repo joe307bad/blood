@@ -12,8 +12,8 @@ import many
 from screen import window_picture
 
 FIELD = 'Filter by Name or ID'
-SHOP = [('pay-ux', 'Pay with a card'), ('till-cards', 'Élan on the till')] + [('errand-%02d' % i, 'Errand %02d' % i) for i in range(1, 31)]
-BLOG = [('write', 'Write a post'), ('old', 'Cards of old')]
+SHOP = [('pay-ux', 'Pay with a card'), ('till-cards', 'Élan with a till')] + [('errand-%02d' % i, 'Errand %02d' % i) for i in range(1, 31)]
+BLOG = [('write', 'Write a post with care'), ('old', 'Cards of old')]
 NAMES = [n for _, n in SHOP + BLOG]
 
 
@@ -146,7 +146,9 @@ class OnIPhone:
 
     def presses(self, name):
         b = until(name, lambda: next((o for o in self.rows._all() if o.kind == 'button' and re.match(('' if name.endswith(',') else '(Tickets: )?') + re.escape(name), o.text) and o.w > 20), None))
-        self.rows._ask('press', *b.middle)
+        b = self.rows.into_sight(b)
+        said = self.rows._ask('press', *b.middle)
+        assert said.split(',')[0] == b.text.split(',')[0], 'a finger on %r presses %r' % (b.text, said)
 
     def opens(self, name):
         self.presses(name)
@@ -314,7 +316,16 @@ class finding:
 
     @keyword
     def each_letter_shows_within(self, ms, text):
-        """From each key to the page that is drawn for it, on a Mac. The slowest but one counts: one may meet something else."""
+        """From each key to the page that is drawn for it. The slowest but one counts: one may meet something else."""
+        if isinstance(self.d, OnIPhone):
+            took = []
+            for c in text:
+                self.d.types(c)
+                took.append(until('the page after %r' % c, lambda: max(0, float(self.d.rows._ask('took')))))
+                time.sleep(0.1)
+            logger.info('milliseconds: %s' % ', '.join('%.0f' % t for t in took), also_console=True)
+            assert sorted(took)[-2] <= float(ms), 'a letter took %.0f ms: %s' % (sorted(took)[-2], took)
+            return
         from_ = len(self.d.said())
         for c in text:
             n = len(re.findall('^ANNOUNCED', self.d.said(), re.M))

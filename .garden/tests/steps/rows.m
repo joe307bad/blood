@@ -54,6 +54,7 @@ static UIScrollView *page(void) {
   each(window(), ^(UIView *v) { if ([v isKindOfClass:UIScrollView.class] && v.bounds.size.height > 300 && (!found || v.bounds.size.height * v.bounds.size.width >= found.bounds.size.height * found.bounds.size.width)) found = (UIScrollView *)v; });
   return found;
 }
+static double took = -1;
 static NSString *does(NSString *order) {
   NSArray<NSString *> *p = [order componentsSeparatedByString:@"\t"];
   if ([p[0] isEqual:@"tree"]) return tree();
@@ -85,9 +86,15 @@ static NSString *does(NSString *order) {
   if ([p[0] isEqual:@"type"]) {
     UITextField *f = field();
     if (!f.isFirstResponder) [f becomeFirstResponder];
+    CFTimeInterval from = CACurrentMediaTime();
     [f insertText:p[1]];
+    // Until the page for it is laid out and given to the screen, also if the app draws it a moment later.
+    took = -1;
+    dispatch_async(dispatch_get_main_queue(), ^{ dispatch_async(dispatch_get_main_queue(), ^{ [CATransaction flush]; took = (CACurrentMediaTime() - from) * 1000; }); });
     return f ? @"typed" : @"no field";
   }
+  // The milliseconds that the last letter took, or -1 while it isn't drawn.
+  if ([p[0] isEqual:@"took"]) return [NSString stringWithFormat:@"%.1f", took];
   if ([p[0] isEqual:@"cursor"]) {
     UITextField *f = field(); UITextPosition *at = [f positionFromPosition:f.beginningOfDocument offset:p[1].integerValue];
     f.selectedTextRange = [f textRangeFromPosition:at toPosition:at];

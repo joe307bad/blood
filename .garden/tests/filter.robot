@@ -61,6 +61,15 @@ On a Mac, the list keeps up with typing with 1,000 tickets
     Each Letter Shows Within    100    thing 12 of the bank
     Keep What Shows    filter-mac-thousand
 
+On an iPhone, the list keeps up with typing with 1,000 tickets
+    [Documentation]    From each letter to the page that is drawn for it.
+    [Tags]    case:garden/apps/filter-phone    AC-11
+    There Is An iPhone
+    Make A Thousand Tickets    ${MANY}
+    Look For Tickets    iphone    ${MANY}
+    Each Letter Shows Within    100    thing 12 of the bank
+    Keep What Shows    filter-iphone-thousand
+
 *** Keywords ***
 Prepare
     Needs A Mac
@@ -85,40 +94,41 @@ Words Narrow The Tickets
     IF    '${on}' == 'mac'    Type It    command-f
     # A part of a word, in capitals, and of an ID: nobody presses Return.
     Type It    CARD
-    Tickets Show    Pay with a card    \u00c9lan on the till    without=${{['Errand 30', 'Write a post']}}    says=${{['2 shown']}}
+    Tickets Show    Pay with a card    \u00c9lan with a till    without=${{['Errand 30', 'Write a post with care']}}    says=${{['2 shown']}}
     Keep What Shows    filter-${on}-typed
     IF    '${on}' == 'mac'    It Was Said    2 tickets match
     Clear It
     Type It    ay-u
-    Tickets Show    Pay with a card    without=${{['\u00c9lan on the till', 'Errand 30']}}    says=${{['1 shown']}}
+    Tickets Show    Pay with a card    without=${{['\u00c9lan with a till', 'Errand 30']}}    says=${{['1 shown']}}
     Clear It
     # Both words, in any order, one in the ID and one in the name.
     Type It    cards \u00e9lan
-    Tickets Show    \u00c9lan on the till    without=${{['Pay with a card', 'Errand 30']}}
+    Tickets Show    \u00c9lan with a till    without=${{['Pay with a card', 'Errand 30']}}
     Type It    zz
-    Tickets Show    without=${{['\u00c9lan on the till', 'Errand 30', 'Write a post']}}    says=${{['No ticket has \u201ccards \u00e9lanzz\u201d in its name or ID.']}}
+    Tickets Show    without=${{['\u00c9lan with a till', 'Errand 30', 'Write a post with care']}}    says=${{['No ticket has \u201ccards \u00e9lanzz\u201d in its name or ID.']}}
     Keep What Shows    filter-${on}-nothing
     Press It    Clear the Filter
     The Filter Holds    ${EMPTY}
-    Tickets Show    Errand 30    Write a post
+    Tickets Show    Errand 30    Write a post with care
 
 It Works Beside The Others
     [Arguments]    ${on}
     # A to Z, and the blog folded.
     Press It    Name
     Press It    Blog,
-    Tickets Show    Errand 01    without=${{['Write a post']}}
+    Tickets Show    Errand 01    without=${{['Write a post with care']}}
     Type It    a
-    Tickets Show    Write a post    Errand 01    without=${{['Cards of old']}}
-    Type It    ${SPACE}t
-    Tickets Are In This Order    \u00c9lan on the till    Pay with a card    Write a post
+    Tickets Show    Write a post with care    Errand 01    without=${{['Cards of old']}}
+    # Each application has its own list, and the blog stands first. By name, with an accented letter after the plain ones.
+    Type It    ${SPACE}with
+    Tickets Are In This Order    Write a post with care    Pay with a card    \u00c9lan with a till
     Keep What Shows    filter-${on}-beside
     Clear It
     The Filter Holds    ${EMPTY}
-    Tickets Show    Errand 01    without=${{['Write a post', 'Cards of old']}}
+    Tickets Show    Errand 01    without=${{['Write a post with care', 'Cards of old']}}
     Press It    Merged
     Type It    card
-    Tickets Show    Cards of old    without=${{['Pay with a card', '\u00c9lan on the till']}}
+    Tickets Show    Cards of old    without=${{['Pay with a card', '\u00c9lan with a till']}}
 
 The Words Stay
     [Arguments]    ${on}

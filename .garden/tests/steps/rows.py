@@ -242,7 +242,21 @@ class rows:
 
     @keyword
     def slide_to(self, button, points):
+        """Slides the line that the button is in, by so many points from its first button. Track's has the filter before that."""
+        said = self._ask('field') if button.startswith('Tickets: ') else ''
+        if said:
+            first = min(o.x for o in self._all() if o.kind == 'button' and o.text.startswith('Tickets: '))
+            points = float(points) + first - float(said.split('\t')[3].split()[0])
         self._ask('slide', button, points)
+
+    def into_sight(self, button):
+        """Slides a line until all of this button is on the screen, as a person does who looks for it. `button` is one of `_all`."""
+        wide = float(self._ask('tree-width'))
+        if button.x >= 0 and button.x + button.w <= wide:
+            return button
+        at, whole, part, x, _ = self._line(button.text.split(',')[0])
+        self._ask('slide', button.text.split(',')[0], max(0, at + x - 60))
+        return next(o for o in self._still() if o.kind == 'button' and o.text == button.text)
 
     @keyword
     def nothing_stands_apart(self, words, button):
