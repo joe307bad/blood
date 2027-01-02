@@ -155,3 +155,125 @@ test "a running use case names the tickets and gates it counts for, and a run fo
     m.go("track/go")
     assert "${draw(m).body}".contains("Tested Now")
 }
+
+/// Opens the page of a run, by `mark_of` its turn's id: turns come and go, so a place in their list may be another's soon.
+pub const RUN: u32 = 85
+fn to_run(id: str) -> plasma.Msg { plasma.Msg { kind: RUN, arg: mark_of(id) } }
+
+/// The run that began last, of those that go on.
+fn newest_run(m: Model) -> Option<u64> {
+    let newest: Option<u64> = .None
+    for i in runs_now(m) { if newest is .Some(n) { if m.turns[n].started >= m.turns[i].started { continue } }; newest = .Some(i) }
+    newest
+}
+
+/// The tests of a run that its page shows: those that run now, or else the one that ended last.
+fn tests_shown(m: Model, t: garden.core.Turn) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for n in 0..t.live.tests.len() { if t.at_test(t.live.tests[n], m.now) { out.push(n) } }
+    if out.is_empty() { if t.live.test() is .Some(n) { out.push(n) } }
+    out
+}
+
+/// One run: its tests that run now, with their steps and pictures so far, and who runs it. What it did is on its use
+/// cases' pages too, if they are here; this page is there for every run, also before its first test.
+fn run_page(m: Model) -> plasma.Screen {
+    for t in m.turns { if t.id == m.run {
+        let s = screen(m, "${app_name(m, t.app)} Tests")
+        let now = tests_shown(m, t)
+        let busy = false
+        for n in now { if t.at_test(t.live.tests[n], m.now) { busy = true } }
+        s.subtitle = if t.started == "" { "Waits for its turn" } else if !runs(m, t) { "Not running now" } else if busy { "Running now" } else if now.is_empty() { "Its first test hasn't started yet" } else { "Between two tests" }
+        for n in now { s.body.push(live_view(m, t, n)) }
+        run_views(m, t, .None, mut s.body)
+        also_running(m, t.id, mut s.body)
+        return s
+    } }
+    let s = screen(m, "Tests")
+    s.body.push(plasma.note("This run is over. Its results are with its use cases, once its agent has handed them in."))
+    also_running(m, "", mut s.body)
+    s
+}
+
+/// The runs that go on elsewhere, the newest first, each with a link to where it is: not `this` one, by its turn's id, nor one
+/// that is at what is showing already.
+fn also_running(m: Model, this: str, mut body: Vec<plasma.View>) {
+    let rows: Vec<(str, u64)> = []
+    for i in runs_now(m) { if m.turns[i].id != this && !there(m, run_at(m, m.turns[i])) { rows.push((m.turns[i].started.clone(), i)) } }
+    if rows.is_empty() { return }
+    rows.sort()
+    let items: Vec<plasma.View> = []
+    for back in 0..rows.len() {
+        let t = m.turns[rows[rows.len() - 1 - back].1]
+        items.push(.Link { title: "${app_name(m, t.app)}, by ${if t.agent == "" { "an agent" } else { t.agent.clone() }}", note: "${if t.branch == "" { "" } else { "${t.branch} · " }}${t.machine}", symbol: .Play, color: .Accent, spoken: .Decorative, message: run_at(m, t) })
+    }
+    body.push(.Group { title: "Also Running", items })
+}
+
+/// Two turns of an agent: the first is at its second test, for the use case “it waits”.
+fn sample_runs() -> Model {
+    let (g, tests) = sample()
+    let m = Model.new(g, tests)
+    m.now = "2026-12-27T13:00:30Z"
+    let live = garden.core.Live { running: true, at: "2026-12-27T13:00:20Z", tests: [
+        garden.core.LiveTest { name: "it runs", tags: ["case:engine/start/runs"], steps: ["Open It"], state: "passed" }
+        garden.core.LiveTest { name: "second", tags: ["case:engine/start/later"], steps: ["Build It", "Press Go"], step: 1, state: "running" }
+    ] }
+    m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", agent: "Claude", branch: "fast", commit: "abcdef1234", asked: "2026-12-27T13:00:00Z", started: "2026-12-27T13:00:01Z", live }]
+    m
+}
+/// Presses the dot in the header, if it leads anywhere. Says whether it did.
+fn press_dot(mut m: Model) -> bool {
+    let dot = draw(m).live ?? return false
+    on(mut m, dot.message ?? return false)
+    true
+}
+
+test "the dot in the header opens the Results of what is tested now, from every page and every other part of its use case" {
+    let m = sample_runs()
+    for at in ["track", "track/go", "queues", "settings", "engine", "engine/*", "engine/start", "engine/start/runs#results", "engine/start/later", "engine/start/later#tickets"] {
+        m.go(at)
+        assert press_dot(mut m) && m.path() == "engine/start/later#results"
+    }
+    // Only there it leads nowhere.
+    assert draw(m).live is .Some(_) && !press_dot(mut m)
+}
+
+test "a running test without a use case that is here opens its run, with its steps and pictures, and no other test's results" {
+    let m = sample_runs()
+    m.files = "/f"
+    m.turns[0].live.tests[1].tags = ["case:engine/start/new-on-a-branch"]
+    m.turns[0].live.tests[1].shots = [garden.core.Shot { file: garden.core.File { name: "now.png" }, step: "Build It" }]
+    for at in ["track", "engine", "engine/start/runs#results"] {
+        m.go(at)
+        assert press_dot(mut m) && m.path() == "queues/a" && !press_dot(mut m)
+    }
+    let body = "${draw(m).body}"
+    assert body.contains("Second") && body.contains("Running now, step 2 of 2") && body.contains("Build It") && body.contains("/f/now.png") && body.contains("Claude") && !body.contains("It runs")
+    assert m.files_shown().len() == 1 && plasma.audit(draw(m)) == []
+}
+
+test "between two tests, and before the first, the dot opens the run and no older result" {
+    let m = sample_runs()
+    m.turns[0].live.tests[1].state = ""
+    m.turns[0].live.tests[1].step = 0
+    assert press_dot(mut m) && m.path() == "queues/a" && "${draw(m).body}".contains("1 of 2 done") && plasma.audit(draw(m)) == []
+    m.go("track")
+    m.turns[0].live.tests[0].state = ""
+    assert press_dot(mut m) && m.path() == "queues/a" && "${draw(m).body}".contains("0 of 2 done") && plasma.audit(draw(m)) == []
+}
+
+test "of several runs the dot opens the one that began last, and the others can be reached from there" {
+    let m = sample_runs()
+    let other = m.turns[0].clone()
+    other.id = "b"
+    other.agent = "Helper"
+    other.started = "2026-12-27T13:00:02Z"
+    other.live.tests[0].state = "running"
+    other.live.tests[1].state = ""
+    m.turns.push(other)
+    assert press_dot(mut m) && m.path() == "engine/start/runs#results"
+    assert "${draw(m).body}".contains("Also Running") && plasma.audit(draw(m)) == []
+    m.turns[1].live.tests[0].tags = []
+    assert press_dot(mut m) && m.path() == "queues/b" && "${draw(m).body}".contains("Also Running") && plasma.audit(draw(m)) == []
+}

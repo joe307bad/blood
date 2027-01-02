@@ -12,7 +12,11 @@ from origins import Session
 
 # Each ticket and its use cases. The till's is through every gate before anything here begins.
 TICKETS = {'Pay by card': ['pay'], 'Show the shelf': ['list'], 'Sell everything': ['pay', 'list'], 'Open the till': ['till'], 'Lock the drawer': ['till', 'list']}
-TESTS = [('A card is taken', 'pay'), ('A receipt is printed', 'pay'), ('A refund is given', 'pay'), ('The shelf is listed', 'list'), ('The till opens', 'till')]
+TESTS = [('A card is taken', 'pay'), ('A receipt is printed', 'pay'), ('A refund is given', 'pay'), ('The shelf is listed', 'list'), ('The till opens', 'till'),
+         # Of a branch: its use case isn't in Garden yet.
+         ('A coupon is taken', 'coupon')]
+# In a file of its own, whose setup waits: so a run can stand before its first test, and between two.
+LATE = 'The shutter goes up'
 PR = 'https://github.com/example/shop/pull/7'
 GATE = 'Scenario passed'
 
@@ -21,7 +25,7 @@ GATE = 'Scenario passed'
 class atwork:
     def __init__(self):
         self.work = self.shop = self.database = self.agent = None
-        self.runs, self.server, self.keycloak = [], None, None
+        self.runs, self.server, self.keycloak, self.other = [], None, None, None
 
     def _lib(self, name):
         return BuiltIn().get_library_instance(name)
@@ -39,6 +43,8 @@ class atwork:
             f.write('*** Settings ***\nLibrary    OperatingSystem\n\n*** Test Cases ***\n')
             for name, case in TESTS:
                 f.write('%s\n    [Tags]    case:shop/sell/%s    AC-1\n    Log    <img src="%s">    html=yes\n    Wait Until Created    %s    timeout=150s\n' % (name, case, shot, self._go(name)))
+        with open(os.path.join(self.shop, 'tests', 'zlate.robot'), 'w') as f:
+            f.write('*** Settings ***\nLibrary    OperatingSystem\nSuite Setup    Wait Until Created    %s    timeout=150s\n\n*** Test Cases ***\n%s\n    [Tags]    case:shop/sell/list    AC-1\n    Wait Until Created    %s    timeout=150s\n' % (self._go('The morning comes'), LATE, self._go(LATE)))
         git = lambda *a: subprocess.run(['git', '-c', 'user.email=test@example.com', '-c', 'user.name=test', *a], cwd=self.shop, check=True, capture_output=True, text=True).stdout.strip()
         git('init', '-q', '-b', 'main', '.'), git('add', '.'), git('commit', '-qm', 'one')
         s = Session(self.shop, self.database, 'joes-mac')
@@ -102,6 +108,15 @@ class atwork:
         self.runs.append((p, out))
 
     @keyword
+    def another_agent_runs(self, test):
+        """On another machine, in a turn that begins after the first one's."""
+        time.sleep(1.1)
+        self.other = Session(self.shop, self.database, 'cloud-7', CLAUDE_CODE_REMOTE='true')
+        command, env, out = self.other.turn('Helper')
+        p = subprocess.Popen(command + ['--test', test, 'tests'], cwd=self.shop, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        self.runs.append((p, out))
+
+    @keyword
     def let_go_on(self, *tests):
         for t in tests:
             open(self._go(t), 'w').close()
@@ -132,7 +147,9 @@ class atwork:
                 p.kill(), p.wait()
         if self.agent and self.agent.p.poll() is None:
             self.agent.end()
-        self.runs, self.agent = [], None
+        if self.other and self.other.p.poll() is None:
+            self.other.end()
+        self.runs, self.agent, self.other = [], None, None
         for f in os.listdir(os.path.join(self.work, 'go')):
             os.remove(os.path.join(self.work, 'go', f))
 
@@ -149,15 +166,15 @@ class atwork:
         assert len(titles) == len(dots) == len(TICKETS), said
         return dict(zip(titles, dots))
 
-    def _busy(self, where):
-        return sorted(t for t, s in self._lines(where).items() if 'in progress by Claude' in s)
+    def _busy(self, where, who='in progress by Claude'):
+        return sorted(t for t, s in self._lines(where).items() if who in s)
 
     @keyword
-    def dots_turn_for(self, where, *tickets, within=20):
+    def dots_turn_for(self, where, *tickets, within=20, who='in progress by Claude'):
         """These tickets' dots and no others: an agent is at work on them. With none, nothing turns. Gives how long it took."""
         began, want = time.time(), sorted(tickets)
         while True:
-            now = self._busy(where)
+            now = self._busy(where, who)
             took = time.time() - began
             if now == want:
                 logger.info('%s: after %.1f seconds, at work on %s' % (where, took, now or 'nothing'))
