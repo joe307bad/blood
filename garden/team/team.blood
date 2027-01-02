@@ -230,7 +230,7 @@ fn read_waits(path: str) -> bool needs { std.sys.Fs } { for d in drafts(path) { 
 /// replaced is saved instead. The team isn't told yet: that is the next look's.
 pub fn save(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
     try {
-        let b = garden.records.Book.open(path)?
+        let b = garden.records.Book.open(path, false)?
         defer b.close()
         if kind == garden.app.TAKE_OTHER { let (id, plan) = garden.app.edited(what); take_other(mut b, path, id, plan)?; return Done { changed: true, reached: true } }
         let held = std.sys.Fs.lock_path_within(look_lock(path), std.time.seconds(60)) catch { _ => return Done { changed: false, reached: true, why: "another look at the server takes long, so the text is saved at the next" } }
@@ -274,7 +274,7 @@ pub fn act(path: str, kind: u32, what: str, about: Named = Named {}) -> Done nee
 }
 fn act_now(path: str, kind: u32, what: str, about: Named) -> Done needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
     try {
-        let b = garden.records.Book.open(path)?
+        let b = garden.records.Book.open(path, false)?
         defer b.close()
         do_it(mut b, path, kind, what, about)?
     } catch { garden.core.Invalid { at, why } => Done { changed: false, reached: true, why: "$at $why" }, garden.records.Error { why } => Done { changed: false, reached: true, why } }
@@ -329,7 +329,7 @@ fn change_release(mut b: garden.records.Book, g: garden.core.Board, verb: str, a
 /// Marks a use case as a benchmark, changes its range, or what a ticket can't do without. `what` is from `garden.app.Model.marks`.
 fn change_marks(mut b: garden.records.Book, path: str, what: str) -> Done needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
     // As an agent that changes something does, so that neither writes over the other.
-    let held = std.sys.Fs.lock_path_within("$path.lock", std.time.seconds(5)) catch { _ => fail garden.records.Error { why: "an agent is changing something here right now; try again" } }
+    let held = garden.records.stand_in_line("$path.lock", 5_000_000_000) catch { _ => fail garden.records.Error { why: "an agent is changing something here right now; try again" } }
     defer held.release()
     let p = what.split("\n")
     if p.len() < 4 { fail garden.core.Invalid { at: "it", why: "has changed since: look at the page again" } }

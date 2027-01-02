@@ -35,7 +35,7 @@ pub fn is_out(trouble: str) -> bool { garden.app.is_out(trouble) }
 pub fn show_team(mut b: garden.records.Book, db: str, team: str, agreed: bool = false, seen: Vec<str> = [], most: u64 = 0) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     if b.place()? == team { return }
     // An agent that is changing something here finishes first: it would write the old team's into the new.
-    let held = std.sys.Fs.lock_path_within("$db.lock", std.time.seconds(5)) catch { _ => fail garden.records.Error { why: "an agent is changing something here right now; try again" } }
+    let held = garden.records.stand_in_line("$db.lock", 5_000_000_000) catch { _ => fail garden.records.Error { why: "an agent is changing something here right now; try again" } }
     defer held.release()
     // Nobody has agreed to lose what isn't sent if this is the first that is heard of it.
     let knew = if b.team()? is .Some(j) { is_out(j.trouble) } else { false }

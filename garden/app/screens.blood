@@ -33,6 +33,8 @@ pub struct Model {
     pub pressed: str = "", pub marks_wait: Vec<(str, str)> = []
     /// Which of a benchmark's own pages is showing: see `SHEETS`.
     pub sheet: str = ""
+    /// The run that is showing, below Queues, by its turn's id: see `run_page`. Empty for none.
+    pub run: str = ""
     /// Tests whose files the checkout that was last read doesn't have, and every run: a ticket's gates
     /// count what ran at its own commit.
     pub away: Vec<garden.core.Test> = [], pub runs: Vec<garden.core.Recording> = []
@@ -281,7 +283,7 @@ pub fn Model.team_open(m: Model) -> bool { m.view == SETTINGS && m.settings == T
 pub fn Model.path(m: Model) -> str {
     if m.view == SETTINGS { return "${SETTINGS_PAGES[m.settings].1}${if m.settings == TEAMS_PAGE || m.settings == POSTS_PAGE { m.sub } else { "" }}" }
     if m.view == TRACK { return if attached_now(m) is .Some(_) { "track/${m.attached}" } else if m.ticket is .Some(i) { "track/${m.board.tickets[i].id}" } else { "track" } }
-    if m.view == QUEUES { return "queues" }
+    if m.view == QUEUES { return if m.run == "" { "queues" } else { "queues/${m.run}" } }
     if m.view == RELEASES { return "$RELEASES_ROOT${m.at_release}" }
     if m.spots.is_empty() { return "apps" }
     let at = m.spots[m.showing]
@@ -322,6 +324,7 @@ pub fn Model.go(mut m: Model, path: str) {
         m.at_release = if garden.core.among(release_pages(m), path[RELEASES_ROOT.len()..]) { path[RELEASES_ROOT.len()..].clone() } else { "" }
         return
     }
+    if path.starts_with("queues/") { turn(mut m, QUEUES); m.run = path["queues/".len()..].clone(); return }
     // A use case's part, after `#`.
     let h = path.find("#") ?? path.len()
     let part: u64 = DETAILS
@@ -346,12 +349,13 @@ fn place(mut m: Model, i: u64) {
     m.sheet = ""
     if at.scenario is .Some(_) { m.scenario = at.scenario } else if at.app != was { m.scenario = .None }
 }
-fn turn(mut m: Model, view: u64) { m.view = view; m.ticket = .None; m.attached = ""; m.unfit = ""; m.all = false; m.editing = false }
+fn turn(mut m: Model, view: u64) { m.view = view; m.ticket = .None; m.attached = ""; m.unfit = ""; m.all = false; m.editing = false; m.run = "" }
 
 /// The message that leads to what is showing.
 pub fn Model.here(m: Model) -> plasma.Msg {
     if attached_now(m) is .Some(n) { return plasma.Msg { kind: ATTACHED, arg: n } }
     if m.ticket is .Some(i) { return plasma.Msg { kind: TICKET, arg: i } }
+    if m.view == QUEUES && m.run != "" { return to_run(m.run) }
     if m.view == SETTINGS && m.settings == TEAMS_PAGE { return to_page(m.sub) }
     if m.view == SETTINGS && m.settings == POSTS_PAGE { return to_posts(m.sub) }
     if m.view == RELEASES && m.at_release != "" { return to_release(m.at_release) }
@@ -369,6 +373,7 @@ pub fn Model.everywhere(m: Model) -> Vec<plasma.Msg> {
     for x in release_pages(m) { out.push(to_release(x)) }
     for x in post_pages(m) { if !x.starts_with("/new/") { out.push(to_posts(x)) } }
     for i in 0..m.board.tickets.len() { out.push(plasma.Msg { kind: TICKET, arg: i }) }
+    if m.turns.len() > 0 { out.push(to_run(m.turns[0].id)) }
     if m.board.attachments.len() > 0 { out.push(plasma.Msg { kind: ATTACHED, arg: 0 }) }
     // One ticket's editors.
     if m.board.tickets.len() > 0 { out.push(plasma.Msg { kind: EDIT, arg: 0 }); out.push(plasma.Msg { kind: EDIT_PLAN, arg: 0 }) }
@@ -797,6 +802,7 @@ fn case_page(m: Model, i: u64, j: u64, k: u64, mut s: plasma.Screen) {
             for (i, n) in now { body.push(live_view(m, m.turns[i], n)); names.push(m.turns[i].live.tests[n].name.clone()) }
             let told: Vec<u64> = []
             for (i, _) in now { if runs(m, m.turns[i]) && !told.contains(i) { told.push(i); run_views(m, m.turns[i], .Some(path.clone()), mut body) } }
+            if !told.is_empty() { let ids: Vec<str> = []; for i in told { ids.push(m.turns[i].id.clone()) }; also_running(m, ids, mut body) }
             if now.is_empty() { body.push(verdict(state == .Passing, titled(state.text()), if tests.is_empty() { "Nothing has run yet" } else { count(tests.len(), "test", "tests") })) }
             if tests.any(|t: garden.core.Test| -> bool { t.last is .Some(_) }) { body.push(promote_link(path)) }
             for t in tests { if !garden.core.among(names, t.name) { test_views(m, t, mut body) } }
@@ -920,7 +926,7 @@ fn runs_now(m: Model) -> Vec<u64> { let out: Vec<u64> = []; for i in 0..m.turns.
 fn live_state(state: str) -> (plasma.Symbol, plasma.Color, str) {
     match state {
         "running" => (plasma.Symbol.Play, plasma.Color.Accent, "running"), "passed" => (plasma.Symbol.Check, plasma.Color.Good, "passed")
-        "failed" => (plasma.Symbol.Failed, plasma.Color.Bad, "failed"), "skipped" => (plasma.Symbol.Dashed, plasma.Color.Secondary, "skipped"), _ => (plasma.Symbol.Circle, plasma.Color.Secondary, "not yet")
+        "failed" => (plasma.Symbol.Failed, plasma.Color.Bad, "failed"), "skipped" => (plasma.Symbol.Dashed, plasma.Color.Secondary, "skipped"), "stopped" => (plasma.Symbol.Dashed, plasma.Color.Secondary, "stopped"), _ => (plasma.Symbol.Circle, plasma.Color.Secondary, "not yet")
     }
 }
 fn live_row(state: str, text: str, now: bool) -> plasma.View {
@@ -945,14 +951,16 @@ fn last_at(m: Model) -> plasma.Msg {
     if at is .Some(x) { part_of(m, number(m, x), RESULTS) } else { plasma.Msg { kind: VIEW, arg: APPS } }
 }
 
-/// Where a run is: the results of the use case whose test it is at, or was at last, or else the
-/// application.
+/// Where a run is: the results of the use case whose test it is at. Between tests, and at a test without a use case that
+/// is here, it is the run's own page, and never what another test did.
 fn run_at(m: Model, t: garden.core.Turn) -> plasma.Msg {
-    let last = if t.live.test() is .Some(i) { i + 1 } else { 0 }
-    for back in 0..last {
-        for tag in t.live.tests[last - 1 - back].tags { if tagged(m, t.app, tag) is .Some(at) { return part_of(m, number(m, at), RESULTS) } }
+    for x in t.live.tests {
+        // One whose run went silent, beside another that goes on, isn't running.
+        if !t.at_test(x, m.now) { continue }
+        for tag in x.tags { if tagged(m, t.app, tag) is .Some(at) { return part_of(m, number(m, at), RESULTS) } }
+        break
     }
-    match m.board.app(t.app) { .Some(a) => show(m, garden.core.Spot { app: a }), .None => plasma.Msg { kind: VIEW, arg: APPS } }
+    to_run(t.id)
 }
 
 /// Whether what a run said of a test is recorded by now: the result is from after that run's last word.
@@ -985,8 +993,10 @@ fn live_tests(m: Model, a: garden.core.App, sc: garden.core.Scenario, k: garden.
 /// A test of a run as it goes on: its steps as its file has them, the one it is at, and what was
 /// recorded so far.
 fn live_view(m: Model, t: garden.core.Turn, n: u64) -> plasma.View {
-    let x = t.live.tests[n]
-    let what = match x.state { "running" => if x.steps.is_empty() { "Running now" } else { "Running now, step ${x.step + 1} of ${x.steps.len()}" }, "" => "Runs soon, test ${n + 1} of ${t.live.tests.len()}", _ => "${titled(x.state)} just now" }
+    let x = t.live.tests[n].clone()
+    // Cut off: nothing was heard of it for too long.
+    if x.state == "running" && !t.at_test(x, m.now) { x.state = "stopped" }
+    let what = match x.state { "stopped" => if x.steps.is_empty() { "Stopped" } else { "Stopped at step ${x.step + 1} of ${x.steps.len()}" }, "running" => if x.steps.is_empty() { "Running now" } else { "Running now, step ${x.step + 1} of ${x.steps.len()}" }, "" => "Runs soon, test ${n + 1} of ${t.live.tests.len()}", _ => "${titled(x.state)} just now" }
     let items: Vec<plasma.View> = [live_row(x.state, what, true), plasma.note("${if t.branch == "" { "" } else { "${t.branch}, " }}${short(t.commit)}, by ${t.agent} on ${t.machine}")]
     if x.why != "" { items.push(.Text { text: x.why.clone(), style: .Callout, color: if x.state == "failed" { .Bad } else { .Secondary } }) }
     for i in 0..x.steps.len() { items.push(live_row(if x.state == "passed" || x.state != "" && i < x.step { "passed" } else if i > x.step { "" } else { x.state.clone() }, x.steps[i], false)) }
@@ -1131,16 +1141,16 @@ fn ticket_table(m: Model, which: Vec<u64>, stands: Vec<Vec<garden.core.Standing>
             // Whoever works on it says nothing about how it stands, so the dot keeps its colour.
             let busy = !who.is_empty()
             let also = if busy { ", in progress by ${workers_text(who)}" } else { "" }
-            let (around, back) = (form_of(kinds_of(who)), garden.core.Backing { gate: id.clone(), stand: .Nothing })
+            let back = garden.core.Backing { gate: id.clone(), stand: .Nothing }
             for x in backs { if x.gate == id { back = x.clone() } }
             // Its outline says where its results come from, and its inside how it stands: see `dots_mean`.
             let form = form_of(back.kinds())
             let from = ran_on(back)
             cells.push(if !applies { plasma.Cell.Dot { color: .Secondary, spoken: "doesn't apply", message: .None } } else { match stood {
-                .Some(x) => if x.passed { plasma.Cell.Dot { color: .Good, spoken: "passed$from$also$leads", message, busy, own, form, around } }
-                    else if back.stand == .Failed { plasma.Cell.Dot { color: .Bad, spoken: "failed$from: ${x.why}$also$leads", message, busy, own, form, fill: .Crossed, around } }
-                    else { plasma.Cell.Dot { color: .Pending, spoken: "${no_result(back)}: ${x.why}$also$leads", message, busy, own, form, fill: .Hollow, around } }
-                .None => plasma.Cell.Dot { color: .Pending, spoken: "not checked yet$also$leads", message, busy, own, fill: .Hollow, around }
+                .Some(x) => if x.passed { plasma.Cell.Dot { color: .Good, spoken: "passed$from$also$leads", message, busy, own, form } }
+                    else if back.stand == .Failed { plasma.Cell.Dot { color: .Bad, spoken: "failed$from: ${x.why}$also$leads", message, busy, own, form, fill: .Crossed } }
+                    else { plasma.Cell.Dot { color: .Pending, spoken: "${no_result(back)}: ${x.why}$also$leads", message, busy, own, form, fill: .Hollow } }
+                .None => plasma.Cell.Dot { color: .Pending, spoken: "not checked yet$also$leads", message, busy, own, fill: .Hollow }
             } })
         }
         if !m.narrow {
@@ -1160,7 +1170,6 @@ fn ticket_table(m: Model, which: Vec<u64>, stands: Vec<Vec<garden.core.Standing>
 const DOTS_MEAN: str = "A full dot has passed, one with a cross has failed, and a hollow one has no results for the newest commit. Round is a person's own machine, square a cloud agent, and half round, half square is both."
 
 fn form_of(kinds: Vec<str>) -> plasma.Form { let cloud = garden.core.among(kinds, garden.core.CLOUD); if cloud && garden.core.among(kinds, garden.core.OWN) { .Half } else if cloud { .Square } else { .Round } }
-fn kinds_of(who: Vec<garden.core.Worker>) -> Vec<str> { let out: Vec<str> = []; for w in who { out.push(w.kind.clone()) }; out }
 fn kind_text(kind: str) -> str { if kind == garden.core.CLOUD { "a cloud agent's machine" } else { "a person's own machine" } }
 /// ", on a person's own machine and a cloud agent's machine", or nothing if nobody knows.
 fn ran_on(b: garden.core.Backing) -> str { let out: Vec<str> = []; for k in b.kinds() { out.push(kind_text(k)) }; if out.is_empty() { "" } else { ", on ${garden.core.joined(out, " and ")}" } }
@@ -1410,10 +1419,11 @@ fn server_setting(t: Team, mut s: plasma.Screen) {
     s.body.push(.Group { title: if t.hub == "" { "Server" } else { "Change Server" }, items })
 }
 
-/// Whether the person is where `to` leads already: at any part of that use case, or in that view.
+/// Whether the person is where `to` leads already: at that part of that use case, at that run, or in that view.
 fn there(m: Model, to: plasma.Msg) -> bool {
     match to.kind {
-        PART => m.view == APPS && !m.all && m.showing == to.arg / PARTS.len()
+        PART => m.view == APPS && !m.all && m.showing == to.arg / PARTS.len() && m.part == to.arg % PARTS.len()
+        RUN => m.view == QUEUES && m.run != "" && mark_of(m.run) == to.arg
         SHOW => m.view == APPS && !m.all && m.showing == to.arg
         VIEW => m.view == to.arg
         _ => false
@@ -1424,10 +1434,9 @@ pub fn draw(m: Model) -> plasma.Screen {
     let s = draw_view(m)
     // Agents change things all the time, here and in a team, and a sign-in finishes by itself.
     s.follow = .Some(plasma.Msg { kind: TICK })
-    // A dot sits beside the views, on every screen. While tests run it ripples, and leads to the results of
-    // the use case that is being tested: the one that began last, when there are several. There, it only shows.
-    let newest: Option<u64> = .None
-    for i in runs_now(m) { if newest is .Some(n) { if m.turns[n].started >= m.turns[i].started { continue } }; newest = .Some(i) }
+    // A dot sits beside the views, on every screen. While tests run it ripples, and leads to what is running now: of the
+    // run that began last, when there are several. There, it only shows.
+    let newest = newest_run(m)
     let to = if newest is .Some(i) { run_at(m, m.turns[i]) } else { last_at(m) }
     let title: str = if newest is .Some(i) { "${app_name(m, m.turns[i].app)} Tests Running" } else { "No Tests Running" }
     s.live = .Some(plasma.Live { title, message: if there(m, to) { .None } else { .Some(to) }, on: newest is .Some(_) })
@@ -1441,7 +1450,7 @@ fn draw_view(m: Model) -> plasma.Screen {
         if attached_now(m) is .Some(n) { attachment_page(m, n, mut s) } else if m.ticket is .Some(i) { ticket_page(m, i, mut s) } else { track_page(m, mut s) }
         return s
     }
-    if m.view == QUEUES { let s = screen(m, "Queues"); queues(m, mut s); return s }
+    if m.view == QUEUES { if m.run != "" { return run_page(m) }; let s = screen(m, "Queues"); queues(m, mut s); return s }
     if m.view == RELEASES { let s = screen(m, release_title(m)); releases_page(m, mut s); return s }
     if m.spots.is_empty() { let s = screen(m, "Apps"); nothing(mut s); return s }
     let at = m.spots[m.showing]
@@ -1466,6 +1475,8 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
     match msg.kind {
         SHOW => if msg.arg < m.spots.len() { turn(mut m, APPS); place(mut m, msg.arg) }
         VIEW => if msg.arg < VIEWS { turn(mut m, msg.arg); if msg.arg == RELEASES { m.at_release = "" } }
+        // A run that is over by now leads to those that are left.
+        RUN => { turn(mut m, QUEUES); for t in m.turns { if mark_of(t.id) == msg.arg { m.run = t.id.clone() } } }
         TICKET => if msg.arg < m.board.tickets.len() { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }
         ATTACHED => if msg.arg < m.board.attachments.len() { let id = m.board.attachments[msg.arg].id(); m.go("track/$id") }
         SETTING => if msg.arg < SETTINGS_PAGES.len() { turn(mut m, SETTINGS); m.settings = msg.arg; m.sub = "" }
@@ -1558,6 +1569,7 @@ pub fn Model.files_shown(m: Model) -> Vec<garden.core.File> {
         for text in [t.plan.text.clone(), t.plan.ac_text()] { for a in plasma.pictures_in(text) { if out.len() < MOST_PICTURES { out.push(web_picture(a)) } } }
         return out
     }
+    if m.view == QUEUES { for t in m.turns { if t.id == m.run { for n in tests_shown(m, t) { let x = t.live.tests[n]; for s in x.shots { out.push(s.file.clone()) }; if x.video is .Some(v) { out.push(v.clone()) } } } } }
     if m.view != APPS || m.spots.is_empty() { return out }
     let at = m.spots[m.showing]
     if at.case is .Some(k) && m.part == RESULTS {
@@ -1665,8 +1677,8 @@ test "a dot says that tests are running, and leads to the results of the use cas
     let to = dot.message ?? return assert false
     on(mut m, to)
     assert m.path() == "engine/start/later#results" && m.here() == to && plasma.audit(draw(m)) == []
-    // There, at any part of the use case, the dot ripples on but leads nowhere: it would open the same again.
-    for at in ["engine/start/later#results", "engine/start/later"] { m.go(at); assert !idle(m) && (draw(m).live ?? dot).message is .None }
+    // There the dot ripples on but leads nowhere: it would open the same again.
+    assert !idle(m) && (draw(m).live ?? dot).message is .None
     m.go("engine/start/later#results")
     // What is done, what is now, and what is still to come.
     let body = "${draw(m).body}"
@@ -1689,12 +1701,6 @@ test "a dot says that tests are running, and leads to the results of the use cas
     // Another use case of the run says how its own test went.
     m.go("engine/start/runs#results")
     assert "${draw(m).body}".contains("Passed just now")
-    // A test for no use case leaves the dot at the last one that had one, or at the application.
-    m.turns[0].live.tests[1].tags = []
-    assert (draw(m).live ?? dot).message is .None && m.path() == "engine/start/runs#results"
-    m.turns[0].live.tests[0].tags = []
-    on(mut m, (draw(m).live ?? dot).message ?? return assert false)
-    assert m.path() == "engine" && (draw(m).live ?? dot).message is .None
     // Of several runs, it leads to the one that began last.
     m.turns[0].live = going.clone()
     let other = m.turns[0].clone()
@@ -1703,7 +1709,7 @@ test "a dot says that tests are running, and leads to the results of the use cas
     other.started = "2026-12-27T13:00:02Z"
     m.turns.push(other)
     on(mut m, (draw(m).live ?? dot).message ?? return assert false)
-    assert m.path() == "car"
+    assert m.path() == "queues/b"
     // Silent for too long: it was cut off, and says so instead of pulsing for ever.
     m.now = "2026-12-27T13:02:00Z"
     assert idle(m) && m.fell_silent(60) && !m.fell_silent(30)
@@ -1995,17 +2001,17 @@ test "a dot's form says where its results come from, its inside how it stands, a
         let where = match kind { "own" => ", a person's own machine", "cloud" => ", a cloud agent's machine", _ => "" }
         assert told == "Helper on m$where: 1 test, 2026-12-27 13:00 UTC, at ${commit[..7]}${if commit == "1111111" { ", not the newest" } else { "" }}"
     }
-    // While agents are at it, the outline has the form of their machines.
+    // While agents are at it, the line around it is a circle, whichever machines they have: words say which.
     let m = Model.new(g, tests)
     m.now = "2026-12-27T13:00:30Z"
     m.go("track")
     assert outline(table(m).1[0].cells[2]) == ""
     m.machines = [busy_machine("cloud", "box")]
-    assert outline(table(m).1[0].cells[2]) == "Square" && said(table(m).1[0].cells[2]).contains("in progress by box on a cloud agent's machine")
+    assert outline(table(m).1[0].cells[2]) == "Round" && said(table(m).1[0].cells[2]).contains("in progress by box on a cloud agent's machine")
     m.machines = [busy_machine("own", "mac")]
     assert outline(table(m).1[0].cells[2]) == "Round"
     m.machines = [busy_machine("own", "mac"), busy_machine("cloud", "box")]
-    assert outline(table(m).1[0].cells[2]) == "Half"
+    assert outline(table(m).1[0].cells[2]) == "Round"
 }
 
 test "Back and Forward go through what was shown, and the AC opens to be edited" {
