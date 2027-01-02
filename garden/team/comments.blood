@@ -1,0 +1,91 @@
+/// Garden's own comment in a pull request, and a look at one that somebody else wrote.
+namespace garden.team
+
+@derive(Eq, Show, std.Json)
+pub struct Comment { pub id: u64 = 0, pub html_url: str = "", pub issue_url: str = "", pub body: str = "", pub updated_at: str = "" }
+@derive(std.Json)
+struct AllComments { all: Vec<Comment> = [] }
+@derive(std.Json)
+struct RepoSeen { private: bool = false }
+@derive(std.Json)
+struct Written { body: str }
+
+fn github_no(why: str) -> garden.records.Error { garden.records.Error { why: why.clone() } }
+
+/// Whether this Garden asks the real GitHub, and not one of its own tests'.
+pub fn is_real_github() -> bool needs { std.sys.Env } { github() == GITHUB }
+
+/// Writes to GitHub. Only a 200 or 201 is good, and its answer comes back.
+fn tell_github(method: http.Method, path: str, json: str, token: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    let at = github()
+    let here = at != GITHUB
+    let req = http.ClientRequest.new(method, "$at$path").with_header("Accept", "application/vnd.github+json").with_header("User-Agent", "garden").with_header("X-GitHub-Api-Version", "2022-11-28") catch { _ => fail github_no("GitHub can't be asked for $path") }
+    req = req.with_header("Authorization", "Bearer $token") catch { _ => fail github_no("the GitHub token can't be sent") }
+    req = req.with_bytes_body(std.bytes.of_str(json).view_of().to_vec()).with_header("Content-Type", "application/json") catch { _ => fail github_no("the comment can't be sent") }
+    req = req.with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: 30000, total_ms: 30000, idle_ms: 15000 })
+    let w = way(at)?
+    provide { Detour(w), Lookup(w), http.tls.Live } {
+        let r = http.HttpStream.open(req, http.StreamConfig { allow_http: here, allow_private_ips: here, read_chunk_bytes: 65536 }) catch { e => fail github_no("GitHub: $e") }
+        let status = r.status().to_u64()
+        let text = r.read_all_text() catch { _ => "" }
+        r.close()
+        if status == 401 || status == 403 || status == 404 { fail github_no("GitHub doesn't let this token write there (status $status)") }
+        if status != 200 && status != 201 { fail github_no("GitHub answered $status") }
+        text
+    }
+}
+
+/// Whether only people who were let in see `repo`. What GitHub doesn't say counts as public.
+pub fn is_private_repo(repo: str, token: str) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    if !is_repo(repo) { fail github_no("`$repo` isn't a GitHub repository") }
+    (std.json.decode<RepoSeen>(ask_github("/repos/$repo", false, token)?) catch { _ => RepoSeen {} }).private
+}
+
+/// The number of a comment from its address, if it is one in the pull request `pr`.
+pub fn comment_number(pr: str, address: str) -> Option<str> {
+    let (repo, n) = pull_of(pr) ?? return .None
+    let (own, m) = pull_of(address) ?? return .None
+    let at = address.find("#issuecomment-") ?? return .None
+    let id = address[at + 14..].clone()
+    if own.lower() != repo.lower() || m != n || id.len() > 18 || !is_digits(id) { return .None }
+    .Some(id)
+}
+
+/// Comment `id`, if it is in the pull request `pr`.
+pub fn comment_in(pr: str, id: str, token: str) -> Comment needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    let (repo, n) = pull_of(pr) ?? fail github_no("$pr isn't a GitHub pull request's address")
+    if !is_digits(id) { fail github_no("`$id` isn't a comment's number") }
+    let c = std.json.decode<Comment>(ask_github("/repos/$repo/issues/comments/$id", false, token)?) catch { _ => fail github_no("GitHub's answer about that comment can't be read") }
+    if !c.issue_url.ends_with("/issues/$n") { fail github_no("that comment isn't in $pr") }
+    c
+}
+
+/// Garden's comment in `pr` that begins with `mark`, if there is one.
+pub fn own_comment(pr: str, mark: str, token: str) -> Option<Comment> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    let (repo, n) = pull_of(pr) ?? fail github_no("$pr isn't a GitHub pull request's address")
+    for page in 1..21 {
+        let all = (std.json.decode<AllComments>("{\"all\":${ask_github("/repos/$repo/issues/$n/comments?per_page=100&page=$page", false, token)?}}") catch { _ => fail github_no("GitHub's answer about the comments of $pr can't be read") }).all
+        for c in all { if c.body.starts_with(mark) { return .Some(c.clone()) } }
+        if all.len() < 100 { return .None }
+    }
+    fail github_no("$pr has over 2,000 comments, so Garden can't tell whether its own is there")
+}
+
+/// Writes Garden's comment in `pr`: into the one that is there, or as a new one.
+pub fn write_comment(pr: str, was: Option<Comment>, body: str, token: str) -> Comment needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    let (repo, n) = pull_of(pr) ?? fail github_no("$pr isn't a GitHub pull request's address")
+    let json = std.json.encode(Written { body: body.clone() })
+    let said = match was { .Some(c) => tell_github(.Patch, "/repos/$repo/issues/comments/${c.id}", json, token)?, .None => tell_github(.Post, "/repos/$repo/issues/$n/comments", json, token)? }
+    let c = std.json.decode<Comment>(said) catch { _ => fail github_no("GitHub's answer can't be read") }
+    if comment_number(pr, c.html_url) is .None { fail github_no("GitHub named no address for the comment") }
+    c
+}
+
+/// Whether GitHub has the commit `sha` of `repo`, whose files the comment shows.
+pub fn has_commit(repo: str, sha: str, token: str) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } { commit_of(repo, sha, token)?.sha == sha }
+
+test "only a comment in the ticket's own pull request is one" {
+    let pr = "https://github.com/a/b/pull/2"
+    assert comment_number(pr, "https://github.com/a/b/pull/2#issuecomment-77") == .Some("77") && comment_number(pr, "https://github.com/A/b/pull/2#issuecomment-7") == .Some("7")
+    for x in ["https://github.com/a/b/pull/3#issuecomment-77", "https://github.com/a/c/pull/2#issuecomment-77", "https://github.com/a/b/pull/2", "https://github.com/a/b/pull/2#issuecomment-", "https://github.com/a/b/pull/2#issuecomment-7x", "https://example.com/#issuecomment-7"] { assert comment_number(pr, x) is .None }
+}

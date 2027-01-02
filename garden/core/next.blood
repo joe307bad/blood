@@ -38,7 +38,7 @@ pub fn next_step(a: App, t: Ticket, all: Vec<Standing>) -> str {
             "cases" => "choose its use cases with save_ticket; new ones first go into the project's garden.toml"
             "scenario" | "results" => if t.cases.is_empty() && needs == "scenario" { "choose its use cases with save_ticket" } else { "call start_run with ticket ${t.id}: it names the tests that are left, and only those need to run" }
             "tests" => "tag a test with each criterion that has none"
-            "posted" => if t.pr == "" { "open its pull request, and give the address to save_ticket as `pr`" } else { "show the screenshots of the passing tests in a comment of ${t.pr}, and hand in its address with add_evidence, gate ${s.gate}" }
+            "posted" => if t.pr == "" { "open its pull request, and give the address to save_ticket as `pr`" } else if t.pr.starts_with("https://github.com/") { "call post_screenshots with ticket ${t.id}: Garden puts the screenshots of the passed tests in a comment of ${t.pr}" } else { "show the screenshots of the passing tests in a comment of ${t.pr}, and hand in its address with add_evidence, gate ${s.gate}" }
             "pictures" => "take a screenshot in each test that has none"
             "link" => "hand in the link with add_evidence, gate ${s.gate}"
             "picture" => "hand in the picture with add_evidence, gate ${s.gate}"

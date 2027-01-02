@@ -13,7 +13,7 @@ from origins import Session
 # Each ticket and its use cases. The till's is through every gate before anything here begins.
 TICKETS = {'Pay by card': ['pay'], 'Show the shelf': ['list'], 'Sell everything': ['pay', 'list'], 'Open the till': ['till'], 'Lock the drawer': ['till', 'list']}
 TESTS = [('A card is taken', 'pay'), ('A receipt is printed', 'pay'), ('A refund is given', 'pay'), ('The shelf is listed', 'list'), ('The till opens', 'till')]
-PR = 'https://github.com/example/shop/pull/7'
+PR = 'https://example.org/shop/pull/7'
 GATE = 'Scenario passed'
 
 

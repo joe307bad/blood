@@ -1,0 +1,123 @@
+/// The comment in a pull request that shows a ticket's screenshots, which Garden writes itself: what is in it, what somebody
+/// decides before its pictures go to a public repository, and when it is out of date.
+namespace garden.core
+
+/// What was said of something private that stands in a ticket's pictures or its tests' names: it may be seen, or it is
+/// covered. It holds for the same words in the next run's pictures too.
+@derive(Eq, Show, std.Json)
+pub struct Choice { pub what: str, pub words: str = "", pub cover: bool = false, pub by: str = "", pub at: str = "" }
+/// Those of one ticket, kept beside the recordings, where a Garden from before this passes over them.
+@derive(Eq, Show, std.Json)
+pub struct Choices { pub shots: str, pub choices: Vec<Choice> = [] }
+
+/// One thing to decide, wherever it stands: its name for an agent, what it is, where it is, and the marks it is made of.
+@derive(Eq, Show)
+pub struct Doubt { pub id: str, pub words: str, pub places: Vec<str> = [], pub marks: Vec<Mark> = [] }
+
+/// The ticket's tests at its commit with their screenshots, and for each picture the file it is. A comment shows no videos.
+pub fn screenshots(t: Ticket, tests: Vec<Test>) -> (Entry, Vec<(str, File)>) fails { Invalid } {
+    let (e, all) = result_of(t, "", tests)?
+    e.title = ""
+    e.about = ""
+    let files: Vec<(str, File)> = []
+    for (name, f) in all { if !f.is_video() { files.push((name.clone(), f.clone())) } }
+    let tests_: Vec<Shown> = []
+    for s in e.tests { let one = Shown { name: s.name.clone(), passed: s.passed }; for m in s.media { if !m.is_video() { one.media.push(Media { file: m.file.clone() }) } }; tests_.push(one) }
+    e.tests = tests_
+    (e, files)
+}
+
+/// The use cases of which no passed test at the ticket's commit has a picture.
+pub fn without_picture(t: Ticket, tests: Vec<Test>) -> Vec<str> {
+    let (head, out): (str, Vec<str>) = (head_of(t, tests), [])
+    for k in t.cases {
+        let seen = false
+        for x in of_case(t, k, tests) { if x.last is .Some(o) { if o.passed && same(o.commit, head) && !o.shots.is_empty() { seen = true } } }
+        if !seen { out.push(k.clone()) }
+    }
+    out
+}
+
+/// When the newest result at the ticket's commit was handed in.
+pub fn newest_run(t: Ticket, tests: Vec<Test>) -> str {
+    let (head, when): (str, str) = (head_of(t, tests), "")
+    for k in t.cases { for x in of_case(t, k, tests) { if x.last is .Some(o) { if same(o.commit, head) && o.at > when { when = o.at.clone() } } } }
+    when
+}
+
+/// What of `marks` nobody has decided yet: the same words in ten pictures are one. `files` says which picture is which.
+pub fn doubts(marks: Vec<Mark>, choices: Vec<Choice>, files: Vec<(str, File)>, open: bool = true) -> Vec<Doubt> {
+    let out: Vec<Doubt> = []
+    for m in marks {
+        let what = if m.text != "" { m.text.clone() } else { let own = m.file.clone(); for (name, f) in files { if name == m.file { own = f.name.clone() } }; own }
+        let id = mark_id(m.kind, what, "screenshots")
+        if open && choices.any(|c: Choice| -> bool { c.what == id }) { continue }
+        let known = false
+        for d in mut out { if d.id == id { known = true; d.places.push(m.place.clone()); d.marks.push(m.clone()) } }
+        if !known { out.push(Doubt { id, words: m.words(), places: [m.place.clone()], marks: [m.clone()] }) }
+    }
+    out
+}
+
+/// What of a ticket's id stays when it is renamed.
+pub fn ticket_code(id: str) -> str { let code = parted(id).0; if code == "" { id.clone() } else { code } }
+/// By what Garden finds its own comment again, also after the ticket was renamed.
+pub fn comment_mark(id: str) -> str { "<!-- garden: screenshots of ${ticket_code(id)} -->" }
+
+/// A test's name as it is, whatever is in it: no heading, tag, link or mention comes of it.
+fn plainly_shown(text: str) -> str {
+    let out = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", " ").replace("#", "&#35;").replace("\\", "&#92;")
+    for (a, b) in [("[", "&#91;"), ("]", "&#93;"), ("*", "&#42;"), ("_", "&#95;"), ("`", "&#96;"), ("@", "@<!-- -->")] { out = out.replace(a, b) }
+    out
+}
+
+/// The comment: a part for each test, with its pictures at `base`. What has none is named.
+pub fn screenshots_comment(t: Ticket, e: Entry, base: str, lacking: Vec<str>) -> str {
+    let out = "${comment_mark(t.id)}\nScreenshots of the newest passed run, at ${short(e.commit)}.\n"
+    if !lacking.is_empty() { out.push("\nWithout a screenshot: ${joined(lacking, ", ")}.\n") }
+    for s in e.tests {
+        out.push("\n## ${plainly_shown(s.name)}\n\n")
+        if s.media.is_empty() { out.push("No screenshots.\n") }
+        for m in s.media { out.push("<img src=\"$base${m.file}\" width=\"420\">\n") }
+    }
+    out
+}
+
+/// Whether a comment shows a picture at all.
+pub fn has_picture(body: str) -> bool { let b = body.lower(); b.contains("<img ") || b.contains("![") || b.contains("github.com/user-attachments/assets/") }
+
+/// Why the comment handed in for a ticket no longer shows what its tests do, or "". One from before Garden looked at them
+/// counts as it did.
+pub fn Evidence.out_of_date(e: Evidence, t: Ticket, tests: Vec<Test>) -> str {
+    if !e.looked { return "" }
+    if !e.lacking.is_empty() { return "no picture of ${joined(e.lacking, ", ")}" }
+    if newest_run(t, tests) > e.at { return "there are newer screenshots than in ${e.address}" }
+    ""
+}
+
+fn a_shot(n: str) -> Shot { Shot { file: File { name: n.clone() } } }
+fn a_mark(file: str, text: str) -> Mark { Mark { id: "$file $text", kind: "ip", text: text.clone(), place: "in ${stem(file)}", file: file.clone(), w: 1 } }
+test "a comment has a part for each test, and names become no mention or tag" {
+    let t = Ticket { id: "abcd2-pay", app: "shop", cases: ["shop/buy/pay", "shop/buy/old"], head: "abc1234ff" }
+    let x = Test { id: "x", app: "shop", name: "@joe pays <b>", file: "a.robot", tags: ["case:shop/buy/pay"], last: .Some(Outcome { passed: true, commit: "abc1234ff", at: "2", shots: [a_shot("aa.png"), a_shot("bb.png")] }) }
+    let y = Test { id: "y", app: "shop", name: "Old", file: "a.robot", tags: ["case:shop/buy/old"], last: .Some(Outcome { passed: true, commit: "abc1234ff", at: "3" }) }
+    let tests: Vec<Test> = [x, y]
+    let (e, files) = screenshots(t, tests)?
+    assert files.len() == 2 && without_picture(t, tests) == ["shop/buy/old"] && newest_run(t, tests) == "3"
+    let said = screenshots_comment(t, e, "https://x/", without_picture(t, tests))
+    assert said.starts_with("<!-- garden: screenshots of abcd2 -->") && said.contains("@<!-- -->joe pays &lt;b&gt;") && said.contains("<img src=\"https://x/picture-2.png\"") && said.contains("Without a screenshot: shop/buy/old") && has_picture(said)
+    let one = Evidence { gate: "shots", address: "https://github.com/o/r/pull/1#issuecomment-1", at: "3", looked: true }
+    assert one.out_of_date(t, tests) == ""
+    one.at = "2"
+    assert one.out_of_date(t, tests).contains("newer")
+    one.lacking = ["shop/buy/old"]
+    assert one.out_of_date(t, tests).contains("no picture of shop/buy/old")
+    one.looked = false
+    assert one.out_of_date(t, tests) == ""
+}
+test "the same words in several pictures are decided once, for the next run too" {
+    let marks: Vec<Mark> = [a_mark("picture-1.png", "192.0.2.1"), a_mark("picture-2.png", "192.0.2.1"), a_mark("picture-2.png", "192.0.2.2")]
+    let all = doubts(marks, [], [])
+    assert all.len() == 2 && all[0].places == ["in picture-1", "in picture-2"]
+    assert doubts(marks, [Choice { what: all[0].id.clone() }], []).len() == 1 && doubts(marks, [Choice { what: all[0].id.clone() }], [], false).len() == 2
+}

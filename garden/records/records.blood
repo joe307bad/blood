@@ -444,6 +444,14 @@ fn Book.note_turn(mut b: Book, all: Vec<garden.core.Event>) needs { std.sys.Fs, 
     if out.len() == 2 && out[0].event == "run-ended" && out[1].event == "run-began" && out[0].ticket == out[1].ticket && out[0].turn == out[1].turn { return }
     b.note(out)?
 }
+/// What was decided about private things in a ticket's screenshots. It follows the ticket when that is renamed.
+pub fn Book.choices(mut b: Book, ticket: str) -> garden.core.Choices needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let none = garden.core.Choices { shots: ticket.clone() }
+    let text = b.text_of("SELECT recording FROM recordings WHERE id = ?", [bsqlite.OwnedVal.text("shots-${garden.core.ticket_code(ticket)}")])?
+    if text == "" { none } else { std.json.decode<garden.core.Choices>(text) catch { _ => none } }
+}
+pub fn Book.keep_choices(mut b: Book, c: garden.core.Choices) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.put("recordings", "shots-${garden.core.ticket_code(c.shots)}", std.json.encode(c))? }
+
 /// Every machine's queue.
 pub fn Book.turns(mut b: Book) -> Vec<garden.core.Turn> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let out: Vec<garden.core.Turn> = []

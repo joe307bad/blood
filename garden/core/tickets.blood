@@ -48,7 +48,9 @@ fn numbered(l: str) -> str {
 
 /// Something handed in for a gate: a number, a picture or an address, and the commit it is about.
 @derive(Eq, Show, std.Json)
-pub struct Evidence { pub gate: str, pub value: f64 = 0.0, pub file: Option<File> = .None, pub address: str = "", pub commit: str = "", pub at: str = "", pub machine: str = "", pub agent: str = "", pub kind: str = "" }
+pub struct Evidence { pub gate: str, pub value: f64 = 0.0, pub file: Option<File> = .None, pub address: str = "", pub commit: str = "", pub at: str = "", pub machine: str = "", pub agent: str = "", pub kind: str = ""
+    /// Of screenshots in a pull request: that Garden saw them there, and which use cases have none.
+    pub looked: bool = false, pub lacking: Vec<str> = [] }
 
 /// How a ticket stood at a gate when it was last checked, and why.
 @derive(Eq, Show, std.Json)

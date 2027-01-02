@@ -42,11 +42,11 @@ case "$1" in
     told "A newer commit, $new, and nobody called check_gates" "$(garden tickets | grep go)"
     # Without an address on GitHub, the branch in the checkout says which commit is the newest.
     agent 'save_ticket {"id":"go","pr":""}' 'check_gates {"ticket":"go"}' >/dev/null; open_ "Scenario passed"; told "After check_gates" "$(gate "Scenario passed")" ;;
-  any-link) # The screenshots' address is taken as it is.
+  any-link) # An address that isn't in the ticket's own pull request is refused.
     shop; ran PASS ""; agent 'start_run {"app":"shop","ticket":"go"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'save_ticket {"id":"go","pr":"https://example.org/pull/1"}' >/dev/null; open_ "Screenshots in the PR"
-    agent 'add_evidence {"ticket":"go","gate":"shots","link":"https://example.com/nothing-here"}' >/dev/null; stands "Screenshots in the PR"; has "$(garden tickets)" "go): 4 of 4"
+    out=$(agent 'add_evidence {"ticket":"go","gate":"shots","link":"https://example.com/nothing-here"}'); has "$out" "a comment in the ticket's own pull request"; open_ "Screenshots in the PR"
     told "An address of a page that isn't there" "$(gate "Screenshots in the PR")" ;;
-  old-pictures) # The tests pass again at a newer commit, and the comment shows the pictures of the one before.
+  old-pictures) # The same where the pull request isn't on GitHub, so that Garden can't look at the comment. On GitHub it does: shots.robot.
     shop; green; git commit -q --allow-empty -m "newer"; new=$(git rev-parse --short=7 HEAD); agent 'check_gates {"ticket":"go"}' >/dev/null
     printf 'another' > shot.png; agent 'start_run {"app":"shop","ticket":"go"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'check_gates {"ticket":"go"}' >/dev/null
     has "$(gate "Scenario passed")" "$new"; stands "Screenshots in the PR"; told "New pictures at $new, and the old comment" "$(garden ticket go | grep "passed: S")" ;;

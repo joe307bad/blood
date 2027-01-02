@@ -343,6 +343,35 @@ id = "shared"
 name = "The history reaches the team, counts nothing twice, and an older Garden keeps it"
 
 [[scenario]]
+id = "shots"
+name = "Garden shows the screenshots in the pull request"
+about = "An agent only asks for it. Garden takes the pictures of the newest passed run."
+
+[[scenario.case]]
+id = "post"
+name = "Garden writes one comment with the screenshots of each test"
+
+[[scenario.case]]
+id = "again"
+name = "Posting again changes that comment and adds no other"
+
+[[scenario.case]]
+id = "every"
+name = "A use case without a picture is named"
+
+[[scenario.case]]
+id = "hand"
+name = "An address handed in by hand is looked at before it counts"
+
+[[scenario.case]]
+id = "private"
+name = "What may be private is decided before a public repository has it"
+
+[[scenario.case]]
+id = "before"
+name = "A ticket that was green before stays green"
+
+[[scenario]]
 id = "monitor"
 name = "People see how work flows"
 about = "How many tickets come in and how many are merged, on a Mac and on an iPhone."

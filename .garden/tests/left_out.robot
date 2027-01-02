@@ -24,11 +24,12 @@ Without a pull request on GitHub a newer commit is noticed only when somebody as
     [Tags]    case:garden/left-out/green    AC-2    AC-3
     Shown    no-check
 
-Any address counts as the screenshots in the pull request
+An address elsewhere does not count as the screenshots in the pull request
     [Tags]    case:garden/left-out/green    AC-2    AC-3    AC-5
     Shown    any-link
 
-An old comment with screenshots counts for newer pictures
+An old comment with screenshots counts for newer pictures where the pull request is not on GitHub
+    [Documentation]    On GitHub Garden looks at the comment: shots.robot.
     [Tags]    case:garden/left-out/green    AC-2    AC-3    AC-5
     Shown    old-pictures
 

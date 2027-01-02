@@ -80,6 +80,8 @@ fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
         tool("end_work", "Say that you stopped", "Says that you no longer work on the step you gave to `start_work`: it is done, or you wait for somebody.", "\"agent\":{\"type\":\"string\",\"description\":\"which of the agents in this session; all of them if left out\"}", "")?
         tool("add_evidence", "Hand in evidence", "Hands Garden what proves something. `output` is the folder of a run, or the path of one output.xml of Robot's: every test in it is recorded, with its pictures and video, at the commit being tested; rerunning one test changes only that test. Or, for a ticket's `gate`: a `number` (a benchmark), a `picture` (an image file), or a `link`: for the gate `shots`, the address of the PR comment that shows the screenshots of the passing scenario; for the gate `pr`, the pull request itself.",
             "$TICKET,\"app\":{\"type\":\"string\"},\"output\":{\"type\":\"string\",\"description\":\"folder of the run, or path of one output.xml\"},\"gate\":{\"type\":\"string\"},\"number\":{\"type\":\"number\"},\"picture\":{\"type\":\"string\"},\"link\":{\"type\":\"string\"}", "")?
+        tool("post_screenshots", "Show the screenshots in the pull request", "Garden writes a comment in the ticket's pull request with the screenshots of its newest passed run, a part for each test, or changes the one it wrote before. It answers what in them may be private, which nobody has decided yet, if the repository is public: then nothing is posted until each is in `fine` or `cover`.",
+            "$TICKET,\"fine\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"ids of what everybody may see\"},\"cover\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"ids of what is painted over, in pictures of the next runs too\"}", "\"ticket\"")?
         tool("check_gates", "Check a ticket's gates", "Finds the pull request's newest commit, reads the tests' files again, and works out every gate of the ticket from the evidence. Results from older commits don't count.", TICKET, "\"ticket\"")?
     ]
 }
@@ -315,7 +317,7 @@ fn describe_ticket(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec
 }
 
 /// One tool call: what to say, or why not. Bad arguments are answers too, so an agent can correct itself.
-fn answer(argv: Vec<str>, mut given: Vec<Given>, call: mcp.Tool.Call, me: Begun) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid, std.json.Bad } {
+fn answer(argv: Vec<str>, mut given: Vec<Given>, call: mcp.Tool.Call, me: Begun) -> str needs { garden.team.Lens, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid, std.json.Bad } {
     let ask_for = gate(argv, 20)
     // Nobody has to sign in for this one: the same call works later.
     if was_busy(ask_for) { fail garden.core.Invalid { at: "garden", why: ask_for } }
@@ -337,6 +339,7 @@ fn answer(argv: Vec<str>, mut given: Vec<Given>, call: mcp.Tool.Call, me: Begun)
         "end_run" => end_run(argv, mut given, call.decode<End>()?.app)?
         "start_work" => start_work(argv, call.decode<StartWork>()?)?
         "end_work" => end_work(argv, call.decode<EndWork>()?.agent)?
+        "post_screenshots" => post_screenshots(argv, call.decode<PostShots>()?)?
         "add_evidence" => { let x = call.decode<Hand>()?; let before = used(argv, mut given, x)?; let said = add_all(argv, given, x, me)?; "$before$said${others_wait(argv, x)}" }
         "check_gates" => check_gates(argv, call.decode<Which>()?.ticket)?
         "add_attachment" => add_attachment(argv, call.decode<Attach>()?)?
@@ -1068,8 +1071,20 @@ fn prune(mut book: garden.records.Book, argv: Vec<str>, old: bool) needs { std.s
 }
 
 /// A number, a picture or a link for one gate of a ticket.
+/// Whether the gate that `x` is for waits for screenshots in the pull request.
+fn is_for_screenshots(argv: Vec<str>, x: Hand) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
+    let book = open(argv)?
+    defer book.close()
+    let g = book.board() catch { e => fail sorry(e) }
+    let t = g.tickets[g.ticket(x.ticket) ?? fail garden.core.Invalid { at: x.ticket.clone(), why: "there is no such ticket" }]
+    for y in t.gates { if y.id == x.gate { return y.needs == "posted" } }
+    for y in g.apps[g.app(t.app) ?? return false].all_gates() { if y.id == x.gate { return y.needs == "posted" } }
+    false
+}
 fn hand_in(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
     if x.ticket == "" || x.gate == "" { fail garden.core.Invalid { at: "arguments", why: "a number, a picture or a link is for a ticket's `gate`: give `ticket` and `gate`" } }
+    if x.link != "" && !garden.core.is_address(x.link) { fail garden.core.Invalid { at: x.link.clone(), why: "isn't a plain https address" } }
+    let seen: Option<garden.core.Evidence> = if x.link != "" && is_for_screenshots(argv, x)? { .Some(seen_by_hand(argv, x.ticket, garden.core.Evidence { gate: x.gate.clone(), address: x.link.clone(), at: now() })?) } else { .None }
     let held = lock(argv)?
     defer held.release()
     let book = open(argv)?
@@ -1082,7 +1097,8 @@ fn hand_in(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.
     let e = garden.core.Evidence { gate: x.gate.clone(), commit, at: now(), machine: machine_name(), agent: who_ran(.None, mut book)?, kind: kind_here() }
     if x.number is .Some(v) { e.value = v }
     if x.picture != "" { let (f, _) = garden.team.keep_file(mut book, book_path(argv), x.picture, x.gate) catch { err => fail garden.core.Invalid { at: x.picture.clone(), why: err.why.clone() } }; e.file = .Some(f) }
-    if x.link != "" { if !garden.core.is_address(x.link) { fail garden.core.Invalid { at: x.link.clone(), why: "isn't a plain https address" } }; e.address = x.link.clone() }
+    if x.link != "" { e.address = x.link.clone() }
+    if seen is .Some(s) { e.at = s.at.clone(); e.looked = s.looked; e.lacking = s.lacking.clone() }
     let after = if x.gate == "pr" && x.link != "" {
         let c = g.clone()
         c.tickets[i].pr = x.link.clone()

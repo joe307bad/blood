@@ -19,12 +19,27 @@ OLDER = '/Applications/Garden.app/Contents/Helpers/Garden Updater.app/Contents/M
 class GitHub:
     """What of GitHub Garden asks for, as its own documentation says it answers."""
     def __init__(self):
+        # Each pull request has a comment with a picture, which has its number, until a test says otherwise.
+        self.comments, self.private, self.wrote, self.commits = {}, False, [], lambda sha: False
         self.pulls, self.main, self.asked, self.refuses, self.behind, self.old = {}, 'f' * 40, [], 0, set(), set()
         me = self
 
         class Answers(http.server.BaseHTTPRequestHandler):
             def log_message(self, *a):
                 pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['body']
+                me.wrote.append((self.command, self.path, self.headers.get('Authorization', '')))
+                n = int(self.path.rsplit('/', 2)[1]) if self.command == 'POST' else None
+                id = max([900, *me.comments]) + 1 if n else int(self.path.rsplit('/', 1)[1])
+                if n:
+                    me.comment(id, n, body)
+                else:
+                    me.comments[id].update(body=body, updated_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+                said = json.dumps(me.comments[id]).encode()
+                self.send_response(201 if n else 200), self.send_header('Content-Length', str(len(said))), self.end_headers(), self.wfile.write(said)
+            do_PATCH = do_POST
 
             def do_GET(self):
                 me.asked.append((time.time(), self.path, self.headers.get('If-None-Match', '')))
@@ -54,10 +69,24 @@ class GitHub:
             return (200, dict(p, merged=p['merged_at'] is not None), '') if p else (404, {}, '')
         if path == at + '/commits/HEAD':
             return 200, self.main if accept.endswith('.sha') else {'sha': self.main}, ''
+        if path == at:
+            return 200, {'full_name': REPO, 'private': self.private}, ''
+        if path.startswith(at + '/issues/comments/'):
+            id = int(path.rsplit('/', 1)[1])
+            c = self.comments.get(id) or (self.comment(id, id, '![The till](https://example.com/till.png)') if id in self.pulls else None)
+            return (200, c, '') if c else (404, {}, '')
+        if path.startswith(at + '/issues/') and path.endswith('/comments'):
+            return 200, [c for c in self.comments.values() if c['issue_url'].endswith('/' + path.split('/')[-2])], ''
+        if path.startswith(at + '/commits/') and self.commits(path.rsplit('/', 1)[1]):
+            return 200, {'sha': path.rsplit('/', 1)[1]}, ''
         if path.startswith(at + '/compare/'):
             head = path.rsplit('...', 1)[1]
             return 200, {'base_commit': {'sha': self.main}, 'behind_by': 1 if head in self.behind else 0}, ''
         return 404, {}, ''
+
+    def comment(self, id, n, body, at=None):
+        self.comments[id] = {'id': id, 'html_url': PR % n + '#issuecomment-%d' % id, 'issue_url': 'https://api.github.com/repos/%s/issues/%d' % (REPO, n), 'body': body, 'updated_at': at or time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+        return self.comments[id]
 
     def pull(self, n, **more):
         now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
@@ -98,7 +127,7 @@ class asking:
             s.call('save_ticket', id=t, name='The ' + t, app='shop', criteria=['It works'], cases=['shop/sell/all'], pr=PR % n)
         self._test(s)
         for t in TICKETS:
-            s.call('add_evidence', ticket=t, gate='shots', link=PR % TICKETS[t] + '#issuecomment-1')
+            s.call('add_evidence', ticket=t, gate='shots', link=PR % TICKETS[t] + '#issuecomment-%d' % TICKETS[t])
             said = s.call('check_gates', ticket=t)
             assert 'not through every gate' not in said, said
         self._close(s)
@@ -115,7 +144,7 @@ class asking:
                 os.remove(self.db + e)
         shutil.copy(self.db + '.first', self.db)
         h = self.hub
-        h.pulls.clear(), h.behind.clear(), h.old.clear()
+        h.comments.clear(), h.pulls.clear(), h.behind.clear(), h.old.clear()
         h.main, h.refuses, h.asked[:] = 'f' * 40, 0, []
         for n in TICKETS.values():
             h.pull(n, head={'sha': self.head})
@@ -340,7 +369,7 @@ class asking:
         s.call('save_ticket', id='drawer', pr=PR % 4)
         self._test(s, 'drawer')
         s.call('end_work', agent='Claude')
-        s.call('add_evidence', ticket='drawer', gate='shots', link=PR % 4 + '#issuecomment-1')
+        s.call('add_evidence', ticket='drawer', gate='shots', link=PR % 4 + '#issuecomment-4')
         assert 'not through every gate' not in s.call('check_gates', ticket='drawer')
         self.hub.pull(4, head={'sha': 'b' * 40})
         self._asks_again()

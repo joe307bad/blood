@@ -67,7 +67,7 @@ Each was left out in an empty project with the real `garden mcp`. `skipped.sh NA
 
 #### 5. Show the right screenshots in the pull request
 
-- **Garden now:** Takes any https address, without opening it. It doesn't look at whether it is a comment, in this pull request, or has pictures. It stays when newer pictures exist.
+- **Garden now:** Since 2027-01-02 (ycwy5, `shots.robot`) it writes the comment itself when an agent calls `post_screenshots`, and looks at one that is handed in: a comment of this pull request, with a picture, no older than the run. What follows is only so for a pull request that isn't on GitHub: there it takes any address inside that pull request.
 - **Left out:** "Screenshots in the PR" is green with an empty, old or foreign page.
 - **Can people tell?** Only who opens the link.
 - **Code:** `garden/core/common.blood: pub fn is_address`, `garden/core/gates.blood: "posted" =>`
