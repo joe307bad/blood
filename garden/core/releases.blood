@@ -171,7 +171,7 @@ pub fn Release.stands(r: Release, g: Board, known: Vec<Test>, runs: Vec<Recordin
         let y = x.clone()
         for k in known { if k.id == x.id { y.last = k.last.clone() } }
         let o = outcome_at(y, runs, r.commit) ?? { p.left.push(Lacking { of: x.id.clone(), name: x.name.clone(), file: x.file.clone() }); continue }
-        if o.passed { p.passed += 1 } else { p.failed.push(Lacking { of: x.id.clone(), name: x.name.clone(), file: x.file.clone(), why: o.why.clone() }) }
+        if o.counts() { p.passed += 1 } else { p.failed.push(Lacking { of: x.id.clone(), name: x.name.clone(), file: x.file.clone(), why: if o.passed { o.doubt.clone() } else { o.why.clone() } }) }
     }
     if p.total == 0 { p.lacks.push("${short(r.commit)} has no regression tests") }
     if p.failed.len() > 0 { p.lacks.push("${p.failed.len()} ${if p.failed.len() == 1 { "test" } else { "tests" }} failed") }
@@ -187,7 +187,7 @@ pub fn Release.stands(r: Release, g: Board, known: Vec<Test>, runs: Vec<Recordin
             let z = y.clone()
             for k in known { if k.id == y.id { z.last = k.last.clone() } }
             let o = outcome_at(z, runs, r.commit) ?? continue
-            if !o.passed { x.failed = true }
+            if !o.counts() { x.failed = true }
             for n in o.numbers {
                 if a.today(n.of) != path { continue }
                 if x.value is .Some(v) { if !b.fits(v, x.unit) || b.fits(n.value, n.unit) && o.at < x.at { continue } }

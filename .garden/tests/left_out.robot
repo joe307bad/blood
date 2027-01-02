@@ -7,15 +7,15 @@ Library           steps/teamwork.py
 Suite Setup       Build Garden
 
 *** Test Cases ***
-Results that no run wrote turn a gate green
+Results that no run wrote turn no gate green
     [Tags]    case:garden/left-out/green    AC-2    AC-3    AC-5
     Shown    hand-written
 
-Results without a turn count for whatever is checked out
+Results without a turn count for the version that ran
     [Tags]    case:garden/left-out/green    AC-2    AC-3    AC-5
     Shown    no-turn
 
-Results of changed files count for the commit without them
+Results of changed files don't count for the commit without them
     [Tags]    case:garden/left-out/green    AC-2    AC-3    AC-5
     Shown    uncommitted
 
