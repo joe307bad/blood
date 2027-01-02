@@ -39,6 +39,8 @@ static NSString *tree(void) {
       // What a dot is filled with, as one with a cross or a square one, is the dot itself and no picture beside it.
       UIView *in = v.superview;
       if (!(in.layer.cornerRadius > 0 && in.bounds.size.width < 16)) kind = @"image";
+      // A picture's name, as VoiceOver says it. Symbols are small, and stand beside words that say the same.
+      if (kind && r.size.width > 100) text = v.accessibilityLabel ?: @"";
     } else if (v.layer.cornerRadius > 0 && fabs(r.size.width - 2 * v.layer.cornerRadius) < 0.5 && r.size.width < 16) { kind = @"dot"; }
     if (kind) [out addObject:[NSString stringWithFormat:@"%@\t%@\t%.2f %.2f %.2f %.2f\t%@", kind, [text stringByReplacingOccurrencesOfString:@"\n" withString:@" "], r.origin.x, r.origin.y, r.size.width, r.size.height, more]];
   });
@@ -124,6 +126,14 @@ static NSString *does(NSString *order) {
     for (UIViewController *c = window().rootViewController; c; c = [c isKindOfClass:UITabBarController.class] ? ((UITabBarController *)c).selectedViewController : nil)
       if ([c isKindOfClass:UINavigationController.class]) return [(UINavigationController *)c popViewControllerAnimated:NO] ? @"back" : @"at the first";
     return @"no way back";
+  }
+  // What stands in the bar at the top is the bar's own, and is no button of the page.
+  if ([p[0] isEqual:@"bar"]) {
+    UIViewController *c = window().rootViewController;
+    while ([c isKindOfClass:UITabBarController.class] || [c isKindOfClass:UINavigationController.class]) c = [c isKindOfClass:UITabBarController.class] ? ((UITabBarController *)c).selectedViewController : ((UINavigationController *)c).topViewController;
+    for (UIBarButtonItem *i in c.navigationItem.rightBarButtonItems)
+      if (i.enabled && i.action && [i.accessibilityLabel ?: i.title hasPrefix:p[1]]) return [UIApplication.sharedApplication sendAction:i.action to:i.target from:i forEvent:nil] ? @"pressed" : @"not heard";
+    return @"not there";
   }
   UIButton *b = called(p[1]);
   UIScrollView *s = line(b);

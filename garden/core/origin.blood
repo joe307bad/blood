@@ -19,15 +19,15 @@ const CLOUDS: [(str, str); 3] = [("CLAUDE_CODE_REMOTE", "true"), ("CODESPACES", 
 
 /// How a gate stands, for its looks. `Nothing`: no test of it failed at this commit, but something it needs isn't there,
 /// such as results that are missing or from another commit.
-@derive(Eq, Copy, Show)
+@derive(Eq, Copy, Show, std.Json)
 pub enum Stand { Passed, Failed, Nothing }
 
 /// One agent's results on one machine at one commit. `at` is when the newest came in, and `count` how many tests.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Origin { pub agent: str = "", pub machine: str = "", pub kind: str = "", pub at: str = "", pub commit: str = "", pub count: u64 = 0, pub here: bool = false }
 
 /// How a gate stands and where its results come from, those at the ticket's commit first.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Backing { pub gate: str, pub stand: Stand, pub origins: Vec<Origin> = [] }
 
 /// The tests a gate is worked out from: none for one that isn't about tests, and none for a benchmark that the ticket can do without.
