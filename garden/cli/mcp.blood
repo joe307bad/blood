@@ -561,7 +561,7 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
     let found = read_tests(a, p.tests)
     let _ = book.found_tests(a.id, found) catch { e => fail garden.core.Invalid { at: p.tests.clone(), why: e.why.clone() } }
     let branch = if named != "" { named.clone() } else { last_line(git(["rev-parse", "--abbrev-ref", "HEAD"], p.project).output) }
-    book.seen(garden.core.Machine { name: machine.clone(), system: system(), at: now() }) catch { e => fail sorry(e) }
+    book.seen(garden.core.Machine { name: machine.clone(), system: system(), kind: kind_here(), at: now() }) catch { e => fail sorry(e) }
     tidy(mut book, machine) catch { e => fail sorry(e) }
     let left: Vec<garden.core.File> = []
     pass_on(mut book, machine, a.id, mut left) catch { e => fail sorry(e) }
@@ -687,7 +687,7 @@ fn end_mine(argv: Vec<str>, mut book: garden.records.Book, machine: str, app: st
         had.push(t.id.clone())
         n += 1
     }
-    book.seen(garden.core.Machine { name: machine.clone(), system: system(), at: now() }) catch { e => fail sorry(e) }
+    book.seen(garden.core.Machine { name: machine.clone(), system: system(), kind: kind_here(), at: now() }) catch { e => fail sorry(e) }
     n
 }
 
@@ -699,7 +699,7 @@ fn leave_queue(argv: Vec<str>, mut given: Vec<Given>) needs { std.sys.Env, std.s
 
 // What agents work on.
 
-fn this_machine() -> garden.core.Machine needs { std.sys.Env, std.sys.Process, std.sys.Clock } { garden.core.Machine { name: machine_name(), system: system(), at: now() } }
+fn this_machine() -> garden.core.Machine needs { std.sys.Env, std.sys.Process, std.sys.Clock } { garden.core.Machine { name: machine_name(), system: system(), kind: kind_here(), at: now() } }
 /// This machine as the book has it.
 fn known_machine(mut book: garden.records.Book) -> garden.core.Machine needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
     let me = this_machine()
@@ -804,7 +804,7 @@ fn add_evidence(argv: Vec<str>, had: Vec<Given>, x: Hand, me: Begun) -> str need
     let tests = book.tests(a.id) catch { e => fail sorry(e) }
     let here_ = read_tests(a, p.tests)
     let message = message_of(a, commit, p.project)
-    let rec = garden.core.Recording { id: fresh_id(), app: a.id.clone(), ticket, commit: commit.clone(), message: message.clone(), branch: branch.clone(), machine: machine.clone(), at: now() }
+    let rec = garden.core.Recording { id: fresh_id(), app: a.id.clone(), ticket, commit: commit.clone(), message: message.clone(), branch: branch.clone(), machine: machine.clone(), at: now(), agent: who_ran(turn, mut book)?, kind: kind_here() }
     let trouble: str = ""
     let (good, bad, pictures, videos): (u64, u64, u64, u64) = (0, 0, 0, 0)
     let skipped: Vec<str> = []
@@ -830,7 +830,7 @@ fn add_evidence(argv: Vec<str>, had: Vec<Given>, x: Hand, me: Begun) -> str need
         if ran.video is .Some(_) { videos += 1 }
         let t = garden.core.Test { id: ran.test_id.clone(), app: a.id.clone(), name: ran.name.clone(), file: ran.file.clone(), tags: ran.tags.clone() }
         for old in tests { if old.id == ran.test_id { t = old.clone() } }
-        t.last = .Some(garden.core.Outcome { passed: ran.passed, why: ran.why.clone(), commit: commit.clone(), message: message.clone(), branch: branch.clone(), at: rec.at.clone(), machine: machine.clone(), ms: ran.ms, recording: rec.id.clone(), shots: ran.shots.clone(), video: ran.video.clone(), no_video: ran.no_video.clone() })
+        t.last = .Some(garden.core.Outcome { passed: ran.passed, why: ran.why.clone(), commit: commit.clone(), message: message.clone(), branch: branch.clone(), at: rec.at.clone(), machine: machine.clone(), agent: rec.agent.clone(), kind: rec.kind.clone(), ms: ran.ms, recording: rec.id.clone(), shots: ran.shots.clone(), video: ran.video.clone(), no_video: ran.no_video.clone() })
         book.outcome(t) catch { e => fail sorry(e) }
         rec.tests.push(ran)
     }
@@ -841,6 +841,16 @@ fn add_evidence(argv: Vec<str>, had: Vec<Given>, x: Hand, me: Begun) -> str need
     if trouble != "" { out.push(" Pictures aren't at the server yet: $trouble.") }
     if skipped.len() > 0 { out.push("\n${skipped.len()} didn't run, and nothing is recorded of them:"); for x in skipped { out.push(x) } }
     out
+}
+
+/// Who hands something in: whoever's turn it was, or the agent that says it is at work through this Garden MCP. Nobody
+/// knows if neither says so, or if several agents are at work through it.
+fn who_ran(turn: Option<garden.core.Turn>, mut book: garden.records.Book) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+    if turn is .Some(t) { if t.agent != "" && t.agent != "an agent" { return t.agent.clone() } }
+    let names: Vec<str> = []
+    let me = std.sys.Process.pid().to_u64()
+    for w in known_machine(mut book)?.working { if w.pid == me && !garden.core.among(names, w.agent) { names.push(w.agent.clone()) } }
+    if names.len() == 1 && names[0] != "an agent" { names[0].clone() } else { "" }
 }
 
 /// A test's file as the application names it: from the top of the tests' folder. Results may come from
@@ -910,7 +920,7 @@ fn hand_in(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.
     let t = g.tickets[i]
     let a = g.apps[g.app(t.app) ?? fail garden.core.Invalid { at: t.app.clone(), why: "there is no such application" }]
     let commit = try { last_line(git(["rev-parse", "HEAD"], places(a)?.project).output) } catch { _ => "" }
-    let e = garden.core.Evidence { gate: x.gate.clone(), commit, at: now(), machine: machine_name() }
+    let e = garden.core.Evidence { gate: x.gate.clone(), commit, at: now(), machine: machine_name(), agent: who_ran(.None, mut book)?, kind: kind_here() }
     if x.number is .Some(v) { e.value = v }
     if x.picture != "" { let (f, _) = garden.team.keep_file(mut book, book_path(argv), x.picture, x.gate) catch { err => fail garden.core.Invalid { at: x.picture.clone(), why: err.why.clone() } }; e.file = .Some(f) }
     if x.link != "" { if !garden.core.is_address(x.link) { fail garden.core.Invalid { at: x.link.clone(), why: "isn't a plain https address" } }; e.address = x.link.clone() }

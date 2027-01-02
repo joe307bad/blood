@@ -34,7 +34,10 @@ static NSString *tree(void) {
       kind = @"text"; text = l.text ?: @"";
       more = [NSString stringWithFormat:@"%ld %@", lround(r.size.height / l.font.lineHeight), whole > r.size.height + 2 ? @"cut" : @"whole"];
     } else if ([v isKindOfClass:UIButton.class]) { kind = @"button"; text = v.accessibilityLabel ?: @"";
-    } else if ([v isKindOfClass:UIImageView.class]) { kind = @"image";
+    } else if ([v isKindOfClass:UIImageView.class]) {
+      // What a dot is filled with, as one with a cross or a square one, is the dot itself and no picture beside it.
+      UIView *in = v.superview;
+      if (!(in.layer.cornerRadius > 0 && in.bounds.size.width < 16)) kind = @"image";
     } else if (v.layer.cornerRadius > 0 && fabs(r.size.width - 2 * v.layer.cornerRadius) < 0.5 && r.size.width < 16) { kind = @"dot"; }
     if (kind) [out addObject:[NSString stringWithFormat:@"%@\t%@\t%.2f %.2f %.2f %.2f\t%@", kind, [text stringByReplacingOccurrencesOfString:@"\n" withString:@" "], r.origin.x, r.origin.y, r.size.width, r.size.height, more]];
   });
@@ -43,6 +46,7 @@ static NSString *tree(void) {
 static NSString *does(NSString *order) {
   NSArray<NSString *> *p = [order componentsSeparatedByString:@"\t"];
   if ([p[0] isEqual:@"tree"]) return tree();
+  if ([p[0] isEqual:@"tree-width"]) return [NSString stringWithFormat:@"%.1f", window().bounds.size.width];
   if ([p[0] isEqual:@"press"]) {
     UIView *v = [window() hitTest:CGPointMake(p[1].doubleValue, p[2].doubleValue) withEvent:nil];
     while (v && ![v isKindOfClass:UIControl.class]) v = v.superview;

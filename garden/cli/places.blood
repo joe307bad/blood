@@ -65,6 +65,8 @@ fn machine_name() -> str needs { std.sys.Env } {
     let given = std.os.env("GARDEN_MACHINE") ?? ""
     if given != "" { given } else { host_name() }
 }
+/// Whether it is a person's own or a cloud agent's: see `garden.core.machine_kind`.
+fn kind_here() -> str needs { std.sys.Env } { garden.core.machine_kind(|name: str| -> str { std.os.env(name) ?? "" }) }
 fn system() -> str { match std.os.target() { .MacOs => "mac", .Windows => "windows", _ => "linux" } }
 
 /// The same repository, however its address is written.

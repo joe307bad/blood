@@ -605,6 +605,23 @@ id = "place"
 name = "News shows within 10 seconds, and nobody loses their place or what they were writing"
 
 [[scenario]]
+id = "origin"
+name = "Where results come from"
+about = "A person's own machine or a cloud agent, and who ran them."
+
+[[scenario.case]]
+id = "looks"
+name = "Dots look different for each, and for passed, failed and no results"
+
+[[scenario.case]]
+id = "runs"
+name = "While tests run, a dot shows on which kind of machine"
+
+[[scenario.case]]
+id = "page"
+name = "A ticket's page names the agent, machine, time and commit of each gate"
+
+[[scenario]]
 id = "iphone"
 name = "The iPhone app lines up, and nothing in it jumps"
 about = "Where things are on the screen, measured in the app itself in a simulator."
