@@ -15,7 +15,12 @@ pub struct Outcome {
     /// Who ran it, and what kind of machine `machine` is. Both are empty in results from before they were kept.
     pub agent: str = "", pub kind: str = ""
     pub numbers: Vec<Number> = []
+    /// Why this turns no gate green, whatever became of the test: see `Extra.doubt`. Empty when Garden saw it run as it was
+    /// committed, and in results from before this was looked at.
+    pub doubt: str = ""
 }
+/// Passed, and Garden saw it run as it was committed.
+pub fn Outcome.counts(o: Outcome) -> bool { o.passed && o.doubt == "" }
 
 /// A test in an application's Robot files. `id` stays the same while its file and name do.
 /// `steps` are its lines, as written, to show beside its result. `missing`: its file wasn't there
@@ -60,15 +65,17 @@ fn cases_in(tags: Vec<str>) -> Vec<str> { let out: Vec<str> = []; for g in tags 
 
 /// One run of `robot`, as it is shown: every test in it with its pictures and video.
 @derive(Eq, Show, std.Json)
-pub struct Recording { pub id: str, pub app: str, pub ticket: str = "", pub commit: str = "", pub message: str = "", pub branch: str = "", pub machine: str = "", pub at: str = "", pub tests: Vec<Ran> = [], pub agent: str = "", pub kind: str = "" }
+pub struct Recording { pub id: str, pub app: str, pub ticket: str = "", pub commit: str = "", pub message: str = "", pub branch: str = "", pub machine: str = "", pub at: str = "", pub tests: Vec<Ran> = [], pub agent: str = "", pub kind: str = ""
+    /// Where its minutes went. Runs from before this was kept have none.
+    pub spent: Option<Spent> = .None }
 
 /// One test in a run.
 @derive(Eq, Show, std.Json)
-pub struct Ran { pub test_id: str = "", pub name: str, pub file: str = "", pub tags: Vec<str> = [], pub passed: bool, pub why: str = "", pub ms: f64 = 0.0, pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = "", pub numbers: Vec<Number> = [] }
+pub struct Ran { pub test_id: str = "", pub name: str, pub file: str = "", pub tags: Vec<str> = [], pub passed: bool, pub why: str = "", pub ms: f64 = 0.0, pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = "", pub numbers: Vec<Number> = [], pub doubt: str = "" }
 
 /// How one of its tests went.
 pub fn Recording.outcome(r: Recording, x: Ran) -> Outcome {
-    Outcome { passed: x.passed, why: x.why.clone(), commit: r.commit.clone(), message: r.message.clone(), branch: r.branch.clone(), at: r.at.clone(), machine: r.machine.clone(), agent: r.agent.clone(), kind: r.kind.clone(), ms: x.ms, recording: r.id.clone(), shots: x.shots.clone(), video: x.video.clone(), no_video: x.no_video.clone(), numbers: x.numbers.clone() }
+    Outcome { passed: x.passed, why: x.why.clone(), commit: r.commit.clone(), message: r.message.clone(), branch: r.branch.clone(), at: r.at.clone(), machine: r.machine.clone(), agent: r.agent.clone(), kind: r.kind.clone(), ms: x.ms, recording: r.id.clone(), shots: x.shots.clone(), video: x.video.clone(), no_video: x.no_video.clone(), numbers: x.numbers.clone(), doubt: x.doubt.clone() }
 }
 /// Those whose files were there when they were last read.
 pub fn present(known: Vec<Test>) -> Vec<Test> { let out: Vec<Test> = []; for t in known { if !t.missing { out.push(t.clone()) } }; out }
@@ -144,11 +151,58 @@ pub fn tests_in(app: str, file: str, text: str) -> Vec<Test> {
 
 /// What the listener adds beside output.xml, in garden.json: a video and pictures for each test.
 @derive(std.Json)
-pub struct Extra { pub tests: Vec<ExtraTest> = [] }
+pub struct Extra { pub tests: Vec<ExtraTest> = [], pub seen: Option<Watched> = .None, pub took: Option<Took> = .None }
+/// What Garden's listener saw of the folder that a run's tests are in: `commits` are those it was at, from the run's start to
+/// its end, and `changed` the files that weren't as they were committed. `blind`: git didn't answer.
+@derive(Eq, Show, std.Json)
+pub struct Watched { pub run: str = "", pub turn: str = "", pub branch: str = "", pub commits: Vec<str> = [], pub changed: Vec<str> = [], pub blind: bool = false }
 @derive(std.Json)
-pub struct ExtraTest { pub longname: str, pub video: str = "", pub no_video: str = "", pub shots: Vec<ExtraShot> = [] }
+pub struct ExtraTest { pub longname: str, pub ms: Option<f64> = .None, pub video: str = "", pub no_video: str = "", pub shots: Vec<ExtraShot> = [] }
 @derive(std.Json)
 pub struct ExtraShot { pub file: str, pub step: str = "", pub at_ms: u64 = 0 }
+
+/// The version the run was of, or "" if the listener noted none.
+pub fn Extra.commit(e: Extra) -> str { if e.seen is .Some(s) { if s.commits.len() > 0 { return s.commits[s.commits.len() - 1].clone() } }; "" }
+
+/// Whether the listener's note is about this run of the test, and not about an earlier one into the same folder.
+pub fn Extra.saw(e: Extra, f: Found) -> bool {
+    for x in e.tests { if x.longname == f.longname { if x.ms is .Some(ms) { if ms - f.ms < 2.0 && f.ms - ms < 2.0 { return true } } } }
+    false
+}
+
+/// Why a test's result says nothing about `commit`, or "" if it does. Keeps mistakes out, not somebody who writes the
+/// listener's note by hand as well.
+pub fn Extra.doubt(e: Extra, f: Found, commit: str) -> str {
+    let s = e.seen ?? { return "Garden didn't see it run" }
+    if !e.saw(f) { return "Garden didn't see it run" }
+    if s.blind || s.commits.is_empty() { return "Garden couldn't tell which version ran: git didn't answer" }
+    for c in s.commits { if !same(c, commit) { return "it ran at ${short(c)}, not at ${short(commit)}" } }
+    if s.changed.is_empty() { return "" }
+    let n = s.changed.len()
+    let names: Vec<str> = []
+    for c in s.changed { if names.len() < 3 { names.push(c.clone()) } }
+    "$n file${if n == 1 { " wasn't" } else { "s weren't" }} as committed: ${joined(names, ", ")}${if n > 3 { " and ${n - 3} more" } else { "" }}"
+}
+
+test "a result counts only if Garden's listener saw this test run, as it was committed" {
+    let f = Found { longname: "Tests.Shop.It pays", name: "It pays", source: "", tags: [], passed: true, why: "", ms: 20.4, pictures: [] }
+    let e = Extra { tests: [ExtraTest { longname: "Tests.Shop.It pays", ms: .Some(20.0) }], seen: .Some(Watched { commits: ["abcdef0123"] }) }
+    assert e.doubt(f, "abcdef0123") == "" && e.doubt(f, "abcdef0") == "" && e.commit() == "abcdef0123"
+    assert Extra {}.doubt(f, "abcdef0123") == "Garden didn't see it run" && Extra {}.commit() == ""
+    let other = f.clone()
+    other.ms = 950.0
+    assert e.doubt(other, "abcdef0123") == "Garden didn't see it run"
+    assert e.doubt(f, "1234567890") == "it ran at abcdef0, not at 1234567"
+    let moved = e.clone()
+    moved.seen = .Some(Watched { commits: ["abcdef0123", "1234567890"] })
+    assert moved.doubt(f, "1234567890") == "it ran at abcdef0, not at 1234567" && moved.commit() == "1234567890"
+    let changed = e.clone()
+    changed.seen = .Some(Watched { commits: ["abcdef0123"], changed: ["a", "b", "c", "d"] })
+    assert changed.doubt(f, "abcdef0123") == "4 files weren't as committed: a, b, c and 1 more"
+    let blind = e.clone()
+    blind.seen = .Some(Watched { commits: ["abcdef0123"], blind: true })
+    assert blind.doubt(f, "abcdef0123").contains("git didn't answer")
+}
 
 /// A test as output.xml has it. Pictures are paths as written, from output.xml's folder.
 @derive(Eq, Show)
@@ -157,7 +211,24 @@ pub struct Found { pub longname: str, pub name: str, pub source: str, pub tags: 
 fn elapsed(p: Piece) -> f64 {
     let e = p.attr("elapsed")
     if e != "" { return (std.num.parse_f64(e) ?? 0.0) * 1000.0 }
+    // Robot before 7 has the two moments, as "20240131 23:59:59.900".
+    let (a, b) = (since_midnight(p.attr("starttime")), since_midnight(p.attr("endtime")))
+    if a is .Some(x) { if b is .Some(y) { return if y < x { y - x + 86_400_000.0 } else { y - x } } }
     0.0
+}
+fn since_midnight(at: str) -> Option<f64> {
+    let space = at.find(" ") ?? return .None
+    let parts = at[space + 1..].clone().split(":")
+    if parts.len() != 3 { return .None }
+    let (h, m, s) = (std.num.parse_f64(parts[0]) ?? return .None, std.num.parse_f64(parts[1]) ?? return .None, std.num.parse_f64(parts[2]) ?? return .None)
+    .Some(((h * 60.0 + m) * 60.0 + s) * 1000.0)
+}
+fn lasted(a: str, b: str) -> f64 { let doc = "<robot><suite name=\"S\"><test name=\"t\"><status status=\"PASS\" starttime=\"$a\" endtime=\"$b\"/></test></suite></robot>"; (results(doc) catch { _ => [] })[0].ms }
+test "how long a test took is known from Robot before 7 too" {
+    let t = lasted("20240131 10:00:01.500", "20240131 10:00:03.000")
+    assert t > 1499.0 && t < 1501.0
+    let n = lasted("20240131 23:59:59.900", "20240201 00:00:00.100")
+    assert n > 199.0 && n < 201.0
 }
 
 /// Where `<img src="...">` points, in a message logged as HTML.

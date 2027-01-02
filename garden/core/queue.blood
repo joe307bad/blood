@@ -40,7 +40,10 @@ pub struct Live { pub running: bool = false, pub at: str = "", pub tests: Vec<Li
 /// One of several runs in a turn, such as the groups that a project's runner starts side by side. `pid` is its process,
 /// on the turn's machine: when that is gone, so is the run.
 @derive(Eq, Show, std.Json)
-pub struct LiveRun { pub id: str, pub pid: u64 = 0, pub running: bool = false, pub at: str = "" }
+pub struct LiveRun { pub id: str, pub pid: u64 = 0, pub running: bool = false, pub at: str = ""
+    /// It stands still between two of its tests, while a ticket's run has its turn: see `Turn.lets_in`.
+    pub aside: bool = false
+}
 
 /// The test a run is at: the one that is running, or else the last that ended, of the runs that go on if any does.
 pub fn Live.test(l: Live) -> Option<u64> {
@@ -89,12 +92,49 @@ pub fn Turn.unused(t: Turn, now: str) -> bool {
 /// A turn that waits, and whose agent has stopped asking. It keeps its place for when it asks again.
 pub fn Turn.gave_up(t: Turn, now: str) -> bool { t.started == "" && t.heard != "" && since(t.heard, now) >= PATIENCE }
 
+/// A turn for no ticket: everything is run in it, for a release or because a person asked. Nobody waits for its results to
+/// merge something, so the runs of tickets go first.
+pub fn Turn.is_full(t: Turn) -> bool { t.ticket == "" }
+
+/// A full run that stands still between two tests, so that a ticket's run can go. All of its runs have to: they go side by side.
+pub fn Turn.aside(t: Turn, now: str) -> bool {
+    if !t.is_full() || !t.reporting(now) { return false }
+    let any = false
+    for r in t.live.runs { if r.running && since(r.at, now) < SILENT { if !r.aside { return false }; any = true } }
+    any
+}
+
+/// Whether a full run that goes on has to let a ticket's run in once its test is over: one waits for it, or has begun.
+pub fn Turn.lets_in(t: Turn, all: Vec<Turn>, now: str) -> bool {
+    if !t.is_full() || t.started == "" { return false }
+    for x in all {
+        if x.id == t.id || x.machine != t.machine || !t.clashes(x) || x.is_full() { continue }
+        if if x.started == "" { !x.gave_up(now) } else { !x.unused(now) } { return true }
+    }
+    false
+}
+
+/// The turns of tickets that were let in and are not used: a full run that goes on ends them, so that their agents ask again and
+/// don't test beside it.
+pub fn Turn.takes_back(t: Turn, all: Vec<Turn>, now: str) -> Vec<Turn> {
+    let out: Vec<Turn> = []
+    if !t.is_full() || t.started == "" || !t.reporting(now) { return out }
+    for x in all { if x.id != t.id && x.machine == t.machine && t.clashes(x) && !x.is_full() && x.unused(now) { out.push(x.clone()) } }
+    out
+}
+
+/// Whether another turn that this one clashes with has begun: then this one can't become another kind of run.
+pub fn Turn.beside(t: Turn, all: Vec<Turn>) -> bool { for x in all { if x.id != t.id && x.machine == t.machine && t.clashes(x) && x.started != "" { return true } }; false }
+
 /// What a waiting turn waits for: the turns it clashes with that run, or that asked first and
-/// still ask, so nobody is passed over for ever. Empty means it may start.
+/// still ask, so nobody is passed over for ever. A ticket's run goes before full ones, whoever asked first, and while one
+/// stands aside. Empty means it may start.
 pub fn Turn.behind(t: Turn, all: Vec<Turn>, now: str) -> Vec<Turn> {
     let out: Vec<Turn> = []
     for x in all {
         if x.id == t.id || x.machine != t.machine || !t.clashes(x) || x.gave_up(now) { continue }
+        if !t.is_full() && x.is_full() && (x.started == "" || x.aside(now)) { continue }
+        if t.is_full() && !x.is_full() { out.push(x.clone()); continue }
         if x.started != "" || x.asked < t.asked || x.asked == t.asked && x.id < t.id { out.push(x.clone()) }
     }
     out
@@ -116,6 +156,41 @@ pub fn queue_of(machine: str, all: Vec<Turn>) -> Vec<Turn> {
     waiting.sort_by(|a: Turn, b: Turn| -> Ordering { if a.asked < b.asked { .Less } else if a.asked > b.asked { .Greater } else if a.id < b.id { .Less } else if a.id > b.id { .Greater } else { .Equal } })
     for x in waiting { out.push(x.clone()) }
     out
+}
+
+test "a ticket's run goes before a full one, and in between its tests" {
+    let now = "2026-12-29T12:00:00Z"
+    let all: Vec<Turn> = [turn("full", "shop", "2026-12-29T11:00:00Z", "2026-12-29T11:00:00Z"), turn("short", "shop", "2026-12-29T11:59:00Z", ""), turn("other", "shop", "2026-12-29T11:10:00Z", ""), turn("blog", "blog", "2026-12-29T11:10:00Z", "")]
+    all[1].ticket = "pay"
+    all[3].ticket = "post"
+    for i in 0..4 { all[i].heard = "2026-12-29T11:59:50Z" }
+    all[0].live = Live { running: true, at: "2026-12-29T11:59:50Z", runs: [LiveRun { id: "1", running: true, at: "2026-12-29T11:59:50Z" }, LiveRun { id: "2", running: true, at: "2026-12-29T11:59:50Z" }, LiveRun { id: "3", at: "2026-12-29T11:59:50Z" }] }
+    // The full one is at a test: the short one waits for that alone, and not for the full one that asked before it.
+    assert all[0].lets_in(all, now) && !all[0].aside(now)
+    assert all[1].behind(all, now).len() == 1 && all[1].behind(all, now)[0].id == "full"
+    // One of its two runs isn't enough. An ended one doesn't count.
+    all[0].live.runs[0].aside = true
+    assert !all[0].aside(now)
+    all[0].live.runs[1].aside = true
+    assert all[0].aside(now) && all[1].behind(all, now).is_empty()
+    // A second full one waits for both.
+    assert all[2].behind(all, now).len() == 2
+    // It stands aside until the short one is over, and while nobody else waits.
+    all[1].started = "2026-12-29T11:59:55Z"
+    assert all[0].lets_in(all, now)
+    // One that was let in and isn't used is taken back, so that its agent asks again.
+    assert all[0].beside(all) && all[0].takes_back(all, now).is_empty()
+    all[1].started = "2026-12-29T11:40:00Z"
+    all[1].heard = "2026-12-29T11:45:00Z"
+    assert !all[0].lets_in(all, now) && all[0].takes_back(all, now).len() == 1 && all[0].takes_back(all, now)[0].id == "short"
+    assert all[2].takes_back(all, now).is_empty() && all[1].takes_back(all, now).is_empty()
+    all[1].machine = "elsewhere"
+    assert !all[0].lets_in(all, now)
+    // Two tickets wait for each other as before, and an older Garden's full run never stands aside.
+    let two: Vec<Turn> = [turn("a", "shop", "1", "1"), turn("b", "shop", "2", "")]
+    two[0].ticket = "pay"
+    two[1].ticket = "sell"
+    assert two[1].behind(two, "").len() == 1 && !two[0].lets_in(two, "")
 }
 
 fn turn(id: str, app: str, asked: str, started: str) -> Turn { Turn { id: id.clone(), machine: "m", app: app.clone(), asked: asked.clone(), started: started.clone() } }

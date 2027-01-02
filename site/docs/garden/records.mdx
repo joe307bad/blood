@@ -19,6 +19,8 @@ Each test also keeps its newest result, which is what the apps and the gates loo
 
 Garden ships a small Robot Framework listener. `start_run` answers with the `robot` command that uses it, so the tests need no code for it. `garden listener FILE` writes it out, for running by hand.
 
+The listener also notes which commit ran, and which files weren't as committed. Only results that Garden saw run this way turn a gate green. Others are kept, and the ticket says why they don't count.
+
 - **A video of each test** wherever the machine can make one, with `screencapture` on a Mac or `ffmpeg`. If it can't, the test still counts, and its page says why.
 - **Screenshots at moments that matter:** after a step that changes the screen, when a test fails, at the end, and every few seconds during a long step. A picture that looks the same as the last one is dropped.
 - **On a Mac, only the windows the test opened** are recorded, even with other windows over them, so tests of several applications can run at once. `GARDEN_WINDOW=APP` names a window that something else started, such as Simulator's. It needs `pyobjc-framework-Quartz` beside Robot Framework.

@@ -1,6 +1,6 @@
 """Robot keywords for what shows where an agent works: a shop whose tests wait until they are let go on, real turns and real
 runs of Robot on this Mac, whose app reads the same database, and an iPhone that hears of it through a real server."""
-import os, shutil, sqlite3, subprocess, time
+import os, shutil, signal, sqlite3, subprocess, time
 
 from robot.api import logger
 from robot.api.deco import keyword, library
@@ -12,7 +12,11 @@ from origins import Session
 
 # Each ticket and its use cases. The till's is through every gate before anything here begins.
 TICKETS = {'Pay by card': ['pay'], 'Show the shelf': ['list'], 'Sell everything': ['pay', 'list'], 'Open the till': ['till'], 'Lock the drawer': ['till', 'list']}
-TESTS = [('A card is taken', 'pay'), ('A receipt is printed', 'pay'), ('A refund is given', 'pay'), ('The shelf is listed', 'list'), ('The till opens', 'till')]
+TESTS = [('A card is taken', 'pay'), ('A receipt is printed', 'pay'), ('A refund is given', 'pay'), ('The shelf is listed', 'list'), ('The till opens', 'till'),
+         # Of a branch: its use case isn't in Garden yet.
+         ('A coupon is taken', 'coupon')]
+# In a file of its own, whose setup waits: so a run can stand before its first test, and between two.
+LATE = 'The shutter goes up'
 PR = 'https://example.org/shop/pull/7'
 GATE = 'Scenario passed'
 
@@ -21,7 +25,7 @@ GATE = 'Scenario passed'
 class atwork:
     def __init__(self):
         self.work = self.shop = self.database = self.agent = None
-        self.runs, self.server, self.keycloak = [], None, None
+        self.runs, self.server, self.keycloak, self.other = [], None, None, None
 
     def _lib(self, name):
         return BuiltIn().get_library_instance(name)
@@ -36,9 +40,17 @@ class atwork:
         os.makedirs(os.path.join(self.shop, 'tests')), os.makedirs(os.path.join(work, 'go'))
         shot = servers.picture('The till', [('Drawer', 'open')], 'till', work)
         with open(os.path.join(self.shop, 'tests', 'shop.robot'), 'w') as f:
-            f.write('*** Settings ***\nLibrary    OperatingSystem\n\n*** Test Cases ***\n')
+            f.write('*** Settings ***\nLibrary    OperatingSystem\nLibrary    Process\n\n*** Test Cases ***\n')
             for name, case in TESTS:
+                if case == 'coupon':
+                    # It opens a window, so Garden takes pictures of it while it runs. Nothing is in its database, so nothing
+                    # moves in it: each change would be another picture, every five seconds, and the page would never rest.
+                    f.write('%s\n    [Tags]    case:shop/sell/%s    AC-1\n    ${app}=    Start Process    %s/Contents/MacOS/Garden    --show    settings/about    env:GARDEN_DB=%s\n    Create File    %s    ${app.pid}\n'
+                            '    Wait Until Created    %s    timeout=150s\n    [Teardown]    Terminate All Processes    kill=True\n' % (name, case, BuiltIn().get_variable_value('${OPEN}'), os.path.join(work, 'quiet.db'), self._go('window'), self._go(name)))
+                    continue
                 f.write('%s\n    [Tags]    case:shop/sell/%s    AC-1\n    Log    <img src="%s">    html=yes\n    Wait Until Created    %s    timeout=150s\n' % (name, case, shot, self._go(name)))
+        with open(os.path.join(self.shop, 'tests', 'zlate.robot'), 'w') as f:
+            f.write('*** Settings ***\nLibrary    OperatingSystem\nSuite Setup    Wait Until Created    %s    timeout=150s\n\n*** Test Cases ***\n%s\n    [Tags]    case:shop/sell/list    AC-1\n    Wait Until Created    %s    timeout=150s\n' % (self._go('The morning comes'), LATE, self._go(LATE)))
         git = lambda *a: subprocess.run(['git', '-c', 'user.email=test@example.com', '-c', 'user.name=test', *a], cwd=self.shop, check=True, capture_output=True, text=True).stdout.strip()
         git('init', '-q', '-b', 'main', '.'), git('add', '.'), git('commit', '-qm', 'one')
         s = Session(self.shop, self.database, 'joes-mac')
@@ -102,6 +114,15 @@ class atwork:
         self.runs.append((p, out))
 
     @keyword
+    def another_agent_runs(self, test):
+        """On another machine, in a turn that begins after the first one's."""
+        time.sleep(1.1)
+        self.other = Session(self.shop, self.database, 'cloud-7', CLAUDE_CODE_REMOTE='true')
+        command, env, out = self.other.turn('Helper')
+        p = subprocess.Popen(command + ['--test', test, 'tests'], cwd=self.shop, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        self.runs.append((p, out))
+
+    @keyword
     def let_go_on(self, *tests):
         for t in tests:
             open(self._go(t), 'w').close()
@@ -125,14 +146,40 @@ class atwork:
     def the_agent_ends_its_turn(self):
         self.agent.call('end_run')
 
+    def _end_recordings(self):
+        """A run that is killed leaves the recording of its window going, for hours, and every picture on this Mac waits for it."""
+        def going():
+            listed = subprocess.run(['ps', '-axo', 'pid=,command='], capture_output=True, text=True).stdout.splitlines()
+            found = [x.split(None, 1) for x in listed]
+            return [int(x[0]) for x in found if x[1].startswith('screencapture -v ') and any(out + '/' in x[1] for _, out in self.runs)]
+        for how, seconds in ((signal.SIGINT, 8), (signal.SIGKILL, 4)):
+            for pid in going():
+                try:
+                    os.kill(pid, how)
+                except ProcessLookupError:
+                    pass
+            until = time.time() + seconds
+            while going() and time.time() < until:
+                time.sleep(0.2)
+        assert not going(), 'a recording of a killed run is still going'
+
     @keyword
     def everybody_goes_home(self):
         for p, _ in self.runs:
             if p.poll() is None:
                 p.kill(), p.wait()
+        self._end_recordings()
+        # A run that is killed can't close the window that its test opened.
+        if os.path.exists(self._go('window')):
+            with open(self._go('window')) as f:
+                pid = f.read().strip()
+            if 'Garden.app' in subprocess.run(['ps', '-p', pid, '-o', 'command='], capture_output=True, text=True).stdout:
+                os.kill(int(pid), signal.SIGKILL)
         if self.agent and self.agent.p.poll() is None:
             self.agent.end()
-        self.runs, self.agent = [], None
+        if self.other and self.other.p.poll() is None:
+            self.other.end()
+        self.runs, self.agent, self.other = [], None, None
         for f in os.listdir(os.path.join(self.work, 'go')):
             os.remove(os.path.join(self.work, 'go', f))
 
@@ -149,15 +196,15 @@ class atwork:
         assert len(titles) == len(dots) == len(TICKETS), said
         return dict(zip(titles, dots))
 
-    def _busy(self, where):
-        return sorted(t for t, s in self._lines(where).items() if 'in progress by Claude' in s)
+    def _busy(self, where, who='in progress by Claude'):
+        return sorted(t for t, s in self._lines(where).items() if who in s)
 
     @keyword
-    def dots_turn_for(self, where, *tickets, within=20):
+    def dots_turn_for(self, where, *tickets, within=20, who='in progress by Claude'):
         """These tickets' dots and no others: an agent is at work on them. With none, nothing turns. Gives how long it took."""
         began, want = time.time(), sorted(tickets)
         while True:
-            now = self._busy(where)
+            now = self._busy(where, who)
             took = time.time() - began
             if now == want:
                 logger.info('%s: after %.1f seconds, at work on %s' % (where, took, now or 'nothing'))
