@@ -309,6 +309,10 @@ name = "No result is filed under a commit that isn't there, or that isn't what r
 id = "folder"
 name = "A run in several parts is handed in as one"
 
+[[scenario.case]]
+id = "enough"
+name = "A ticket needs only its own tests, and agents are told so"
+
 [[scenario]]
 id = "left-out"
 name = "What happens when an agent leaves a step out"
