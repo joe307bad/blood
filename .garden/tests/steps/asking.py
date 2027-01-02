@@ -19,7 +19,7 @@ OLDER = '/Applications/Garden.app/Contents/Helpers/Garden Updater.app/Contents/M
 class GitHub:
     """What of GitHub Garden asks for, as its own documentation says it answers."""
     def __init__(self):
-        self.pulls, self.main, self.asked, self.refuses, self.behind = {}, 'f' * 40, [], 0, set()
+        self.pulls, self.main, self.asked, self.refuses, self.behind, self.old = {}, 'f' * 40, [], 0, set(), set()
         me = self
 
         class Answers(http.server.BaseHTTPRequestHandler):
@@ -46,7 +46,7 @@ class GitHub:
         if self.refuses:
             return self.refuses, {'message': 'not now'}, ''
         if path == at + '/pulls':
-            all_ = sorted(self.pulls.values(), key=lambda p: p['updated_at'], reverse=True)
+            all_ = sorted((p for n, p in self.pulls.items() if n not in self.old), key=lambda p: p['updated_at'], reverse=True)
             mark = '"%x"' % abs(hash(json.dumps(all_)))
             return (304, '', mark) if tag == mark else (200, all_[:30], mark)
         if path.startswith(at + '/pulls/'):
@@ -115,7 +115,7 @@ class asking:
                 os.remove(self.db + e)
         shutil.copy(self.db + '.first', self.db)
         h = self.hub
-        h.pulls.clear(), h.behind.clear()
+        h.pulls.clear(), h.behind.clear(), h.old.clear()
         h.main, h.refuses, h.asked[:] = 'f' * 40, 0, []
         for n in TICKETS.values():
             h.pull(n, head={'sha': self.head})
@@ -213,6 +213,32 @@ class asking:
         self.hub.pull(2, merged_at='2027-01-01T09:00:00Z', merge_commit_sha='c' * 40)
         self._asks_again()
         servers.until('the merge', lambda: self._ticket('shelf')['merged'] == '2027-01-01T09:00:00Z', 20)
+
+    @keyword
+    def older_merges_get_their_time(self):
+        """Somebody marked two of them by hand before Garden ever asked GitHub, which knows when one was merged. It is asked about
+        each of them once, and never again."""
+        for t, at in (('shelf', '2026-12-20T10:00:00Z'), ('till', '2026-12-21T10:00:00Z')):
+            row = next((id, json.loads(x)) for id, x in self._read('SELECT id, ticket FROM tickets') if json.loads(x)['id'].endswith('-' + t))
+            row[1]['merged'] = at
+            self._write('UPDATE tickets SET ticket = ? WHERE id = ?', json.dumps(row[1]), row[0])
+        self.hub.pull(TICKETS['shelf'], merged_at='2026-12-19T08:30:00Z', merge_commit_sha='c' * 40)
+        # Long ago, so no list of what changed lately has them.
+        for t in ('shelf', 'till'):
+            self.hub.old.add(TICKETS[t])
+        self._session()
+        said = lambda t: [json.loads(x) for (x,) in self._read("SELECT recording FROM recordings WHERE id LIKE 'github-%'") if json.loads(x)['github'].endswith('-' + t)]
+        for _ in range(4):
+            if said('shelf') and said('till'):
+                break
+            self._asks_again()
+        assert said('shelf')[0]['merged'] == '2026-12-19T08:30:00Z', said('shelf')
+        assert said('till')[0]['merged'] == '', said('till')
+        alone = lambda: [p for _, p, _ in self.hub.asked if '/pulls/' in p]
+        n = len(alone())
+        self._asks_again(), self._asks_again()
+        assert len(alone()) == n and len(set(alone())) == n, alone()
+        servers.picture('When two older tickets were merged', [('What GitHub said of the shelf', said('shelf')[0]['merged']), ('And of the till', 'nothing: somebody marked it by hand'), ('Asked about them', '\n'.join(alone()))], 'monitor-older')
 
     @keyword
     def it_stays_taken_back(self):

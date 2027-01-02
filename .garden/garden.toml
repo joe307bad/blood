@@ -343,6 +343,31 @@ id = "shared"
 name = "The history reaches the team, counts nothing twice, and an older Garden keeps it"
 
 [[scenario]]
+id = "monitor"
+name = "People see how work flows"
+about = "How many tickets come in and how many are merged, on a Mac and on an iPhone."
+
+[[scenario.case]]
+id = "days"
+name = "Each day shows what came in and what was merged, for the time and application that is chosen"
+
+[[scenario.case]]
+id = "day"
+name = "A day leads to its tickets"
+
+[[scenario.case]]
+id = "unknown"
+name = "What nobody knows is said, and counted on no day"
+
+[[scenario.case]]
+id = "quick"
+name = "The page shows as quickly as the others with 5,000 tickets and a year of history"
+
+[[scenario.case]]
+id = "another"
+name = "Another chart needs nothing that isn't kept already"
+
+[[scenario]]
 id = "guided"
 name = "An agent is told what to do next"
 about = "What an agent would have to remember or work out, Garden says: how a ticket is done, what is left, and where to run it."
