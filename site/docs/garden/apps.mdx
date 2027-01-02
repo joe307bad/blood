@@ -29,6 +29,18 @@ At the top, one card for each machine: the application and version running now, 
 
 Below are the tickets. The dot under **PR** opens the ticket's pull request in the browser, if it has one. Opening a ticket shows its plan, each [gate](/docs/garden/tickets/) as passed or not passed and why, and each acceptance criterion with its test and screenshot.
 
+A dot says how its gate stands and where the results come from, also without its colour:
+
+- A full dot has passed, one with a cross has failed, and a hollow one has no results for the newest commit.
+- A round dot's tests ran on a person's own machine, a square one's on a cloud agent's, and one that is half round and half square on both.
+- While tests run, an outline of the same form moves around the dot, for the machine they run on.
+- That happens by itself for every ticket that has the use case being tested, also when the agent's turn is for another ticket or for none. A ticket that is through every gate stays still.
+- When a run ends or its agent is gone, the outline stops within ten seconds. A machine that lost its power or its network is only known to be gone after about a minute.
+
+The page of a use case being tested says which tickets and gates it counts for, and who tests it, where, and at which branch and commit. The page of a ticket says how many of its tests in those runs have passed, are running and are still to come.
+
+A ticket's page names the agent, the machine, the time and the commit under each gate. Garden takes a machine for a cloud agent's if `CLAUDE_CODE_REMOTE`, `CODESPACES` or `GITHUB_ACTIONS` is `true` there. Set `GARDEN_MACHINE_KIND` to `cloud` or `own` to say it yourself.
+
 ## Where they get it
 
 The apps read only what is synced: applications, use cases, tests and their last results, tickets, and queues. Neither needs GitHub or the project's files. Pictures and videos come from the hub's store the first time a page shows them.

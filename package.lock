@@ -102,31 +102,31 @@ Lock {
       name: "plasma"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "4b838229ae2443184e73174ce3fd7d7ae375fb21"
-      hash: "blake3:e753ee9674b8e7b626e8c3d0add06186bac2b52d124187e6ec07d7061f60ff81"
+      commit: "43ca1300c756a36981a0ddda468931a85cf3d6a3"
+      hash: "blake3:2691ef12fc84cb2772fd97043bfeb9bfa92bff0dca079e7ea7ca2d2ed894e6cf"
       path: "core"
     }
     LockedDep {
       name: "plasma.mac"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "4b838229ae2443184e73174ce3fd7d7ae375fb21"
-      hash: "blake3:902c5de25f47631c926c8cf0ec381c23681a1dc133e7ced0647db0da38bc66ff"
+      commit: "43ca1300c756a36981a0ddda468931a85cf3d6a3"
+      hash: "blake3:ba05111aa6224ca12f8f45dbc6f5fa08ef3174a500d54ee74eb66400375203fa"
       path: "mac"
       deps: ["plasma"]
       allow_ffi: true
-      allow_callbacks: ["plasma_dragged", "plasma_draw", "plasma_dropped", "plasma_links", "plasma_list_cell", "plasma_list_count", "plasma_pasted", "plasma_point", "plasma_row_count", "plasma_row_view", "plasma_screen_again", "plasma_screen_begun", "plasma_screen_ended", "plasma_screen_found", "plasma_screen_frame", "plasma_screen_stopped", "plasma_tool_item", "plasma_tool_names", "plasma_yes"]
+      allow_callbacks: ["plasma_dragged", "plasma_draw", "plasma_dropped", "plasma_idle", "plasma_ink", "plasma_links", "plasma_list_cell", "plasma_list_count", "plasma_pasted", "plasma_point", "plasma_row_count", "plasma_row_view", "plasma_screen_again", "plasma_screen_begun", "plasma_screen_ended", "plasma_screen_found", "plasma_screen_frame", "plasma_screen_stopped", "plasma_tint", "plasma_tool_item", "plasma_tool_names", "plasma_yes"]
     }
     LockedDep {
       name: "plasma.phone"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "4b838229ae2443184e73174ce3fd7d7ae375fb21"
-      hash: "blake3:794c8a767595b1642c6ef1a094f5bbac840662bca40f9852f5d5669d38c4af42"
+      commit: "43ca1300c756a36981a0ddda468931a85cf3d6a3"
+      hash: "blake3:c4e0e0659b9c0dfc74b1a45d99c9862154ec13179153ba089e049667f3b69184"
       path: "phone"
       deps: ["plasma"]
       allow_ffi: true
-      allow_callbacks: ["plasma_phone_answer", "plasma_phone_awake", "plasma_phone_close", "plasma_phone_copied", "plasma_phone_documents", "plasma_phone_drag", "plasma_phone_draw", "plasma_phone_drop", "plasma_phone_list_cell", "plasma_phone_list_chosen", "plasma_phone_list_count", "plasma_phone_list_parts", "plasma_phone_list_search", "plasma_phone_list_title", "plasma_phone_photos", "plasma_phone_picked", "plasma_phone_ready", "plasma_phone_rest", "plasma_phone_row", "plasma_phone_rows", "plasma_phone_tab", "plasma_phone_yes"]
+      allow_callbacks: ["plasma_phone_answer", "plasma_phone_awake", "plasma_phone_close", "plasma_phone_copied", "plasma_phone_documents", "plasma_phone_drag", "plasma_phone_draw", "plasma_phone_drop", "plasma_phone_ink", "plasma_phone_less", "plasma_phone_list_cell", "plasma_phone_list_chosen", "plasma_phone_list_count", "plasma_phone_list_parts", "plasma_phone_list_search", "plasma_phone_list_title", "plasma_phone_more", "plasma_phone_photos", "plasma_phone_picked", "plasma_phone_ready", "plasma_phone_rest", "plasma_phone_row", "plasma_phone_rows", "plasma_phone_tab", "plasma_phone_tint", "plasma_phone_yes"]
     }
     LockedDep {
       name: "schedule"

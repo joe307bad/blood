@@ -17,6 +17,16 @@ On an iPhone, files come from Photos or from Files
     [Tags]    case:garden/attachments/phone    AC-2
     An iPhone Offers Photos And Files
 
+On a Mac, files chosen together are on the ticket in the order in which they were chosen
+    [Documentation]    Also those from before, whose times have other numbers of digits.
+    [Tags]    case:garden/attachments/mac    AC-1    AC-2
+    Files Chosen Together Stay In Order    mac
+
+On an iPhone, files chosen together in Files are on the ticket in the order in which they were chosen
+    [Documentation]    Also those from before, whose times have other numbers of digits.
+    [Tags]    case:garden/attachments/phone    AC-1    AC-2
+    Files Chosen Together Stay In Order    phone
+
 On a Mac, a picture opens large, a recording plays, and a note can be changed
     [Tags]    case:garden/attachments/shown    AC-5    AC-6    AC-14
     Every Attachment Opens And Keeps A Note    mac
@@ -48,6 +58,19 @@ A recording of the screen that stops by itself, or whose app ends, is still on t
     ...                Nor is a file tidied away while it is on its way to a ticket.
     [Tags]    case:garden/attachments/record    AC-4    AC-6
     What Was Recorded Is Never Lost
+
+A recording of the screen that isn't on its ticket yet is named before changing the server or signing out deletes it
+    [Tags]    case:garden/attachments/unsent    AC-1    AC-2
+    A Recording On Its Way Does Not Go Unasked
+
+On a Mac, an attachment that isn't sent is named before changing the server, signing out or another team deletes it
+    [Documentation]    One that is attached after somebody agreed is asked about again.
+    [Tags]    case:garden/attachments/unsent    AC-1    AC-2    AC-3    AC-4
+    Nothing That Was Not Sent Goes Unasked    mac
+
+On an iPhone, an attachment that isn't sent is named before changing the server, signing out or another team deletes it
+    [Tags]    case:garden/attachments/unsent    AC-1    AC-2    AC-3    AC-4
+    Nothing That Was Not Sent Goes Unasked    phone
 
 *** Keywords ***
 Build The Apps

@@ -8,6 +8,7 @@ Joe asked for it in the review of #33: a person shows a bug by recording just th
 - **Size:** at most 15 pictures a second and 1920 pixels on the longest side, without sound. That is about five minutes if everything moves all the time, and far more if not. Just before 100 MB it stops by itself, keeps what there is, and says so.
 - **Leave:** macOS has to let Garden record the screen. Without it the page says so, and a button opens the right page of System Settings.
 - **Nothing is lost:** it is written as it goes, to `recordings/TICKET` beside the database. Closing the window finishes it. If Garden quits or is killed, the last few seconds are missing, and the rest goes on the ticket when Garden opens again.
+- **It counts as not sent** while it is on its way to its ticket, also while it is still recorded. Changing the server, signing out and showing another team name it first, as they do an attachment that only this Mac has.
 - Dragging and recording are part of Plasma: `mac/area.blood`, with Apple's ScreenCaptureKit.
 
 Found with it: a file could be tidied away in the moment between being copied and being on its ticket. A file that has just come is left alone now.

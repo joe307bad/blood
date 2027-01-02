@@ -12,6 +12,7 @@ from servers import Machine
 ATTACH, ATTACHED, SAVE_NOTE, DETACH, PHOTOS, FILES = 70, 72, 73, 74, 103, 104  # garden/app/attachments.blood, garden/phone/main.blood
 RECORD, END, ALLOW, VIEW, QUEUES = 75, 77, 78, 3, 2  # garden/app/record.blood, garden/app/screens.blood
 FILM = 'Screen recording.mov'
+SIGNIN, DECLINE, SIGNOUT, LEAVE, MOVE, DEED = 13, 9, 15, 54, 41, 47  # garden/app/screens.blood and ticket.blood
 TICKET = 'blog-003'
 SCROLL = {'mac': '0', 'phone': 'scroll'}
 # One pixel of WebP: nothing on a Mac makes one.
@@ -182,6 +183,50 @@ class attach:
             d.start('track/' + TICKET, self._down('phone', (900, kind, 0), (5000, SCROLL['phone'], 9000), (5000, SCROLL['phone'], 9000)), files=[self._file(name)])
             until(name, lambda: name in [r['file']['about'] for r in self._rows(d)])
         self._says(d, 'phone', 'iphone-attached', 'stuck.mp4')
+
+    @keyword
+    def files_chosen_together_stay_in_order(self, kind):
+        """Five pictures are chosen at once. Then the times are changed to ones as Garden kept them before, where the
+        zeros at the end are left out: as text, 54.30211Z comes after 54.302115Z. The end of the page has room for the
+        last two, and `show_ticket` has all five."""
+        import AppKit
+        names = ['window.png', 'apple.png', 'table.png', 'kettle.png', 'basket.png']  # not in the order of their letters
+        for i, name in enumerate(names):  # each of another colour, so that it is another file
+            image = AppKit.NSImage.alloc().initWithSize_((320, 16))
+            image.lockFocus()
+            AppKit.NSColor.colorWithHue_saturation_brightness_alpha_(i / 5, 0.6, 0.9, 1).set()
+            AppKit.NSRectFill(((0, 0), (320, 16)))
+            image.unlockFocus()
+            rep = AppKit.NSBitmapImageRep.imageRepWithData_(image.TIFFRepresentation())
+            with open(self._file(name), 'wb') as f:
+                f.write(bytes(rep.representationUsingType_properties_(AppKit.NSBitmapImageFileTypePNG, {})))
+        d = self._device(kind)
+        m = self._machine(d)
+        gives = (ATTACH if kind == 'mac' else FILES, 0)  # Photos gives its files in the order in which they were copied
+        d.start('track/' + TICKET, self._down(kind, (900, *gives), (5000, SCROLL[kind], 9000), (5000, SCROLL[kind], 9000)), files=[self._file(n) for n in names])
+        rows = {r['file']['about']: r for r in self._has(d, *names)}
+        when = [float(re.search(r':([\d.]+)Z$', rows[n]['at'])[1]) for n in names]
+        steps = [round((b - a) % 60, 6) for a, b in zip(when, when[1:])]
+        assert all(0 < s < 1 for s in steps), f'the times don\'t follow the order of choosing: {when}'
+        self._stand_in_order(d, m, kind, f'{kind}-chosen-in-order', names)
+        d.stop()
+        old = ['53', '54', '54.1', '54.30211', '54.302115']
+        with sqlite3.connect(d.db, timeout=30) as db:
+            for n, second in zip(names, old):
+                changed = db.execute("UPDATE tickets SET ticket = json_set(ticket, '$.at', ?) WHERE id LIKE ? AND json_extract(ticket, '$.file.about') = ?", (f'2026-12-31T18:30:{second}Z', TICKET + '/%', n)).rowcount
+                assert changed == 1, (n, changed)
+        d.start('track/' + TICKET, self._down(kind))
+        self._stand_in_order(d, m, kind, f'{kind}-older-in-order', names)
+
+    def _stand_in_order(self, d, m, kind, picture, names):
+        """The page's end has the last two of these and `show_ticket` has all, one below the other as they are here."""
+        on_page = self._says(d, kind, picture, 'Add a File', names[-1])
+        if kind == 'phone':  # the last but one is just above what shows
+            end = int([l for l in d.said() if l.startswith('scrolled ')][-1].split()[1])
+            d.start('track/' + TICKET, f'2500 {SCROLL[kind]} {end - 150}')
+            on_page = self._says(d, kind, picture, *names[-2:])
+        for where, text, those in ((picture, on_page, names[-2:]), ('show_ticket', m.agent(('show_ticket', {'ticket': TICKET})), names)):
+            assert sorted(those, key=text.find) == those and all(n in text for n in those), f'{where} has them as {sorted(those, key=text.find)}: {text}'
 
     @keyword
     def every_attachment_opens_and_keeps_a_note(self, kind):
@@ -393,6 +438,36 @@ class attach:
         self._says(d, 'mac', 'mac-record-found-again', FILM)
 
     @keyword
+    def a_recording_on_its_way_does_not_go_unasked(self):
+        """The app is killed while it records, so the film is only in its folder. Changing the server and signing out name it,
+        and it is still there when somebody says no. Once somebody agreed, it goes with the rest."""
+        old, new = self._hub(), self._hub()
+        new.in_browser = True
+        d = self._device('mac', old)
+        title = self._ask(d, f"SELECT json_extract(ticket, '$.name') FROM tickets WHERE id = '{TICKET}'")
+        self._film(d)
+        self._heard(d, 'film: records')
+        time.sleep(8)
+        d.stop()
+        film, = self._left(d)
+        # As if another Garden still recorded it: so it isn't put on its ticket meanwhile.
+        os.utime(film, (time.time() + 3600,) * 2)
+        server = lambda: self._ask(d, 'SELECT url FROM team WHERE id = 1')
+        moving = lambda: self._ask(d, 'SELECT url FROM moving WHERE id = 1')
+        self._server_page(d, f'1500 type 0,900 {SIGNIN} 0', typed=new.url)
+        until('question', moving)
+        self._says(d, 'mac', 'mac-change-names-recording', 'Change Server?', 'lost for good', f'{FILM} on {title}')
+        self._server_page(d, f'1500 {DECLINE} 0')
+        until('answer', lambda: not moving())
+        assert os.path.exists(film) and server() == old.url
+        self._server_page(d, f'1500 {SIGNOUT} 0')
+        self._says(d, 'mac', 'mac-sign-out-names-recording', 'Sign Out?', 'lost for good', f'{FILM} on {title}')
+        assert os.path.exists(film) and server() == old.url
+        self._server_page(d, f'1500 {LEAVE} 0')
+        until('end of the team', lambda: not server())
+        until('end of the recording', lambda: not os.path.exists(film))
+
+    @keyword
     def they_reach_the_team_when_they_can(self):
         """Without a network it waits; then it goes, part by part, while the app does other work; the other devices have it
         soon after; and once it is removed it is gone everywhere."""
@@ -430,3 +505,92 @@ class attach:
         until('removal on the iPhone', lambda: not self._rows(phone), 15)
         until('removal on the server', lambda: name not in hub.parts, 20)
         self._says(phone, 'phone', 'iphone-attached-gone', 'Add a File', without=['long.png', 'Record Part'])  # an iPhone can't
+
+    # What deletes an attachment that only this device has.
+
+    def _ask(self, d, sql):
+        with sqlite3.connect(d.db, timeout=30) as db:
+            r = db.execute(sql).fetchone()
+        return r[0] if r else ''
+
+    def _kept(self, d):
+        """The files of attachments on this device, by what they were called."""
+        folder = os.path.join(os.path.dirname(d.db), 'files')
+        return sorted(r['file']['about'] for r in self._rows(d) if os.path.exists(os.path.join(folder, r['file']['name'])))
+
+    def _attach(self, d, kind, *names):
+        """Somebody puts files on the ticket. Their rows reach the server, but it can't take the files."""
+        had = self._kept(d)
+        d.start('track/' + TICKET, f'1500 {PHOTOS if kind == "phone" else ATTACH} 0', files=[self._file(n) for n in names])
+        until('attachments ' + ', '.join(names), lambda: self._kept(d) == sorted({*had, *names}))
+
+    def _all_rows_went(self, d):
+        until('rows at the server', lambda: not self._ask(d, 'SELECT count(*) FROM ps_crud'), 40)
+
+    def _server_page(self, d, *presses, typed=''):
+        d.start('team', ','.join(presses), typed)
+
+    @keyword
+    def nothing_that_was_not_sent_goes_unasked(self, kind):
+        """Changing the server, also when something is attached after somebody agreed; signing out; and showing another team
+        after the old one took the person out. Each names the attachment first, and each can be left."""
+        old, new = self._hub(), self._hub()
+        old.takes_files, new.in_browser = False, True
+        d = self._device(kind, old)
+        title = self._ask(d, f"SELECT json_extract(ticket, '$.name') FROM tickets WHERE id = '{TICKET}'")
+        lost = lambda name: f'{name} on {title}'
+        server = lambda: self._ask(d, 'SELECT url FROM team WHERE id = 1')
+        begun = lambda: self._ask(d, 'SELECT count(*) FROM login WHERE id = 2')
+
+        # Another server.
+        self._attach(d, kind, 'till.png')
+        self._all_rows_went(d)
+        self._server_page(d, f'1500 type 0,900 {SIGNIN} 0', typed=new.url)
+        until('question', lambda: self._ask(d, 'SELECT url FROM moving WHERE id = 1'))
+        self._says(d, kind, f'{kind}-change-names-it', 'Change Server?', 'lost for good', lost('till.png'), without=['nothing is lost'])
+        self._server_page(d, f'1500 {DECLINE} 0')
+        until('answer', lambda: not self._ask(d, 'SELECT url FROM moving WHERE id = 1'))
+        assert self._kept(d) == ['till.png'] and server() == old.url
+        self._server_page(d, f'1500 type 0,900 {SIGNIN} 0', typed=new.url)
+        until('question', lambda: self._ask(d, 'SELECT url FROM moving WHERE id = 1'))
+        self._server_page(d, f'1500 {MOVE} 0')
+        until('sign-in that has begun', begun)
+        # Somebody is still signing in there when one more file is attached.
+        self._attach(d, kind, 'till.jpg')
+        new.signs_in.set()
+        until('end of the sign-in', lambda: not begun(), 40)
+        time.sleep(2)  # what a sign-in deletes, it has deleted by then
+        assert self._kept(d) == ['till.jpg', 'till.png'] and server() == old.url, (self._kept(d), server())
+        self._server_page(d)
+        self._says(d, kind, f'{kind}-change-asks-again', 'Change Server?', lost('till.jpg'), lost('till.png'))
+        self._server_page(d, f'1500 {DECLINE} 0')
+        until('answer', lambda: not self._ask(d, 'SELECT url FROM moving WHERE id = 1'))
+
+        # Signing out.
+        self._all_rows_went(d)
+        self._server_page(d, f'1500 {SIGNOUT} 0')
+        self._says(d, kind, f'{kind}-sign-out-names-it', 'Sign Out?', 'lost for good', lost('till.png'), without=['nothing is lost'])
+        assert self._kept(d) == ['till.jpg', 'till.png'] and server() == old.url
+        self._server_page(d, f'1500 {LEAVE} 0')
+        until('end of the team', lambda: not server())
+        until('end of its files', lambda: not self._kept(d) and not self._rows(d))
+
+        # Another team, when the one that shows has taken this person out.
+        d.stop()
+        teams = [dict(id=i, name=n, mine=True, people=['ann'], invited=[]) for i, n in (('home', 'Tills'), ('web', 'Web'))]
+        known = dict(user='ann', team='home', orgs=[dict(id='shop', name='Shop', owner=True, people=[dict(user='ann', name='ann', owner=True)], teams=teams)])
+        d.fill(old)
+        with sqlite3.connect(d.db) as db:
+            db.execute("INSERT OR REPLACE INTO place VALUES (1, 'home', ?, 0)", (json.dumps(known),))
+            db.execute('DELETE FROM ps_crud')  # everything else was sent
+        old.out = {'home'}
+        self._attach(d, kind, 'till.png')
+        until('refusal', lambda: "aren't in this team" in self._ask(d, 'SELECT trouble FROM team WHERE id = 1'), 40)
+        d.start('settings/teams/t/web')
+        self._says(d, kind, f'{kind}-team-asks-first', 'Show This Team', 'asks first')
+        d.start('settings/teams/t/web/show')
+        self._says(d, kind, f'{kind}-team-names-it', 'Show Web?', 'lost for good', lost('till.png'))
+        assert self._kept(d) == ['till.png']
+        d.start('settings/teams/t/web/show', f'1500 {DEED} 0')
+        until('other team', lambda: self._ask(d, 'SELECT team FROM place WHERE id = 1') == 'web', 40)
+        until('end of its files', lambda: not self._kept(d))

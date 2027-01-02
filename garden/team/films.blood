@@ -39,6 +39,18 @@ pub fn left_films(db: str, g: garden.core.Board) -> Vec<str> needs { std.sys.Fs,
     out
 }
 
+/// Every film on its way to a ticket, also one that is being recorded now, as the attachment that it will be.
+fn films_here(db: str) -> Vec<garden.core.Attachment> needs { std.sys.Fs } {
+    let out: Vec<garden.core.Attachment> = []
+    let top = films_folder(db)
+    for t in std.sys.Fs.list(top) ?? [] { for e in std.sys.Fs.list("$top/${t.name}") ?? [] { for f in std.sys.Fs.list("$top/${t.name}/${e.name}") ?? [] {
+        if !f.name.ends_with(".mov") { continue }
+        // Its id has the first twelve letters of this: the end of the time it was begun differs for each.
+        out.push(garden.core.Attachment { ticket: t.name.clone(), file: garden.core.File { name: "f${e.name[e.name.len() - std.num.min(11, e.name.len())..]}", about: f.name.clone() } })
+    } } }
+    out
+}
+
 /// Whether a film says what is in it, which it does from its first pictures on: its `moov`.
 fn plays(file: str, size: u64) -> bool needs { std.sys.Fs } {
     let at: u64 = 0
