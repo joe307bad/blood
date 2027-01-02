@@ -3,6 +3,8 @@ Documentation     Results turn a gate green only if Garden's listener saw the te
 ...               say why they don't count.
 Resource          steps/garden.resource
 Library           steps/screen.py
+Library           steps/dots.py
+Library           steps/teamwork.py
 Library           steps/seeing.py
 Suite Setup       Prepare
 Suite Teardown    Delete iPhone
