@@ -145,7 +145,9 @@ case $1 in
     said=$(agent "$(echo "$call" | sed "s/WHOLE/$whole/")"); out=$(answer "$said")
     for x in "Saved $whole" "Replaced, as it was before:" "name: Look at a picture" "app: shop" "goal: Pictures are small" "- It fills the window" "- It closes" "cases: shop/buy/pay" "- One window"; do has "$out" "$x"; done
     told "With the whole id, the answer says what was replaced" "$(echo "$out" | sed '/Nobody is signed in/d')"
-    now=$(garden ticket "$whole" || true); for x in "Play a film" "for Till" "AC-1: It plays" "# Film"; do has "$now" "$x"; done; hasnt "$now" "It closes"
+    now=$(garden ticket "$whole" || true); for x in "Play a film" "for Till" "AC-1: It plays" "# Film"; do has "$now" "$x"; done
+    # What it was before is said apart, and isn't one of its criteria any more.
+    hasnt "$(echo "$now" | sed '/^changed or gone/,$d')" "It closes"; has "$(echo "$now" | sed -n '/^changed or gone/,$p')" "was taken out"
     # Other words make another ticket.
     agent 'save_ticket {"id":"player","name":"Play a song","app":"shop"}' >/dev/null; has "$(garden tickets)" "-player)"; has "$(garden tickets)" "$whole"
     # A file with only the words goes on being the ticket's own on a branch from before it got its whole name.
@@ -419,8 +421,10 @@ M
       echo "4d869a51f4f90e73ea6d68cd411be9f08835da9afcffcde252a863b5a7d4e2cb  old.zip" | shasum -a 256 -c - >/dev/null || fail "Garden 0.0.7 isn't what was released"
       mkdir -p old "$root/target/old-garden"; unzip -q old.zip -d old; cp "$(find old -type f -name garden | head -1)" "$old"
     fi
-    # Its test names only its use case, and it was the old one that checked its gates: that noted no run as needed.
-    sed -i.bak 's/    AC-1//' tests/shop.robot; git commit -qam two; shop; ran PASS ""; sed -i.bak '/<tag>AC-1/d' output.xml
+    # The ticket is the old one's too, as one from before is. Its test names only its use case, and it was the old one that
+    # checked its gates: that noted no run as needed.
+    sed -i.bak 's/    AC-1//' tests/shop.robot; git commit -qam two; agent() { { hello; n=1; for c in "$@"; do call $n "$c"; n=$((n+1)); done; } | "$old" mcp; }; shop
+    agent() { { hello; n=1; for c in "$@"; do call $n "$c"; n=$((n+1)); done; } | garden mcp; }; ran PASS ""; sed -i.bak '/<tag>AC-1/d' output.xml
     agent 'add_evidence {"app":"shop","ticket":"go","output":"output.xml"}' 'check_gates {"ticket":"go"}' 'save_ticket {"id":"go","pr":"https://example.org/pull/1"}' 'add_evidence {"ticket":"go","gate":"shots","link":"https://example.org/pull/1#c"}' >/dev/null
     { hello; call 1 'check_gates {"ticket":"go"}'; } | "$old" mcp >/dev/null
     [ "$(sqlite3 garden.db "select json_extract(ticket, '$.relied') from tickets")" = "[]" ] || fail "0.0.7 noted what is needed, so this proves nothing"
@@ -431,7 +435,7 @@ M
     git checkout -q -b other; session 3 "$old"; ask 3 'start_run {"app":"shop"}' > said; has "$(cat said)" "It is your turn"
     for i in 1 2 3; do git commit -q --allow-empty -m "$i"; ask 3 'start_run {"app":"shop"}' >/dev/null; ran FAIL "not here"; printf "$i" > shot.png; has "$(ask 3 'add_evidence {"app":"shop","output":"output.xml"}')" "1 failed"; done
     has "$(garden tickets)" "go): 4 of 4 gates"; told "After Garden 0.0.7 handed in three runs of another branch, and threw two of them away" "$(garden tickets)"
-    [ "$(sqlite3 garden.db 'select count(*) from recordings')" = 2 ] || fail "0.0.7 threw nothing away, so this proves nothing: $(sqlite3 garden.db 'select count(*) from recordings')"
+    [ "$(sqlite3 garden.db "select count(*) from recordings where id not like '%-%'")" = 2 ] || fail "0.0.7 threw nothing away, so this proves nothing: $(sqlite3 garden.db 'select id from recordings')"
     for f in $pictures; do [ -f "$work/files/$f" ] || fail "picture $f was thrown away"; done ;;
   reconnect) # A session older than the installed Garden says so, and so does every newer one, and it throws nothing away.
     shop; mkdir app; cp "$(command -v garden)" app/garden; session 3 ./app/garden

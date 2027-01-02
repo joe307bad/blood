@@ -7,8 +7,9 @@ from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
 from asking import OLDER
-import dots, servers
+import servers
 from measuring import measuring
+from monitoring import monitoring
 from origins import Session
 from posting import mark_of
 
@@ -89,15 +90,16 @@ class proving(measuring):
         logger.info(said)
         return said
 
-    def _page(self, kind, name, *words, never=(), press=None, down=0):
-        """The ticket in an app, after a button was pressed there, or the page went down."""
+    def _page(self, kind, name, *words, never=(), press=None, down=0, seen=None):
+        """The ticket in an app, after a button was pressed there, or the page went down. All the words are on the
+        page; `seen` are those in the picture, if not all are."""
         d = self._shop_on(kind)
         deeds = ['%d %d %d' % (d.least + 2000, DECIDE, press)] if press is not None else []
         deeds += ['%d %s %d' % (2500, 'scroll' if kind == 'phone' else '0', y) for y in range(300, down + 1, 300)]
         d.start('track/' + self.ticket, ', '.join(deeds))
         if press is not None:
             d.wait_for(1)
-        self._shot(d, name, *words)
+        self._shot(d, name, *(seen or words))
         voice = self._voice_of(d, kind)
         for w in never:
             assert w not in voice, '%s says %r: %s' % (name, w, voice)
@@ -108,15 +110,7 @@ class proving(measuring):
 
     def _voice_of(self, d, kind):
         """What VoiceOver says of everything on the page, also of what is further down."""
-        lib = BuiltIn().get_library_instance('dots')
-        lib.reach_into_app(d.pid if kind == 'phone' else d.process.pid)
-        try:
-            cls, where = ('UIView', dots.PHONE) if kind == 'phone' else ('NSView', dots.MAC)
-            said = lib._tell(dots.FIND % (where, '(bool)[v isKindOfClass:(Class)objc_getClass("%s")] && (unsigned long)[(id)[v accessibilityLabel] length] > 0' % cls) + dots.LABELS, dots.JOINED)
-        finally:
-            lib.leave_app()
-        logger.info('VoiceOver: ' + said)
-        return said
+        return monitoring._voice(self, d, kind)
 
     # --- what is under a criterion
 
@@ -188,7 +182,7 @@ class proving(measuring):
     def the_gate_names_it_in_the_app(self, kind):
         self._ticket()
         self._run(), self._asks('check_gates')
-        self._page(kind, 'proof-%s-each' % kind, 'no test of its use cases is tagged AC-2', 'Without a Test')
+        self._page(kind, 'proof-%s-each' % kind, 'no test of its use cases is tagged AC-2', 'Without a Test', down=300 if kind == 'mac' else 600, seen=('is tagged AC-2',))
 
     # --- a person decides
 
@@ -235,7 +229,7 @@ class proving(measuring):
         said = self._asks('show_ticket')
         assert re.search(r'AC-2 was changed by .+, 20\d\d-.+\. Before: They get a receipt$', said, re.M), said
         assert re.search(r'AC-3 was taken out by .+, 20\d\d-.+: They hear a bell$', said, re.M), said
-        self._page(kind, 'proof-%s-changed' % kind, 'Changed or Gone', 'AC-2 was changed', 'Before: They get a receipt', 'AC-3 was taken out', 'They hear a bell')
+        self._page(kind, 'proof-%s-changed' % kind, 'Changed or Gone', 'AC-2 was changed', 'Before: They get a receipt', 'AC-3 was taken out', 'They hear a bell', down=300 if kind == 'mac' else 600, seen=('Changed or Gone', 'AC-2 was changed', 'AC-3 was taken out'))
 
     @keyword
     def a_test_that_is_gone_is_named(self, kind):
