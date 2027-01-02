@@ -67,10 +67,16 @@ fn wait(from: u64, e: Error) needs { std.sys.Clock } fails { Error } {
 
 pub fn Book.open(path: str) -> Book needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let_pass(path)
-    let from = std.sys.Clock.now()
-    let b = loop { break open_once(path) catch { e => { wait(from, e)?; continue } } }
+    let b = open_once(path) catch { e => if e.why == BUSY { open_in_turn(path)? } else { fail e } }
     b.carry_over() catch { e => { b.close(); fail e } }
     b
+}
+/// Each try reads the file, so many who try again and again keep each other out. In turn, one tries at a time.
+fn open_in_turn(path: str) -> Book needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let held = take_turn(path)?
+    defer held.release()
+    let from = std.sys.Clock.now()
+    loop { break open_once(path) catch { e => { wait(from, e)?; continue } } }
 }
 /// Opens it only to be read, for what shows it. Nothing is set up, so this is quicker, and nobody who is
 /// writing has to finish first. Fails on one that `open` hasn't set up yet.
