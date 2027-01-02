@@ -27,6 +27,11 @@ On an iPhone, files chosen together in Files are on the ticket in the order in w
     [Tags]    case:garden/attachments/phone    AC-1    AC-2
     Files Chosen Together Stay In Order    phone
 
+On an iPhone, photos picked together are on the ticket in the order in which they were picked
+    [Documentation]    Also those from before, whose times have other numbers of digits.
+    [Tags]    case:garden/attachments/phone    AC-1    AC-2
+    Files Chosen Together Stay In Order    phone    photos
+
 On a Mac, a picture opens large, a recording plays, and a note can be changed
     [Tags]    case:garden/attachments/shown    AC-5    AC-6    AC-14
     Every Attachment Opens And Keeps A Note    mac

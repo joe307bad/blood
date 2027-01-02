@@ -183,7 +183,7 @@ class attach:
         self._says(d, 'phone', 'iphone-attached', 'stuck.mp4')
 
     @keyword
-    def files_chosen_together_stay_in_order(self, kind):
+    def files_chosen_together_stay_in_order(self, kind, source='files'):
         """Five pictures are chosen at once. Then the times are changed to ones as Garden kept them before, where the
         zeros at the end are left out: as text, 54.30211Z comes after 54.302115Z. The end of the page has room for the
         last two, and `show_ticket` has all five."""
@@ -200,13 +200,14 @@ class attach:
                 f.write(bytes(rep.representationUsingType_properties_(AppKit.NSBitmapImageFileTypePNG, {})))
         d = self._device(kind)
         m = self._machine(d)
-        gives = (ATTACH if kind == 'mac' else FILES, 0)  # Photos gives its files in the order in which they were copied
+        # That Photos itself gives them in the order in which they were picked is tested in Plasma: files.robot.
+        gives = (ATTACH if kind == 'mac' else PHOTOS if source == 'photos' else FILES, 0)
         d.start('track/' + TICKET, self._down(kind, (900, *gives), (5000, SCROLL[kind], 9000), (5000, SCROLL[kind], 9000)), files=[self._file(n) for n in names])
         rows = {r['file']['about']: r for r in self._has(d, *names)}
         when = [float(re.search(r':([\d.]+)Z$', rows[n]['at'])[1]) for n in names]
         steps = [round((b - a) % 60, 6) for a, b in zip(when, when[1:])]
         assert all(0 < s < 1 for s in steps), f'the times don\'t follow the order of choosing: {when}'
-        self._stand_in_order(d, m, kind, f'{kind}-chosen-in-order', names)
+        self._stand_in_order(d, m, kind, f'{kind}-{source}-in-order', names)
         d.stop()
         old = ['53', '54', '54.1', '54.30211', '54.302115']
         with sqlite3.connect(d.db, timeout=30) as db:
