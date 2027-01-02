@@ -56,8 +56,9 @@ fn desk(p: Places, commit: str) -> Desk needs { std.sys.Process, std.sys.Clock }
         out.tests = "$other${p.tests[top.len()..]}"
     }
     let changed: u64 = 0
-    for l in git(["status", "--porcelain", "--untracked-files=no"], out.project).output.split("\n") { if l.trim() != "" { changed += 1 } }
-    if changed > 0 { out.warning = "CAREFUL: $changed file${if changed == 1 { " has" } else { "s have" }} changes in ${out.project} that aren't committed. Results are recorded for ${short(commit)}, which doesn't have them: commit first." }
+    // What the listener looks at too. Garden writes the plans itself.
+    for l in git(["status", "--porcelain", "--untracked-files=all"], out.project).output.split("\n") { if l.trim() != "" && !l.contains(".garden/plans/") { changed += 1 } }
+    if changed > 0 { out.warning = "CAREFUL: $changed file${if changed == 1 { " has" } else { "s have" }} changes in ${out.project} that aren't committed, new files included. Results are recorded for ${short(commit)}, which doesn't have them, and turn no gate green: commit first." }
     out
 }
 

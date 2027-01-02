@@ -212,6 +212,7 @@ class garden_listener:
         self.every = float(every)
         self.out = None
         self.tests = []
+        self.seen = None
         self.now = None
         self.video = None
         self.why = ''
@@ -290,8 +291,38 @@ class garden_listener:
     def save(self):
         path = os.path.join(self.folder(), 'garden.json')
         with open(path + '.new', 'w') as f:
-            json.dump({'tests': self.tests}, f, indent=1)
+            json.dump({'tests': self.tests, 'seen': self.seen}, f, indent=1)
         os.replace(path + '.new', path)
+
+    # Which version runs: Garden turns gates green only by what it saw run as it was committed.
+
+    def look(self, first=False):
+        """Notes the folder's commit, and which of its files aren't as they were committed."""
+        def git(folder, *args):
+            env = {k: v for k, v in os.environ.items() if not k.startswith('DYLD_') and k not in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')}
+            r = subprocess.run(['git', '--no-optional-locks', '-C', folder, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            if r.returncode:
+                raise OSError(r.stderr.decode('utf-8', 'replace'))
+            return r.stdout.decode('utf-8', 'replace')
+        try:
+            folders = [self.project or self.tested] + ([self.tested] if self.project else [])
+            commit = git(folders[0], 'rev-parse', 'HEAD').strip()
+            if commit and commit not in self.seen['commits'][-1:]:
+                self.seen['commits'].append(commit)
+            self.seen['branch'] = git(folders[0], 'rev-parse', '--abbrev-ref', 'HEAD').strip()
+            for folder in folders:
+                top = git(folder, 'rev-parse', '--show-toplevel').rstrip('\n')
+                # A new file that nobody added isn't in the commit either. Later ones may be what the tests wrote.
+                new = 'all' if first else 'no'
+                out = os.path.relpath(os.path.realpath(self.folder()), os.path.realpath(top)) + '/'
+                for line in git(top, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=' + new).split('\0'):
+                    if line.startswith('??') and line[3:].startswith(out):
+                        continue
+                    # Garden writes the plans itself, also while tests run.
+                    if line and not ('/' + line[3:]).rpartition('/')[0].endswith('/.garden/plans') and line[3:] not in self.seen['changed']:
+                        self.seen['changed'].append(line[3:])
+        except Exception:
+            self.seen['blind'] = True  # No git, or it didn't answer: Garden says so, and nothing is green by it.
 
     # The window to look at: the one being looked at until it closes, then the largest that a
     # process these tests started has open. macOS adds tiny ones to an app while it is recorded.
@@ -643,6 +674,12 @@ class garden_listener:
     def start_suite(self, data, result):
         if data.parent is None:
             self.folder()
+            self.project = os.environ.get('GARDEN_PROJECT', '')
+            self.sources = sorted({str(t.source) for t in data.all_tests if t.source})
+            at = str(data.source or (self.sources or [os.getcwd()])[0])
+            self.tested = at if os.path.isdir(at) else os.path.dirname(at)
+            self.seen = {'run': '%d-%d' % (os.getpid(), time.time() * 1000), 'turn': os.environ.get('GARDEN_TURN', ''), 'branch': '', 'commits': [], 'changed': [], 'blind': False}
+            self.look(first=True)
             self.begin_telling(data)
 
     # A step is a line of the test itself, whatever is in it: how deep the line is that goes on now tells them apart.
@@ -735,6 +772,7 @@ class garden_listener:
             self.at = None
             self.news.set()
         self.now.pop('_last', None)
+        self.now['ms'] = result.elapsedtime if not hasattr(result, 'elapsed_time') else result.elapsed_time.total_seconds() * 1000
         self.tests.append(self.now)
         self.now = None
         self.save()
@@ -743,6 +781,8 @@ class garden_listener:
         if self.video is not None or self.watcher is not None:
             self.stop()
         if self.out is not None:
+            if self.seen is not None:
+                self.look()
             self.save()
         if self.live is not None:
             self.done = True
