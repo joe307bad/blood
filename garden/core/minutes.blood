@@ -1,0 +1,92 @@
+/// Where a run's minutes went, so that whoever waits for tests knows what to make quicker next.
+namespace garden.core
+
+/// When Robot began and ended, in seconds since 1970, and how long it stood still for the runs of tickets, as Garden's listener noted it.
+@derive(Eq, Show, std.Json)
+pub struct Took { pub began: f64 = 0.0, pub ended: f64 = 0.0, pub apart: f64 = 0.0 }
+
+/// In seconds: `waited` for its turn, `before` from there until Robot began, which is where agents build, `setup` what was
+/// done around the tests, such as starting a simulator, and `tests` the tests themselves, and `apart` what a full run stood still
+/// for the runs of tickets. `turn` is the turn it ran in.
+@derive(Eq, Show, std.Json)
+pub struct Spent { pub turn: str = "", pub waited: u64 = 0, pub before: u64 = 0, pub setup: u64 = 0, pub tests: u64 = 0, pub apart: u64 = 0 }
+
+/// Nothing if the listener noted no times, as one from before they were kept. Without a turn nobody waited.
+pub fn Extra.spent(e: Extra, turn: Option<Turn>) -> Option<Spent> {
+    let t = e.took ?? return .None
+    if t.began <= 0.0 || t.ended < t.began { return .None }
+    let ms = 0.0
+    for x in e.tests { if x.ms is .Some(n) { ms += n } }
+    let apart = std.num.min(std.num.max(t.apart, 0.0), t.ended - t.began)
+    let all = (t.ended - t.began - apart + 0.5).to_u64()
+    let tests = std.num.min((ms / 1000.0 + 0.5).to_u64(), all)
+    let s = Spent { setup: all - tests, tests, apart: (apart + 0.5).to_u64() }
+    if turn is .Some(u) {
+        let (started, began) = (unix(u.started), t.began.to_u64())
+        s.turn = u.id.clone()
+        s.waited = since(u.asked, u.started)
+        if started > 0 && began > started { s.before = began - started }
+    }
+    .Some(s)
+}
+
+/// The runs of a ticket's newest turn that say where their time went: the longest of them, and how many there are. Runs of one
+/// turn go side by side, so the longest is what people waited for.
+pub fn last_spent(ticket: str, runs: Vec<Recording>) -> Option<(Spent, u64)> {
+    let newest: Option<Recording> = .None
+    for r in runs { if r.ticket == ticket && r.spent is .Some(_) { if newest is .Some(n) { if r.at <= n.at { continue } }; newest = .Some(r.clone()) } }
+    let s = (newest ?? return .None).spent ?? return .None
+    let n: u64 = 1
+    if s.turn != "" {
+        n = 0
+        let turn = s.turn.clone()
+        for r in runs { if r.ticket == ticket { if r.spent is .Some(x) { if x.turn == turn { n += 1; if x.before + x.setup + x.tests > s.before + s.setup + s.tests { s = x.clone() } } } } }
+    }
+    .Some((s, n))
+}
+
+/// `40 s`, `4 min`, `4 min 10 s`, `1 h 5 min`.
+fn length(s: u64) -> str {
+    if s < 60 { return "$s s" }
+    if s >= 3600 { return "${s / 3600} h${if s % 3600 < 60 { "" } else { " ${s % 3600 / 60} min" }}" }
+    "${s / 60} min${if s % 60 == 0 { "" } else { " ${s % 60} s" }}"
+}
+/// `14 min: waited 4 min for its turn, 2 min until the tests started, 3 min of setup, 5 min of tests`.
+pub fn Spent.text(s: Spent, runs: u64 = 1) -> str {
+    let parts: Vec<str> = []
+    if s.waited > 0 { parts.push("waited ${length(s.waited)} for its turn") }
+    if s.before > 0 { parts.push("${length(s.before)} until the tests started") }
+    if s.setup > 0 { parts.push("${length(s.setup)} of setup") }
+    parts.push("${length(s.tests)} of tests")
+    if s.apart > 0 { parts.push("stood still ${length(s.apart)} for tickets' runs") }
+    "${length(s.waited + s.before + s.setup + s.tests + s.apart)}: ${joined(parts, ", ")}${if runs > 1 { " (the longest of $runs runs side by side)" } else { "" }}"
+}
+
+test "a run says where its minutes went" {
+    let turn = Turn { id: "t", machine: "m", app: "a", asked: "2027-01-02T07:00:00Z", started: "2027-01-02T07:04:00.25Z" }
+    let began = unix("2027-01-02T07:06:00Z").to_f64()
+    let e = Extra { tests: [ExtraTest { longname: "a", ms: .Some(250000.0) }, ExtraTest { longname: "b", ms: .Some(50000.0) }], took: .Some(Took { began, ended: began + 490.0 }) }
+    let s = e.spent(.Some(turn.clone())) ?? { assert false; return }
+    assert s == Spent { turn: "t", waited: 240, before: 120, setup: 190, tests: 300 }
+    assert s.text() == "14 min 10 s: waited 4 min for its turn, 2 min until the tests started, 3 min 10 s of setup, 5 min of tests"
+    let full = e.clone()
+    full.took = .Some(Took { began, ended: began + 490.0, apart: 60.0 })
+    assert (full.spent(.None) ?? { assert false; return }).text() == "8 min 10 s: 2 min 10 s of setup, 5 min of tests, stood still 1 min for tickets' runs"
+    // Without a turn nobody waited, and an older listener noted no times.
+    assert (e.spent(.None) ?? { assert false; return }).text() == "8 min 10 s: 3 min 10 s of setup, 5 min of tests"
+    assert Extra {}.spent(.Some(turn.clone())) is .None
+    // Tests that say they took longer than Robot did, and a clock that was set back, give no nonsense.
+    let odd = Extra { tests: [ExtraTest { longname: "a", ms: .Some(9000000.0) }], took: .Some(Took { began: began - 600.0, ended: began - 590.0 }) }
+    assert (odd.spent(.Some(turn.clone())) ?? { assert false; return }) == Spent { turn: "t", waited: 240, tests: 10 }
+    assert length(40) == "40 s" && length(3600) == "1 h" && length(3900) == "1 h 5 min"
+}
+
+fn timed(ticket: str, at: str, turn: str, tests: u64) -> Recording {
+    Recording { id: at.clone(), app: "a", ticket: ticket.clone(), at: at.clone(), spent: if tests == 0 { .None } else { .Some(Spent { turn: turn.clone(), tests }) } }
+}
+test "a ticket shows the longest run of its newest turn" {
+    let runs: Vec<Recording> = [timed("x", "1", "old", 900), timed("x", "2", "new", 60), timed("x", "3", "new", 20), timed("x", "4", "", 0), timed("y", "5", "other", 5)]
+    let (s, n) = last_spent("x", runs) ?? { assert false; return }
+    assert s.tests == 60 && n == 2 && s.text(n) == "1 min: 1 min of tests (the longest of 2 runs side by side)"
+    assert last_spent("z", runs) is .None
+}

@@ -253,6 +253,8 @@ pub fn main() -> u8 {
 
 /// What `progress` ends with when the turn has ended or was passed on: the run must not go on.
 const NO_TURN: u8 = 3
+/// The answer to a full run while a ticket's run waits or goes on: it stands still once its test is over.
+const STEP_ASIDE: u8 = 4
 
 /// Keeps how far a run has come with its turn, and tells the team. A turn that has ended stays so.
 fn progress(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
@@ -271,6 +273,8 @@ fn progress(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
         if !all { let (whole, _) = with_files(argv, mut book, live, had, true); let _ = keep_progress(argv, mut book, argv[1], whole)? }
         // The next step says it again, so a hub that is away costs nothing but this moment.
         let _ = garden.team.meet(mut book, 3000, 0)?
+        let (all_turns, at) = (book.turns()?, now())
+        for t in all_turns { if t.id == argv[1] { if t.lets_in(all_turns, at) { return STEP_ASIDE } } }
         0
     } catch { garden.core.Invalid { at, why } => complain("$at $why"), garden.records.Error { why } => complain(why) }
 }
