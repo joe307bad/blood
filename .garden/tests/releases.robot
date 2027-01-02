@@ -101,7 +101,7 @@ What failed is listed, and each benchmark with its range and the number before i
     Two Releases
     Require It In    Gift
     The Release Is Tested    1.1.0    pays=no    took=130
-    The Release Says    1.1.0    failed: “Somebody pays”    the till is stuck    130 ms    out of range    at most 100 ms    in release 1.0.0: 80 ms
+    The Release Says    1.1.0    failed: \u201cSomebody pays\u201d    the till is stuck    130 ms    out of range    at most 100 ms    in release 1.0.0: 80 ms
     Page Shows    mac    releases/shop/1.1.0    release-mac-failed    Somebody pays    the till is stuck    130 ms, out of range    80 ms in release 1.0.0
     Page Shows    phone    releases/shop/1.1.0    release-phone-failed    Not ready    Somebody pays
 
