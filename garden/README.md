@@ -104,7 +104,23 @@ A use case can be marked as a benchmark: it says what is measured, and the range
 - A `garden.toml` without the mark, such as another branch's, makes it an ordinary use case, and its range is back once it is marked again.
 - `show` with the path of a use case lists every number.
 
-`garden ticket ID` ends with 0 only if the ticket is through every gate, but GitHub doesn't ask by itself.
+`garden ticket ID` ends with 0 only if the ticket is through every gate.
+
+### GitHub is asked by itself
+
+While the app or an agent's session is open, Garden asks GitHub every few minutes about the pull requests of tickets that aren't merged. Nobody has to call `check_gates` for it:
+
+- A new commit takes the green away within five minutes, until the tests pass there.
+- A pull request that is merged into the repository's main branch marks its ticket as merged, with GitHub's time. Somebody who takes that back is right from then on: the ticket isn't marked again. One that went into another branch says so, and isn't marked.
+- A ticket says when main has moved since its tests passed.
+
+One session or app asks for all the others on the computer, and a team's computers see what another one found out. Each look is one list of a repository's pull requests, and GitHub answers with nothing if nothing has changed. Without `$GITHUB_TOKEN` GitHub allows 60 questions an hour, so many repositories are then asked less often. The app has no token, so for a private repository an agent's session with one has to be open. While no ticket has an open pull request, nothing is asked. If GitHub doesn't answer, everything stays as it was, and the ticket says when it was last asked and why there is nothing newer.
+
+### What happened, and when
+
+Garden keeps what happens to each ticket: added, worked on, its runs, commits and gates, green and not green any more, merged, taken out. It only ever adds to this, and a team has it together. Nothing of it was kept by a Garden from before, so older tickets have only when they were added and merged.
+
+An agent reads it with `show_history`, in parts, or with `courses` as one line for each ticket: how long it took to begin, to be green and to be merged, and how often it turned back. `garden history --file FILE` writes all of it as a table for other programs, and `garden history --about` says what each field means.
 
 ### A queue on each machine
 

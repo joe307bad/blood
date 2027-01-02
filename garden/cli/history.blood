@@ -1,0 +1,86 @@
+/// The history of every ticket, for agents and for people who study it elsewhere: see garden/core/history.blood.
+namespace garden.cli
+
+fn history_tool() -> mcp.Tool fails { mcp.Error } {
+    let kinds: Vec<str> = []
+    for (name, _) in garden.core.EVENTS { kinds.push("\"$name\"") }
+    tool("show_history", "See what happened when", "The history of tickets, for studying what makes work faster or slower: when each was added, worked on, green, not green any more and merged, its runs, commits and gates. It comes in parts, the oldest first: `next` of one part is `from` of the following. The first part says what each event and field means, and since when Garden keeps it. With `courses` it is one line for each ticket instead: how it went from added to merged, worked out from the same events.",
+        "\"since\":{\"type\":\"string\",\"description\":\"from this time on, such as 2027-01-02T00:00:00Z\"},\"until\":{\"type\":\"string\",\"description\":\"before this time\"},\"app\":{\"type\":\"string\"},$TICKET,\"event\":{\"type\":\"string\",\"enum\":[${garden.core.joined(kinds, ",")}]},\"from\":{\"type\":\"string\",\"description\":\"`next` of the part before\"},\"most\":{\"type\":\"integer\",\"description\":\"how many at most: 200 if left out, and no more than 1000\"},\"courses\":{\"type\":\"boolean\"}", "")?
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct AskHistory { since: str = "", until: str = "", app: str = "", ticket: str = "", event: str = "", from: str = "", most: u64 = 200, courses: bool = false }
+/// What an agent gets: one line of JSON for each event, with only the fields that say something.
+@derive(std.Json)
+struct Part { since: str, next: str, events: Vec<garden.core.Event> }
+
+fn show_history(g: garden.core.Board, kept: Vec<garden.core.Event>, x: AskHistory) -> str fails { garden.core.Invalid } {
+    let all = g.history(kept)
+    let ticket = if x.ticket == "" { "" } else if g.ticket(x.ticket) is .Some(i) { g.tickets[i].id.clone() } else { x.ticket.clone() }
+    let ask = garden.core.Asking { since: x.since.clone(), until: x.until.clone(), app: x.app.clone(), ticket, event: x.event.clone(), from: x.from.clone(), most: std.num.max(1, std.num.min(1000, x.most)) }
+    if x.from != "" && !all.any(|e: garden.core.Event| -> bool { e.id() == x.from }) { fail garden.core.Invalid { at: "from", why: "isn't in the history: give `next` of the part before, or leave it out to begin anew" } }
+    let (events, next) = g.part(all, ask)
+    let since = garden.core.kept_since(all)
+    let out: str = "Kept since ${if since == "" { "now: nothing has happened yet" } else { since }}. What is from before is only when tickets were added and merged, and its `noted` is empty.\n"
+    if x.courses {
+        // The whole history tells how each went, and what was asked for says which tickets.
+        let which: Set<str> = Set.new()
+        for e in events { which.insert(e.ticket.clone()) }
+        for c in garden.core.courses(all) { if which.contains(c.ticket) { out.push("${std.json.encode(c)}\n") } }
+    } else {
+        if x.from == "" {
+            out.push("Events:\n")
+            for (name, means) in garden.core.EVENTS { out.push("  $name: $means\n") }
+            out.push("Fields:\n")
+            for (name, means) in garden.core.FIELDS { out.push("  $name: $means\n") }
+        }
+        for e in events { out.push("${lean(e)}\n") }
+    }
+    out.push(if next == "" { "That is all.\n" } else { "next: $next\n" })
+    out
+}
+/// An event as JSON without its empty fields.
+fn lean(e: garden.core.Event) -> str {
+    let out: Vec<str> = []
+    for (name, v) in [("event", e.event.clone()), ("at", e.at.clone()), ("ticket", e.ticket.clone()), ("app", e.app.clone()), ("gate", e.gate.clone()), ("commit", e.commit.clone()), ("pr", e.pr.clone()), ("by", e.by.clone()), ("machine", e.machine.clone()), ("turn", e.turn.clone()), ("was", e.was.clone()), ("noted", e.noted.clone())] { if v != "" { out.push("\"$name\":${std.json.encode(v)}") } }
+    if e.nth > 0 { out.push("\"nth\":${e.nth}") }
+    "{${garden.core.joined(out, ",")}}"
+}
+
+/// `history`: all of it as a table for other programs, in a file or to the screen, or with --about what its fields mean.
+fn history(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    try {
+        let book = open(argv)?
+        defer book.close()
+        let _ = garden.team.meet(mut book, 10000, 0) catch { _ => garden.team.News { joined: false } }
+        let g = book.board()?
+        let (events, _) = g.part(g.history(book.events()?), garden.core.Asking { since: option(argv, "--since", ""), until: option(argv, "--until", ""), app: option(argv, "--app", ""), most: 0xffff_ffff })
+        let since = garden.core.kept_since(events)
+        if has(argv, "--about") {
+            for (name, means) in garden.core.FIELDS { std.sys.Stdio.write_out("$name: $means\n") ?? () }
+            std.sys.Stdio.write_out("\nWhat `event` can be:\n") ?? ()
+            for (name, means) in garden.core.EVENTS { std.sys.Stdio.write_out("$name: $means\n") ?? () }
+            std.sys.Stdio.write_out("\nKept since ${if since == "" { "now" } else { since }}. Of older tickets only when they were added and merged is known, and `noted` is empty there.\n") ?? ()
+            return 0
+        }
+        let file = option(argv, "--file", "")
+        if file == "" { std.sys.Stdio.write_out(garden.core.csv(events)) ?? (); return 0 }
+        std.sys.Fs.write_atomic(file, std.bytes.of_str(garden.core.csv(events)).view_of()) catch { e => fail garden.core.Invalid { at: file, why: "$e" } }
+        std.sys.Stdio.write_out("${events.len()} events are in $file. garden history --about says what each field means.\n") ?? ()
+        0
+    } catch { garden.core.Invalid { at, why } => complain("$at: $why"), garden.records.Error { why } => complain(why) }
+}
+
+test "an agent reads the history in parts, and how each ticket went" {
+    let g = garden.core.Board { apps: [garden.core.App { id: "shop", name: "Shop" }], tickets: [garden.core.Ticket { id: "abcd2-pay", app: "shop", created: "2027-01-01T00:00:00Z" }] }
+    let kept: Vec<garden.core.Event> = []
+    for (event, at) in [("work-began", "2027-01-02T00:00:00Z"), ("ticket-green", "2027-01-02T01:00:00Z"), ("merged", "2027-01-02T02:00:00Z")] { kept.push(garden.core.Event { event: event.clone(), at: at.clone(), ticket: "abcd2-pay", app: "shop", noted: at.clone() }) }
+    let one = show_history(g, kept, AskHistory { most: 2, ticket: "pay" })?
+    assert one.contains("Kept since 2027-01-02T00:00:00Z") && one.contains("  ticket-green: Every gate") && one.contains("{\"event\":\"ticket-created\",\"at\":\"2027-01-01T00:00:00Z\",\"ticket\":\"abcd2-pay\",\"app\":\"shop\"}\n") && !one.contains("\"ticket-green\"")
+    let next = one[(one.find("next: ") ?? 0) + 6..].trim().clone()
+    let two = show_history(g, kept, AskHistory { from: next })?
+    assert two.contains("\"ticket-green\"") && two.contains("\"merged\"") && two.contains("That is all.") && !two.contains("Fields:")
+    assert show_history(g, kept, AskHistory { courses: true })?.contains("\"begun\":\"2027-01-02T00:00:00Z\",\"green\":\"2027-01-02T01:00:00Z\",\"merged\":\"2027-01-02T02:00:00Z\"")
+    assert (try { show_history(g, kept, AskHistory { from: "x" })? } catch { garden.core.Invalid { at, .. } => at }) == "from"
+}

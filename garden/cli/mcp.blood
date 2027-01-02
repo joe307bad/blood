@@ -66,6 +66,7 @@ fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
         tool("rename", "Rename anything", "Gives an application, scenario or use case (`path`), or a ticket (`ticket`), a new name, a new id, or both. Tickets follow, and tests tagged with an old id still count.", "$PATH,$TICKET,\"name\":{\"type\":\"string\"},\"id\":{\"type\":\"string\"}", "")?
         tool("remove", "Remove something", "Takes an application, scenario or use case (`path`), or a ticket (`ticket`), away.", "$PATH,$TICKET", "")?.with_annotations(mcp.Tool.Annotations { destructive_hint: .Some(true) })
         tool("tickets", "All tickets", "Every ticket, how many of its gates it has passed, and what is left.", "", "")?
+        history_tool()?
         tool("show_ticket", "Look at one ticket", "A ticket's plan, each gate passed or not and why, and each acceptance criterion with its test and screenshot.", TICKET, "\"ticket\"")?
         tool("save_ticket", "Add or change a ticket", "Adds a ticket with its plan, or changes it: the goal, what users will see, the plan itself (markdown: how it will be done. Write it as an ordinary file, `.garden/plans/TICKET.md` in the project, with your usual tools for editing: Garden keeps the file and the ticket the same, whichever is edited. `plan` is for when there is no checkout. If both were edited at once the file counts, and the other text is kept beside it as TICKET.garden.md), mockups (image files here, or https addresses), acceptance criteria (a list, or `ac` as markdown, whose list items are the criteria; people edit it in the app too), and its use cases, which tickets can share. Unless the application has gates of its own, every ticket goes through four steps: AC written, its scenario written (use cases chosen), the scenario passed (every Robot test tagged with one of its use cases passed at the PR's newest commit), and screenshots of those passes in the PR (hand in the link to them with add_evidence, gate `shots`). What you leave out stays; a list you give replaces the old one.",
             "\"id\":{\"type\":\"string\",\"description\":\"a few words: lower-case letters, digits and hyphens. A new ticket gets a code before it, as in k3f9a-cloud-mcp; the words alone still find it, unless the name or application you give is another one: then give the whole id\"},\"name\":{\"type\":\"string\"},\"app\":{\"type\":\"string\",\"description\":\"whose gates it must pass\"},\"goal\":{\"type\":\"string\"},\"users_see\":{\"type\":\"string\",\"description\":\"what people will see when it is done\"},\"criteria\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"acceptance criteria\"},\"ac\":{\"type\":\"string\",\"description\":\"the acceptance criteria as markdown, instead of criteria\"},\"plan\":{\"type\":\"string\",\"description\":\"how it will be done, as markdown; it replaces the whole plan\"},\"mockups\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"cases\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"use cases it adds or changes, as app/scenario/case\"},\"required\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"those of its use cases that are benchmarks it can't do without: it isn't all green until each has a number in range at its commit. Others are optional\"},\"pr\":{\"type\":\"string\",\"description\":\"the pull request's https address\"},\"branch\":{\"type\":\"string\"},\"gates\":{\"description\":\"gates of its own, besides the application's\",\"type\":\"array\",\"items\":{\"type\":\"object\"}}", "\"id\"")?
@@ -285,13 +286,14 @@ fn describe_ticket(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec
     let tests = garden.core.own_tests(t, known, runs)
     let all = garden.core.standings(a, t, tests)
     let out: str = "${t.name} (${t.id}), for ${a.name}: ${if garden.core.all_passed(all) { "through every gate" } else { "not through every gate" }}\n"
-    if t.merged != "" { out.push("merged: marked so ${t.merged}\n") }
+    if t.merged != "" { out.push("merged: ${t.merged}${if g.told_of(t.id) is .Some(x) { if x.merged == t.merged { ", as ${short(x.merge)}, says GitHub" } else { ", marked by hand" } } else { ", marked by hand" }}\n") }
     if t.plan.goal != "" { out.push("goal: ${t.plan.goal}\n") }
     if t.plan.users_see != "" { out.push("what users will see: ${t.plan.users_see}\n") }
     if t.plan.text != "" { out.push("plan:\n${t.plan.text}\n") }
     if t.pr != "" { out.push("pull request: ${t.pr}${if t.head == "" { "" } else { ", newest commit ${short(t.head)}" }}\n") }
     if t.branch != "" { out.push("branch: ${t.branch}\n") }
     if g.moved_text(i) != "" { out.push("${g.moved_text(i)}.\n") }
+    if g.github_text(i, at) != "" { out.push("${g.github_text(i, at)}\n") }
     out.push("next: ${garden.core.next_step(a, t, all)}\n")
     out.push("gates:\n")
     for s in all { out.push("  ${if s.passed { "passed" } else { "not passed" }}: ${s.name} (${s.gate}), ${s.why}${{ let who = at_work(a, t, s.gate, garden.core.all_passed(all), machines, turns, at); if who == "" { "" } else { "; $who" } }}\n") }
@@ -351,6 +353,7 @@ fn read(argv: Vec<str>, call: mcp.Tool.Call) -> Option<str> needs { std.sys.Env,
     let book = open(argv)?
     defer book.close()
     let g = book.board() catch { e => fail sorry(e) }
+    if call.name == "show_history" { return .Some(show_history(g, book.events() catch { e => fail sorry(e) }, call.decode<AskHistory>()?)?) }
     let known = book.known_tests() catch { e => fail sorry(e) }
     let runs = book.recordings() catch { e => fail sorry(e) }
     let machines = book.machines() catch { e => fail sorry(e) }

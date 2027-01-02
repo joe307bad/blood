@@ -16,6 +16,8 @@ usage: garden mcp [--server ADDRESS]      serves Garden to an agent, over standa
                                           the app hasn't saved, and files that a team takes from you no
                                           more, are only lost with --delete-unsaved
        garden sync [--watch]              sends and fetches now, or until stopped
+       garden history [--file FILE]       what happened to each ticket and when, as a table (CSV), also with
+                                          --app APP, --since TIME and --until TIME; --about says what it means
        garden plans [--watch]             makes .garden/plans here and the tickets' plans the same
        garden site ...                    chosen results and releases as a static site, in a folder you
                                           name. It shows first what would be public; alone, it says more
@@ -232,6 +234,7 @@ pub fn main() -> u8 {
             "version" | "--version" => { std.sys.Stdio.write_out("${garden.app.VERSION}\n") ?? (); return 0 }
             "status" | "show" | "tickets" | "ticket" => return look(argv)
             "sync" => return share(argv)
+            "history" => return history(argv)
             "join" => return join(argv)
             "plans" => return plans(argv)
             "site" => return site(argv)

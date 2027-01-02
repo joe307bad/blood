@@ -12,18 +12,21 @@ pub fn Told.id(t: Told) -> str { "github-${t.github}" }
 
 /// When a repository was last asked about, and where its main branch was. `why` is what kept it from answering since, and
 /// `tag` GitHub's mark of that answer: with it, an answer that says nothing new costs nothing. `tried` is when a computer
-/// last began to ask, so that no other one does at the same time.
+/// last began to ask, so that no other one does at the same time, and `looked` when main was last asked for.
 @derive(Eq, Show, std.Json)
-pub struct Asked { pub asked: str, pub at: str = "", pub main: str = "", pub why: str = "", pub tag: str = "", pub tried: str = "", pub machine: str = "" }
+pub struct Asked { pub asked: str, pub at: str = "", pub main: str = "", pub why: str = "", pub tag: str = "", pub tried: str = "", pub machine: str = "", pub looked: str = "" }
 pub fn Asked.id(a: Asked) -> str { "asked-${a.asked}" }
 
 /// One pull request as GitHub lists it.
 @derive(Eq, Show)
 pub struct Pulled { pub pr: str, pub head: str, pub merged: str = "", pub merge: str = "", pub into: str = "", pub home: bool = false }
 
-/// How often GitHub is asked about one repository, in seconds. Without a token it answers 60 times an hour, and each look
-/// takes two.
-pub const ASK_EVERY: u64 = 240
+/// How often GitHub is asked about one repository, in seconds: with a look every `LOOK_EVERY` whether it is time, a merge is
+/// known within five minutes. And how long where main is counts while nothing else has changed. Without a token GitHub
+/// answers 60 questions an hour, and this takes about 22 for each repository.
+pub const ASK_EVERY: u64 = 200
+pub const LOOK_EVERY: u64 = 20
+pub const MAIN_EVERY: u64 = 900
 pub fn ask_every(repos: u64, token: bool) -> u64 { if token || repos < 3 { ASK_EVERY } else { ASK_EVERY * repos / 2 } }
 
 /// A pull request's repository, as in its address, or "". The same one may be written in large and small letters.
@@ -34,7 +37,7 @@ fn repo_in(pr: str) -> str {
     rest[..rest.find("/pull/") ?? 0].lower()
 }
 /// Whether two addresses are of the same pull request.
-fn same_pull(a: str, b: str) -> bool { let r = repo_in(a); r != "" && r == repo_in(b) && number_in(a) == number_in(b) }
+pub fn same_pull(a: str, b: str) -> bool { let r = repo_in(a); r != "" && r == repo_in(b) && number_in(a) == number_in(b) }
 fn number_in(pr: str) -> u64 { let i = (pr.find("/pull/") ?? return 0) + 6; let j = i; while j < pr.len() && pr.byte(j) >= 48 && pr.byte(j) <= 57 { j += 1 }; std.num.parse_u64(pr[i..j]) ?? 0 }
 
 pub fn Board.told_of(g: Board, id: str) -> Option<Told> { for x in g.told { if x.github == id { return .Some(x.clone()) } }; .None }
@@ -91,6 +94,14 @@ pub fn Board.heard(g: Board, repo: str, seen: Vec<Pulled>, main: str, known: Vec
     }
     out
 }
+/// What is known of asking about one repository, in place of what was.
+pub fn Board.asking(g: Board, a: Asked) -> Board {
+    let out = g.clone()
+    out.asked = []
+    for x in g.asked { if x.asked != a.asked { out.asked.push(x.clone()) } }
+    out.asked.push(a.clone())
+    out
+}
 fn Board.tell(mut g: Board, x: Told) {
     for i in 0..g.told.len() { if g.told[i].github == x.github { g.told[i] = x.clone(); return } }
     g.told.push(x.clone())
@@ -131,11 +142,12 @@ fn at(n: u64) -> str { "https://github.com/Shop/Till/pull/$n" }
 test "GitHub's answer marks merges with their time, judges new commits, and says where main is" {
     let yes = Standing { gate: "criteria", name: "AC written", passed: true, why: "" }
     let g = Board { apps: [App { id: "shop", name: "Shop" }] }
-    for (id, n) in [("new", 1), ("same", 2), ("done", 3), ("aside", 4), ("old", 5)] { g.tickets.push(Ticket { id: id.clone(), app: "shop", pr: at(n), head: "aaa", standings: [yes.clone()], green: "1", main: "m1" }) }
+    let all: Vec<(str, u64)> = [("new", 1), ("same", 2), ("done", 3), ("aside", 4), ("old", 5)]
+    for (id, n) in all { g.tickets.push(Ticket { id: id.clone(), app: "shop", pr: at(n), head: "aaa", standings: [yes.clone()], green: "1", main: "m1" }) }
     g.tickets[4].merged = "2027-01-01T20:00:00Z"
     g.tickets.push(Ticket { id: "bare", app: "shop" })
     assert g.questions() == [("shop/till", [at(1), at(2), at(3), at(4), at(5)])]
-    let seen = [Pulled { pr: at(1), head: "bbb" }, Pulled { pr: at(2), head: "aaa" }, Pulled { pr: at(3), head: "aaa", merged: "2027-01-01T09:00:00Z", merge: "ccc", into: "main", home: true }, Pulled { pr: at(4), head: "aaa", merged: "2027-01-01T09:00:00Z", merge: "ddd", into: "other" }, Pulled { pr: at(5), head: "zzz", merged: "2027-01-01T08:00:00Z", merge: "eee", into: "main", home: true }]
+    let seen: Vec<Pulled> = [Pulled { pr: at(1), head: "bbb" }, Pulled { pr: at(2), head: "aaa" }, Pulled { pr: at(3), head: "aaa", merged: "2027-01-01T09:00:00Z", merge: "ccc", into: "main", home: true }, Pulled { pr: at(4), head: "aaa", merged: "2027-01-01T09:00:00Z", merge: "ddd", into: "other" }, Pulled { pr: at(5), head: "zzz", merged: "2027-01-01T08:00:00Z", merge: "eee", into: "main", home: true }]
     let h = g.heard("shop/till", seen, "m2", [], [], "2027-01-02T00:00:00Z")
     // No results at the new commit: the green is gone. The same commit keeps it, and is behind.
     assert h.tickets[0].head == "bbb" && h.tickets[0].green == "" && !all_passed(h.tickets[0].standings) && h.tickets[0].checked == "2027-01-02T00:00:00Z"
@@ -162,6 +174,6 @@ test "one computer asks for all, every few minutes, and not at all while nothing
     g.asked[0].why = "it can't be reached"
     assert g.due(ASK_EVERY, "2027-01-02T10:03:30Z").is_empty() && g.github_text(0, "2027-01-02T10:03:30Z").contains("4 minutes ago: it can't be reached")
     g.told = [Told { github: "a", pr: "https://github.com/shop/till/pull/1", merged: "x", merge: "y", into: "main", home: true }]
-    assert g.questions().is_empty() && ask_every(2, false) == ASK_EVERY && ask_every(6, false) == ASK_EVERY * 3 && ask_every(6, true) == ASK_EVERY && ASK_EVERY < 300
+    assert g.questions().is_empty() && ask_every(2, false) == ASK_EVERY && ask_every(6, false) == ASK_EVERY * 3 && ask_every(6, true) == ASK_EVERY && ASK_EVERY + LOOK_EVERY + 60 < 300
     assert !same_pull("https://github.com/a/b/pull/1", "https://github.com/a/b/pull/12") && same_pull("https://github.com/A/b/pull/1", "https://github.com/a/B/pull/1/files")
 }

@@ -37,24 +37,37 @@ fn plain_part(text: str, slashes: bool) -> bool {
 
 const GITHUB: str = "https://api.github.com"
 
-/// Asks GitHub's API for `path`, as JSON or, with `raw`, a file's own text.
-fn ask_github(path: str, raw: bool, token: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
-    let accept = if raw { "application/vnd.github.raw" } else { "application/vnd.github+json" }
-    let req = http.ClientRequest.get("$GITHUB$path").with_header("Accept", accept).with_header("User-Agent", "garden").with_header("X-GitHub-Api-Version", "2022-11-28") catch { _ => fail garden.records.Error { why: "GitHub can't be asked for $path" } }
+/// Where GitHub is asked. Garden's own tests have one of their own on the same machine, and no other address is taken: a
+/// token must go nowhere else.
+fn github() -> str needs { std.sys.Env } { let own = setting("GARDEN_GITHUB"); if own.starts_with("http://127.0.0.1:") { own } else { GITHUB.clone() } }
+
+/// What GitHub answers: with `tag`, the mark of an answer from before, 304 and nothing else if it would say the same again.
+struct Answer { status: u64, text: str, tag: str }
+fn answer_of(path: str, accept: str, token: str, tag: str, total: u64) -> Answer needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    let at = github()
+    let here = at != GITHUB
+    let req = http.ClientRequest.get("$at$path").with_header("Accept", accept).with_header("User-Agent", "garden").with_header("X-GitHub-Api-Version", "2022-11-28") catch { _ => fail garden.records.Error { why: "GitHub can't be asked for $path" } }
     if token != "" { req = req.with_header("Authorization", "Bearer $token") catch { _ => fail garden.records.Error { why: "the GitHub token can't be sent" } } }
-    req = req.with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: 15000, total_ms: 30000, idle_ms: 15000 })
-    let w = way(GITHUB)?
+    if tag != "" { req = req.with_header("If-None-Match", tag) catch { _ => fail garden.records.Error { why: "GitHub can't be asked for $path" } } }
+    req = req.with_timeout(http.ClientTimeout { connect_ms: std.num.min(10000, total), headers_ms: std.num.min(15000, total), total_ms: total, idle_ms: std.num.min(15000, total) })
+    let w = way(at)?
     provide { Detour(w), Lookup(w), http.tls.Live } {
-        let r = http.HttpStream.open(req, http.StreamConfig { allow_http: false, allow_private_ips: false, read_chunk_bytes: 65536 }) catch { e => fail garden.records.Error { why: "GitHub: $e" } }
-        let status = r.status().to_u64()
+        let r = http.HttpStream.open(req, http.StreamConfig { allow_http: here, allow_private_ips: here, read_chunk_bytes: 65536 }) catch { e => fail garden.records.Error { why: "GitHub: $e" } }
+        let (status, mark) = (r.status().to_u64(), r.header("etag") ?? "")
         let text = r.read_all_text() catch { _ => "" }
         r.close()
-        if status == 422 { fail garden.records.Error { why: "GitHub has no such commit: $path" } }
-        if status == 404 { fail garden.records.Error { why: "GitHub has no $path${if token == "" { " (a private repository needs $$GITHUB_TOKEN)" } else { "" }}" } }
         if status == 403 || status == 429 { fail garden.records.Error { why: "GitHub refused $path for now (status $status)${if token == "" { "; $$GITHUB_TOKEN allows more" } else { "" }}" } }
-        if status != 200 { fail garden.records.Error { why: "GitHub answered $status for $path" } }
-        text
+        Answer { status, text, tag: mark }
     }
+}
+
+/// Asks GitHub's API for `path`, as JSON or, with `raw`, a file's own text.
+fn ask_github(path: str, raw: bool, token: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    let a = answer_of(path, if raw { "application/vnd.github.raw" } else { "application/vnd.github+json" }, token, "", 30000)?
+    if a.status == 422 { fail garden.records.Error { why: "GitHub has no such commit: $path" } }
+    if a.status == 404 { fail garden.records.Error { why: "GitHub has no $path${if token == "" { " (a private repository needs $$GITHUB_TOKEN)" } else { "" }}" } }
+    if a.status != 200 { fail garden.records.Error { why: "GitHub answered ${a.status} for $path" } }
+    a.text
 }
 
 /// The commit that `at` names in `repo`: a branch, a tag, or a commit's hash.

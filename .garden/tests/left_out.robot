@@ -19,7 +19,8 @@ Results of changed files count for the commit without them
     [Tags]    case:garden/left-out/green    AC-2    AC-3    AC-5
     Shown    uncommitted
 
-A newer commit is noticed only when somebody asks for the gates
+Without a pull request on GitHub a newer commit is noticed only when somebody asks for the gates
+    [Documentation]    With one Garden asks GitHub by itself: github.robot.
     [Tags]    case:garden/left-out/green    AC-2    AC-3
     Shown    no-check
 
@@ -83,7 +84,8 @@ An agent that starts on a step is not told who is there
     [Tags]    case:garden/left-out/hidden    AC-2    AC-3
     Shown    two-agents
 
-A merged ticket stays in the list until a person marks it
+Without a pull request on GitHub a merged ticket stays in the list until a person marks it
+    [Documentation]    With one Garden marks it by itself: github.robot.
     [Tags]    case:garden/left-out/hidden    AC-2    AC-3
     Shown    no-merge-mark
 

@@ -293,6 +293,56 @@ id = "over"
 name = "Within ten seconds of the end of a run or its agent, everything stands still"
 
 [[scenario]]
+id = "github"
+name = "GitHub is asked by itself"
+about = "Tickets are up to date without an agent or a person asking. One computer asks for all."
+
+[[scenario.case]]
+id = "commit"
+name = "A new commit in a pull request takes the green away until it is tested"
+
+[[scenario.case]]
+id = "merge"
+name = "A merged pull request marks its ticket as merged, with the time of the merge"
+
+[[scenario.case]]
+id = "elsewhere"
+name = "A pull request that was merged into another branch doesn't count as merged"
+
+[[scenario.case]]
+id = "main"
+name = "A ticket says by itself that main has moved"
+
+[[scenario.case]]
+id = "few"
+name = "One computer asks for all, with few requests, and none while nothing is open"
+
+[[scenario.case]]
+id = "away"
+name = "Without an answer from GitHub everything stays, and the ticket says since when"
+
+[[scenario]]
+id = "history"
+name = "What happened to each ticket is kept"
+about = "For studying what makes work faster or slower. It is only ever added to."
+
+[[scenario.case]]
+id = "kept"
+name = "Each thing that happens to a ticket is kept with when, who and where"
+
+[[scenario.case]]
+id = "read"
+name = "An agent reads the history in parts, and a person saves it as a file"
+
+[[scenario.case]]
+id = "course"
+name = "The history alone says how long a ticket took and how often it turned back"
+
+[[scenario.case]]
+id = "shared"
+name = "The history reaches the team, counts nothing twice, and an older Garden keeps it"
+
+[[scenario]]
 id = "guided"
 name = "An agent is told what to do next"
 about = "What an agent would have to remember or work out, Garden says: how a ticket is done, what is left, and where to run it."

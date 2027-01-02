@@ -224,6 +224,8 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
         if m.narrow { top.push(plasma.note(history(m, t, good))) }
         let moved = m.board.moved_text(i)
         if moved != "" { top.push(.Row { space: .Snug, items: [.Image { symbol: .Warning, color: .Caution, spoken: .Says { text: "Out of date" } }, plasma.text("$moved.", .Body)] }) }
+        let hub = m.board.github_text(i, m.now)
+        if hub != "" { top.push(plasma.note(hub)) }
         top.push(.Links { label: "Copy", items: [
             plasma.Toggle { title: "Copy ID", on: false, message: plasma.Msg { kind: COPY_ID, arg: i } }
             plasma.Toggle { title: "Copy ID and Title", on: false, apart: true, message: plasma.Msg { kind: COPY_TITLE, arg: i } }

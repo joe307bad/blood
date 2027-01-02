@@ -53,6 +53,18 @@ fn send_files(path: str, asked: std.sync.Channel<bool>, news: std.sync.Channel<N
     }
 }
 
+/// Whenever it is asked to look, asks GitHub about every team's pull requests, if it is time for that and no other computer
+/// has just done it: see garden/team/asks.blood. A ticket is up to date also while no agent works.
+fn ask_github(path: str, asked: std.sync.Channel<bool>, news: std.sync.Channel<News>) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, plasma.mac.Waker } {
+    let last: u64 = 0
+    loop {
+        let _ = asked.recv() catch { _ => return }
+        if last != 0 && std.sys.Clock.now() - last < garden.core.LOOK_EVERY * 1_000_000_000 { continue }
+        last = std.sys.Clock.now()
+        if garden.team.ask_github_for_all(path, "", "") catch { _ => false } { tell(news, News { kind: READ, done: garden.team.Done { changed: true, reached: true }, model: .Some(load(path)) }) }
+    }
+}
+
 /// Puts a page's files on `left`, its first one last.
 fn turned(files: Vec<garden.core.File>, mut left: Vec<garden.core.File>) { for i in 0..files.len() { left.push(files[files.len() - 1 - i].clone()) } }
 

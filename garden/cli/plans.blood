@@ -241,6 +241,10 @@ fn watch_all(argv: Vec<str>, me: Session, file: str) needs { std.sys.Env, std.sy
                 if book.signing_in()? is .Some(l) { if go_on(argv, mut book, l.url)? { let _ = garden.team.meet(mut book, 10000, 0)? } }
             } catch { garden.core.Invalid { .. } => (), garden.records.Error { .. } => () }
         }
+        // Mostly it isn't time yet: this asks for all sessions, and for other computers too.
+        if turn % garden.core.LOOK_EVERY == 5 && known.board.questions().len() > 0 {
+            if garden.team.ask_github_for_all(book_path(argv), machine_name(), token()) catch { _ => false } { let _ = tell(argv) }
+        }
         if is_over(me.of) { return }
         let due = std.sys.Clock.now() - beat > garden.core.BEAT * 1_000_000_000
         if due { beat = std.sys.Clock.now() }

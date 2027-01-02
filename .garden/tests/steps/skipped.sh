@@ -36,7 +36,7 @@ case "$1" in
     shop; echo "# more" >> tests/shop.robot; ran PASS ""; out=$(agent 'start_run {"app":"shop","ticket":"go"}' 'add_evidence {"app":"shop","output":"output.xml"}')
     warned=$(echo "$out" | grep -o "CAREFUL[^\\]*"); has "$warned" "1 file has changes"; stands "Scenario passed"; hasnt "$(garden ticket go)" "changes"
     told "What the agent is told" "$warned"; told "What people see" "$(gate "Scenario passed")" ;;
-  no-check) # A newer commit, and nobody asked for the gates again.
+  no-check) # A newer commit of a ticket whose pull request isn't on GitHub, and nobody asked for the gates again.
     shop; git checkout -q -b go; agent 'save_ticket {"id":"go","branch":"go"}' >/dev/null; green; agent 'check_gates {"ticket":"go"}' >/dev/null; has "$(garden tickets)" "go): 4 of 4"
     git commit -q --allow-empty -m "newer"; new=$(git rev-parse --short=7 HEAD); has "$(garden tickets)" "go): 4 of 4"; hasnt "$(garden ticket go || true)" "$new"
     told "A newer commit, $new, and nobody called check_gates" "$(garden tickets | grep go)"
@@ -86,7 +86,7 @@ $(echo "$out" | sed -n '/acceptance criteria/,$p' | head -5)" ;;
     shop; session 3; session 4; ask 3 'start_run {"app":"shop","agent":"Claude"}' >/dev/null; has "$(ask 4 'start_run {"app":"shop","agent":"Helper"}')" "Not your turn"
     back Claude heard 540; has "$(ask 4 'start_run {"app":"shop","agent":"Helper"}')" "Not your turn"; back Claude heard 610; has "$(ask 4 'start_run {"app":"shop","agent":"Helper"}')" "It is your turn"
     out=$(ask 3 'end_run {}'); has "$out" "was passed on"; told "After ten minutes the other has it, and the first is told" "$out" ;;
-  no-merge-mark) # No tool marks a ticket as merged, and one that is stays in the list. GitHub itself can't be played here.
+  no-merge-mark) # No tool marks a ticket as merged, and one that is stays in the list, if GitHub doesn't know its pull request.
     shop; git checkout -q -b go; git commit -q --allow-empty -m work; agent 'save_ticket {"id":"go","branch":"go"}' >/dev/null; green; git checkout -q main; git merge -q --no-ff -m merged go
     hasnt "$(answer "$(agent 'check_gates {"ticket":"go"}')")" "merged: marked"; out=$(answer "$(agent 'tickets {}')"); has "$out" "go): 4 of 4"; hasnt "$out" "merged"
     # Only the app calls it. When an agent's tool does too, this fails.

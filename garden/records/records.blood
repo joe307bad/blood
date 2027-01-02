@@ -404,6 +404,16 @@ pub fn Book.deleted(mut b: Book) -> Vec<Deleted> needs { std.sys.Fs, std.sys.Clo
     out
 }
 
+/// A turn says its ticket as the agent did, which can be its name. The history says which one it was.
+fn Book.note_turn(mut b: Book, all: Vec<garden.core.Event>) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    if all.is_empty() { return }
+    let out: Vec<garden.core.Event> = []
+    if all[0].ticket != "" {
+        let g = b.board()?
+        if g.ticket(all[0].ticket) is .Some(i) { for e in all { let x = e.clone(); x.ticket = g.tickets[i].id.clone(); out.push(x) } }
+    }
+    b.note(if out.is_empty() { all } else { out })?
+}
 /// Every machine's queue.
 pub fn Book.turns(mut b: Book) -> Vec<garden.core.Turn> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let out: Vec<garden.core.Turn> = []
@@ -417,12 +427,14 @@ fn Book.turn(mut b: Book, id: str) -> Option<garden.core.Turn> needs { std.sys.F
 pub fn Book.put_turn(mut b: Book, t: garden.core.Turn) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let was = b.turn(t.id)?
     b.put("turns", t.id, std.json.encode(t))?
-    b.note(garden.core.turned(was, .Some(t.clone()), now()))?
+    let what = garden.core.turned(was, .Some(t.clone()), now())
+    b.note_turn(what)?
 }
 pub fn Book.end_turn(mut b: Book, id: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let was = b.turn(id)?
     b.gone("turns", id)?
-    b.note(garden.core.turned(was, .None, now()))?
+    let what = garden.core.turned(was, .None, now())
+    b.note_turn(what)?
 }
 
 /// Notes that a machine is about, and what it is. What it was found to have stays, and so does what
@@ -601,7 +613,7 @@ test "the history is only added to, comes once from two computers, and nothing e
         let g = garden.core.Board { apps: [garden.core.App { id: "shop", name: "Shop" }] }
         let one = g.clone()
         one.tickets = [garden.core.Ticket { id: "a-1", name: "Pay", app: "shop", created: "2027-01-02T09:00:00Z", standings: [yes.clone()], head: "aaa" }]
-        b.keep(g, one)?
+        b.keep(garden.core.Board {}, one)?
         let no = one.clone()
         no.tickets[0].standings[0].passed = false
         for _ in 0..2 { b.keep(one, no)?; b.keep(no, one)? }
@@ -611,7 +623,7 @@ test "the history is only added to, comes once from two computers, and nothing e
         assert passed == [1, 2, 3] && garden.core.courses(b.board()?.history(all))[0].turned_back == 2
         // Found out again, as by another computer: it is there once, as it was.
         b.by = "Ann"
-        b.keep(g, one)?
+        b.keep(garden.core.Board {}, one)?
         let again = b.events()?
         let made: u64 = 0
         for e in again { if e.event == "ticket-created" || e.event == "new-commit" { made += 1; assert e.by == "Claude" } }

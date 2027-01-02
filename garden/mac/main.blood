@@ -40,6 +40,7 @@ pub fn main() {
         // A look at the server may take long: neither what somebody asked for nor a picture waits for it.
         let (looks, asks, files) = (std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0), std.sync.Channel.new<Vec<garden.core.File>>(0))
         let sends = std.sync.Channel.new<bool>(0)
+        let hub = std.sync.Channel.new<bool>(0)
         // Making a preview takes minutes, and nothing else waits for that.
         let posts = std.sync.Channel.new<Job>(0)
         let news = std.sync.Channel.new<News>(0)
@@ -53,6 +54,8 @@ pub fn main() {
             let posts_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { provide { garden.eyes.Eyes } { work(path, posts, news) } } }
             let files_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { fetch_all(path, files, news) } }
             let sends_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { send_files(path, sends, news) } }
+            let hub_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { ask_github(path, hub, news) } }
+            let _ = hub.try_send(true)
             // What was attached while the server was away.
             let _ = sends.try_send(true)
             plasma.mac.run<garden.app.Model>(garden.app.NAME, first, |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
@@ -75,6 +78,7 @@ pub fn main() {
                     garden.app.SAVE_NOTE => if msg.arg < m.board.attachments.len() { let _ = asks.try_send(Job { kind: msg.kind, what: "${m.board.attachments[msg.arg].id()}\n${plasma.mac.typed()}" }) }
                     garden.app.DETACH => if msg.arg < m.board.attachments.len() { let _ = asks.try_send(Job { kind: msg.kind, what: m.board.attachments[msg.arg].id() }) }
                     garden.app.TICK => {
+                        let _ = hub.try_send(true)
                         // While agents are at work, the queues are worth asking about often; otherwise news can wait,
                         // and a server that didn't answer gets a minute's peace. It goes on while somebody writes, so
                         // that saving doesn't put back what the team has changed since: `hear` leaves the page alone.
@@ -144,11 +148,11 @@ pub fn main() {
                 }
             }, .Some(plasma.Msg { kind: garden.app.LINK }), .None, .Some(plasma.Msg { kind: garden.app.NEWS }), .Some(plasma.Msg { kind: garden.app.GIVEN }))
             // The window is closed: nobody waits for a slow server now.
-            std.sync.Channel.close(looks); std.sync.Channel.close(asks); std.sync.Channel.close(files); std.sync.Channel.close(sends)
+            std.sync.Channel.close(looks); std.sync.Channel.close(asks); std.sync.Channel.close(files); std.sync.Channel.close(sends); std.sync.Channel.close(hub)
             std.tasks.scope_token().cancel()
-            std.tasks.Task.join_ok(move looks_done); std.tasks.Task.join_ok(move asks_done); std.tasks.Task.join_ok(move posts_done); std.tasks.Task.join_ok(move files_done); std.tasks.Task.join_ok(move sends_done)
+            std.tasks.Task.join_ok(move looks_done); std.tasks.Task.join_ok(move asks_done); std.tasks.Task.join_ok(move posts_done); std.tasks.Task.join_ok(move files_done); std.tasks.Task.join_ok(move hub_done); std.tasks.Task.join_ok(move sends_done)
         }
-        std.sync.Channel.release(move looks); std.sync.Channel.release(move asks); std.sync.Channel.release(move posts); std.sync.Channel.release(move files); std.sync.Channel.release(move sends); std.sync.Channel.release(move news)
+        std.sync.Channel.release(move looks); std.sync.Channel.release(move asks); std.sync.Channel.release(move posts); std.sync.Channel.release(move files); std.sync.Channel.release(move sends); std.sync.Channel.release(move hub); std.sync.Channel.release(move news)
     }
 }
 

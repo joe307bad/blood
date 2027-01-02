@@ -1,0 +1,124 @@
+/// Garden asks GitHub by itself, so a ticket is up to date without anybody asking. One computer does it for all, every few
+/// minutes, with one list of pull requests and one look at the main branch for each repository that an open ticket is in.
+/// While no ticket is open it asks nothing. What an answer means is decided in garden/core/github.blood.
+namespace garden.team
+
+@derive(std.Json)
+struct HomeRepo { default_branch: str = "" }
+@derive(std.Json)
+struct Base { @std.Json(rename: "ref") name: str = "", repo: HomeRepo = HomeRepo {} }
+@derive(std.Json)
+struct ListedPull { html_url: str = "", head: Head = Head {}, base: Base = Base {}, merged_at: Option<str> = .None, merge_commit_sha: Option<str> = .None, updated_at: str = "" }
+@derive(std.Json)
+struct ListedPulls { all: Vec<ListedPull> = [] }
+
+fn ListedPull.pulled(p: ListedPull) -> garden.core.Pulled {
+    let (at, merge): (str, str) = (p.merged_at.clone() ?? "", p.merge_commit_sha.clone() ?? "")
+    garden.core.Pulled { pr: p.html_url.clone(), head: p.head.sha.clone(), merged: at.clone(), merge: if at == "" { "" } else { merge }, into: p.base.name.clone(), home: p.base.name != "" && p.base.name == p.base.repo.default_branch }
+}
+
+/// How many pull requests a list has, how many lists are read at most, and how many are asked about one by one in one go.
+const LISTED: u64 = 30
+const LISTS: u64 = 3
+const SINGLE: u64 = 12
+/// How long one question may take, and all of them together, in milliseconds: whoever asks has other things to do too.
+const QUESTION_MS: u64 = 8000
+const QUESTIONS_MS: u64 = 25000
+
+/// What GitHub says about one repository: pull requests, where main is, and the mark of this answer.
+struct Heard { pulls: Vec<garden.core.Pulled>, main: str, tag: str, looked: bool = false }
+
+/// `prs` are the pull requests of tickets there, `last` when it last answered, and `tag` the mark of that.
+fn hear(repo: str, prs: Vec<str>, asked: garden.core.Asked, never: Vec<str>, token: str) -> Heard needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    if !is_repo(repo) { fail garden.records.Error { why: "`$repo` isn't a GitHub repository" } }
+    let from = std.sys.Clock.now()
+    let json = "application/vnd.github+json"
+    let out = Heard { pulls: [], main: "", tag: asked.tag.clone() }
+    let still = false
+    for page in 1..LISTS + 1 {
+        let a = answer_of("/repos/$repo/pulls?state=all&sort=updated&direction=desc&per_page=$LISTED&page=$page", json, token, if page == 1 { asked.tag.clone() } else { "" }, QUESTION_MS)?
+        // Nothing has changed since.
+        if a.status == 304 { still = true; break }
+        if a.status == 404 { fail garden.records.Error { why: "it has no repository $repo${if token == "" { ", or it is private: that needs $$GITHUB_TOKEN" } else { "" }}" } }
+        if a.status != 200 { fail garden.records.Error { why: "it answered ${a.status}" } }
+        if page == 1 { out.tag = a.tag.clone() }
+        let all = (std.json.decode<ListedPulls>("{\"all\":${a.text}}") catch { _ => fail garden.records.Error { why: "its answer can't be read" } }).all
+        for p in all { out.pulls.push(p.pulled()) }
+        // The rest is from before the last time. The first time the tickets' own are asked for one by one.
+        if all.len() < LISTED || asked.at == "" || all[all.len() - 1].updated_at < asked.at { break }
+    }
+    // Those it never told of, such as of tickets from before Garden asked by itself.
+    let n: u64 = 0
+    for pr in never {
+        if n == SINGLE || (std.sys.Clock.now() - from) / 1_000_000 > QUESTIONS_MS { break }
+        let (_, number) = pull_of(pr) ?? continue
+        if out.pulls.any(|p: garden.core.Pulled| -> bool { garden.core.same_pull(p.pr, pr) }) { continue }
+        n += 1
+        let a = answer_of("/repos/$repo/pulls/$number", json, token, "", QUESTION_MS)?
+        // One that isn't there is no reason to hear nothing about the others.
+        if a.status != 200 { continue }
+        out.pulls.push((std.json.decode<ListedPull>(a.text) catch { _ => continue }).pulled())
+    }
+    // A merge is in the list. Somebody can also push to main without a pull request, and that may be known a little later.
+    if still && asked.main != "" && garden.core.since(asked.looked, time_now()) < garden.core.MAIN_EVERY && asked.looked != "" { return out }
+    let m = answer_of("/repos/$repo/commits/HEAD", "application/vnd.github.sha", token, "", QUESTION_MS)?
+    if m.status == 200 && m.text.trim().len() == 40 { out.main = m.text.trim().clone(); out.looked = true }
+    out
+}
+
+/// Asks about every repository that it is time for, and keeps what that changes. Answers whether anything did.
+pub fn ask_github_for_all(db: str, machine: str, token: str) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    // One on this computer. Another computer sees in the team's data that somebody has just begun.
+    let one = std.sys.Fs.lock_path_within("$db.github.lock", std.time.seconds(0)) catch { _ => return false }
+    defer one.release()
+    let b = garden.records.Book.open(db)?
+    defer b.close()
+    b.by = "GitHub"
+    b.machine = machine.clone()
+    let any = false
+    let g = b.board()?
+    for (repo, prs) in g.due(garden.core.ask_every(g.questions().len(), token != ""), time_now()) {
+        let had = asked_of(g, repo)
+        {
+            let held = change_lock(db)?
+            defer held.release()
+            let was = b.board()?
+            had = asked_of(was, repo)
+            let begun = had.clone()
+            begun.tried = time_now()
+            begun.machine = machine.clone()
+            b.keep(was, was.asking(begun))?
+        }
+        let never: Vec<str> = []
+        for pr in prs { if !g.told.any(|x: garden.core.Told| -> bool { garden.core.same_pull(x.pr, pr) }) { never.push(pr.clone()) } }
+        // Nothing of Garden's data is held while GitHub is asked.
+        let (said, why): (Option<Heard>, str) = try { (.Some(hear(repo, prs, had, never, token)?), "") } catch { garden.records.Error { why } => (.None, why) }
+        let held = change_lock(db)?
+        defer held.release()
+        let was = b.board()?
+        let done = asked_of(was, repo)
+        let after = was.clone()
+        if said is .Some(h) {
+            done.at = time_now()
+            done.why = ""
+            done.tag = h.tag.clone()
+            if h.looked { done.main = h.main.clone(); done.looked = time_now() }
+            after = was.heard(repo, h.pulls, h.main, b.known_tests()?, b.recordings()?, time_now())
+        } else { done.why = why.clone() }
+        after = after.asking(done)
+        if after.tickets != was.tickets || after.told != was.told || done.why != had.why { any = true }
+        b.keep(was, after)?
+    }
+    any
+}
+fn time_now() -> str needs { std.sys.Clock } { std.time.format_rfc3339(std.sys.Clock.wall()) }
+fn change_lock(db: str) -> std.sys.Fs.Lock needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } { std.sys.Fs.lock_path_within("$db.lock", std.time.seconds(20)) catch { _ => fail garden.records.Error { why: "an agent is changing something here right now" } } }
+fn asked_of(g: garden.core.Board, repo: str) -> garden.core.Asked { for a in g.asked { if a.asked == repo { return a.clone() } }; garden.core.Asked { asked: repo.clone() } }
+
+test "a pull request in GitHub's list says when it was merged, as what and into where" {
+    let text = "{\"all\":[{\"html_url\":\"https://github.com/a/b/pull/1\",\"head\":{\"sha\":\"aaa\"},\"merged_at\":\"2027-01-01T09:00:00Z\",\"merge_commit_sha\":\"ccc\",\"updated_at\":\"x\",\"base\":{\"ref\":\"main\",\"repo\":{\"default_branch\":\"main\"}},\"other\":[1]},{\"html_url\":\"https://github.com/a/b/pull/2\",\"head\":{\"sha\":\"bbb\"},\"merged_at\":null,\"merge_commit_sha\":\"ddd\",\"base\":{\"ref\":\"one\",\"repo\":{\"default_branch\":\"main\"}}}]}"
+    let all = std.json.decode<ListedPulls>(text)?.all
+    assert all[0].pulled() == garden.core.Pulled { pr: "https://github.com/a/b/pull/1", head: "aaa", merged: "2027-01-01T09:00:00Z", merge: "ccc", into: "main", home: true }
+    // What it would be merged as isn't a merge.
+    assert all[1].pulled() == garden.core.Pulled { pr: "https://github.com/a/b/pull/2", head: "bbb", into: "one" }
+}

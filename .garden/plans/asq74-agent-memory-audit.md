@@ -58,7 +58,7 @@ Each was left out in an empty project with the real `garden mcp`. `skipped.sh NA
 
 #### 4. Ask for the gates again after a new commit
 
-- **Garden now:** `check_gates` asks GitHub for the newest commit, and only when it is called. The page has the time of the last check.
+- **Garden now:** Since 2027-01-02 Garden asks GitHub by itself every few minutes (kvaz6, `github.robot`), and what follows is only so for a pull request that isn't on GitHub. `check_gates` asks GitHub for the newest commit, and only when it is called. The page has the time of the last check.
 - **Left out:** A ticket stays "4 of 4" although its pull request has newer commits that nobody tested.
 - **Can people tell?** No. The number stays green. The time of the last check is on the ticket's own page.
 - **Code:** `garden/cli/mcp.blood: after.tickets[i].checked = now()`
@@ -112,7 +112,7 @@ Each was left out in an empty project with the real `garden mcp`. `skipped.sh NA
 
 #### 10. Test again when main has moved
 
-- **Garden now:** `check_gates` asks GitHub whether main has commits that the branch lacks, and then says to merge it and test again. The gates stay green.
+- **Garden now:** Since 2027-01-02 Garden asks GitHub by itself every few minutes (kvaz6, `github.robot`), and what follows is only so for a pull request that isn't on GitHub. `check_gates` asks GitHub whether main has commits that the branch lacks, and then says to merge it and test again. The gates stay green.
 - **Left out:** What was green alone fails once it is merged.
 - **Can people tell?** Yes, since the last `check_gates`. Until then no.
 - **Code:** `garden/cli/mcp.blood: after.tickets[i].behind = behind`
@@ -224,7 +224,7 @@ Each was left out in an empty project with the real `garden mcp`. `skipped.sh NA
 
 #### 22. Mark a ticket as merged
 
-- **Garden now:** `check_gates` learns from GitHub that it was merged, and doesn't mark it. A person marks it in the app. No tool does.
+- **Garden now:** Since 2027-01-02 Garden asks GitHub by itself every few minutes (kvaz6, `github.robot`), and what follows is only so for a pull request that isn't on GitHub. `check_gates` learns from GitHub that it was merged, and doesn't mark it. A person marks it in the app. No tool does.
 - **Left out:** Done tickets stay in the list.
 - **Can people tell?** Yes: they see a ticket that they merged.
 - **Code:** `garden/core/tickets.blood: pub fn Board.mark_merged`
@@ -263,7 +263,7 @@ Each was left out in an empty project with the real `garden mcp`. `skipped.sh NA
 None is made yet: which of them Joe wants is to be decided first. In this order:
 
 1. **Only results that Garden saw running count:** the listener notes run, commit and changed files. Steps 1, 2, 3 and 16.
-2. **Garden asks GitHub by itself:** newest commit, whether main moved, whether it was merged, and marks it. Steps 4, 10 and 22.
+2. **Garden asks GitHub by itself:** newest commit, whether main moved, whether it was merged, and marks it. Steps 4, 10 and 22. Done on 2027-01-02: kvaz6.
 3. **Screenshots are posted by Garden,** or the link is looked at. Step 5.
 4. **Every criterion needs a test, and what is removed is shown.** Steps 6 and 7, with `yf5h6`.
 5. **The pull request is looked up when it is named.** Step 9.
