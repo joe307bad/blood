@@ -46,7 +46,8 @@ Results from a cloud agent's machine count for the version that ran there
 On a Mac, a ticket's page says why a test that passed doesn't count
     [Tags]    case:garden/seen/why    AC-2    AC-3
     The Mac Says    track/unseen    seen-mac-unseen    @{UNSEEN}
-    The Mac Says    track/changed    seen-mac-changed    @{CHANGED}
+    # The path is broken over two lines here, after its slash, which the Mac's reader of text takes for a letter. The iPhone has it whole.
+    The Mac Says    track/changed    seen-mac-changed    passed, but doesn't count    1 file wasn't as committed    changed.robot
 
 On an iPhone, a ticket's page says why a test that passed doesn't count
     [Tags]    case:garden/seen/why    AC-2    AC-3
