@@ -7,7 +7,7 @@ from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
 from asking import OLDER
-import dots
+import dots, servers
 from measuring import measuring
 from origins import Session
 from posting import mark_of
@@ -156,6 +156,7 @@ class proving(measuring):
             assert gates(before) and gates(before) == gates(after), '%s\n\n%s' % (before, after)
             assert ('passed', 'Scenario passed') in gates(after) or n == 1, after
         assert "no test of the ticket's use cases proves it yet" in after[after.index('AC-2: '):], after
+        servers.picture('A ticket from an older Garden', [('Checked there', before[:before.index('acceptance criteria')]), ('Checked here', after[:after.index('use cases: ')])], 'proof-same')
 
     @keyword
     def an_older_ticket_says_what_it_lacks(self, kind):
@@ -209,13 +210,21 @@ class proving(measuring):
 
     @keyword
     def no_agent_decides(self):
+        """No tool has a word for it, and one that is made up is refused."""
+        self._ticket()
         a = self._as('joes-mac')
         a._say('tools/list', id='tools')
         for line in a.p.stdout:
             if json.loads(line).get('id') == 'tools':
                 break
+        named = {p for t in json.loads(line)['result']['tools'] for p in t['inputSchema']['properties']}
+        assert 'criteria' in named and not [n for n in named if 'decid' in n or n == 'each' or 'proof' in n], named
+        try:
+            said = a.call('save_ticket', id=self.ticket, decided=[{'text': CRITERIA[0]}])
+        except AssertionError as e:
+            said = 'refused: %s' % e
         a.end()
-        assert 'save_ticket' in line and 'decided' not in json.dumps([t['inputSchema'] for t in json.loads(line)['result']['tools']]), line
+        assert 'refused' in said and not self._count("select id from recordings where id like 'proof-%' and recording like '%receipt%'"), said
 
     # --- what was changed or is gone
 
