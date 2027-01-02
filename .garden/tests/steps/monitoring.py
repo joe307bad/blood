@@ -308,7 +308,7 @@ class monitoring:
             today += [('Queues', VIEW, pages.QUEUES), ('Track', VIEW, pages.TRACK), ('Monitor', MONITOR, 0), ('90 days', FLOW_DAYS, 90), ('A day', MONITOR, number - 1 - n % 30), ('30 days', MONITOR, 0), ('30 days', FLOW_DAYS, 30)]
         # The second `Monitor` shows 90 days: it is timed as that.
         presses = [('90 days' if p == '30 days' and k == MONITOR else p, k, a) for p, k, a in today]
-        d.start('queues', pages.script(presses, d.least))
+        d.start('track', pages.script(presses, d.least))  # the first press is Queues, so not from there
         found = pages.table(presses, d.wait_for(len(presses)))
         logger.info(f'<pre>{pages.report(found)}</pre>', html=True)
         logger.console(f'\n{kind}\n{pages.report(found)}')
