@@ -795,6 +795,51 @@ id = "time"
 name = "Charts show each machine over time, with what is in range, without needing colour"
 
 [[scenario]]
+id = "releases"
+name = "Merged tickets become a release"
+about = "They are tested together at one commit, and the page says whether the release is ready. Garden publishes nothing."
+
+[[scenario.case]]
+id = "page"
+name = "Releases are listed on a Mac and an iPhone, the newest first"
+
+[[scenario.case]]
+id = "make"
+name = "A person or an agent makes a release of the merged tickets that are in none"
+
+[[scenario.case]]
+id = "unmerged"
+name = "A ticket that isn't merged keeps a release from being ready, and is named"
+
+[[scenario.case]]
+id = "commit"
+name = "A release is tested only at a commit of the main branch that has every ticket"
+
+[[scenario.case]]
+id = "suite"
+name = "Its regression tests and benchmarks run in one turn, and the page follows them"
+
+[[scenario.case]]
+id = "counts"
+name = "Only results at its commit count"
+
+[[scenario.case]]
+id = "report"
+name = "What failed is listed, and each benchmark with its range and the number before"
+
+[[scenario.case]]
+id = "ready"
+name = "It is ready once all is merged, passed and in range"
+
+[[scenario.case]]
+id = "out"
+name = "Once out, it says when and where, and no longer changes"
+
+[[scenario.case]]
+id = "ticket"
+name = "A ticket says which release it is in"
+
+[[scenario]]
 id = "origin"
 name = "Where results come from"
 about = "A person's own machine or a cloud agent, and who ran them."

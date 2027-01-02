@@ -107,11 +107,11 @@ fn sheet(m: Model, title: str, label: str, value: str, hint: str, about: str, bu
     .Group { title: title.clone(), items }
 }
 /// Whether one of them has something to type.
-pub fn Model.sheet_open(m: Model) -> bool { measured_here(m) is .Some(_) && ["/measure", "/unit", "/least", "/most"].any(|x: str| -> bool { m.sheet == x }) }
+pub fn Model.sheet_open(m: Model) -> bool { m.release_form() || measured_here(m) is .Some(_) && ["/measure", "/unit", "/least", "/most"].any(|x: str| -> bool { m.sheet == x }) }
 
 /// Every button's work on the page that is showing, as text for `garden.team`: a verb, what it is about, and a use case.
 fn works(m: Model) -> Vec<str> {
-    let out: Vec<str> = []
+    let out = release_works(m)
     if measured_here(m) is .Some((_, path)) { for v in ["measure", "unit", "least", "most", "stop"] { out.push("$v\n$path\n") } }
     if m.view == TRACK { if m.ticket is .Some(i) { if i < m.board.tickets.len() { let t = m.board.tickets[i]; for k in t.cases { out.push("require\n${t.id}\n$k"); out.push("spare\n${t.id}\n$k") } } } }
     out

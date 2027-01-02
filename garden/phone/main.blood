@@ -470,6 +470,8 @@ fn writing(this: plasma.phone.Obj) -> bool needs { std.sys.Fs, std.sys.Clock, st
                 let what = model.marks(m, typed) ?? { redraw(this, at, toast, typed); return }
                 let done = garden.team.act(book_path(), garden.app.MARK, what)
                 if !done.changed { redraw(this, at, toast, typed, done.why); return }
+                // A new release has a page of its own, which nothing here leads to yet.
+                if at.starts_with("releases/+/") { lead_to(this, done.go, toast); plasma.phone.beside(this, plasma.Msg { kind: garden.app.TICK }, done.go); return }
                 // A page with a line to type is done with; the one below it shows what was set.
                 if at != done.go { plasma.phone.back(this) }
                 // Opened straight at that page, another one lies below it.

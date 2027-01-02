@@ -38,6 +38,9 @@ pub struct Model {
     pub away: Vec<garden.core.Test> = [], pub runs: Vec<garden.core.Recording> = []
     /// What benchmarks measured, the first number first.
     pub numbers: Vec<garden.core.Measured> = []
+    pub releases: Vec<garden.core.Release> = []
+    /// Which page of Releases shows, as `release_pages` has it.
+    pub at_release: str = ""
     /// Which main view is showing: Track, until somebody turns to another.
     pub view: u64 = TRACK, pub ticket: Option<u64> = .None
     pub turns: Vec<garden.core.Turn> = [], pub machines: Vec<garden.core.Machine> = [], pub files: str = ""
@@ -168,8 +171,8 @@ const APPS: u64 = 0
 const TRACK: u64 = 1
 const QUEUES: u64 = 2
 /// Settings: a sidebar with a page for the team, one for diagnostics and one about the app.
-const SETTINGS: u64 = 3
-pub const VIEWS: u64 = 4
+const SETTINGS: u64 = 4
+pub const VIEWS: u64 = 5
 /// Sorts the sidebar's use cases: newest run first, or newest added first.
 pub const SORT: u32 = 16
 /// Turns the sort round: oldest first, or newest first.
@@ -279,6 +282,7 @@ pub fn Model.path(m: Model) -> str {
     if m.view == SETTINGS { return "${SETTINGS_PAGES[m.settings].1}${if m.settings == TEAMS_PAGE || m.settings == POSTS_PAGE { m.sub } else { "" }}" }
     if m.view == TRACK { return if attached_now(m) is .Some(_) { "track/${m.attached}" } else if m.ticket is .Some(i) { "track/${m.board.tickets[i].id}" } else { "track" } }
     if m.view == QUEUES { return "queues" }
+    if m.view == RELEASES { return "$RELEASES_ROOT${m.at_release}" }
     if m.spots.is_empty() { return "apps" }
     let at = m.spots[m.showing]
     let part = if at.case is .Some(_) && m.part != DETAILS { "#${PARTS[m.part]}${if m.part == BENCHMARK { m.sheet } else { "" }}" } else { "" }
@@ -312,6 +316,12 @@ pub fn Model.go(mut m: Model, path: str) {
     }
     if path == "apps" { turn(mut m, APPS); return }
     if path == "queues" { turn(mut m, QUEUES); return }
+    if path == RELEASES_ROOT || path.starts_with("$RELEASES_ROOT/") && (m.board.app(RELEASES_ROOT) is .None || garden.core.among(release_pages(m), path[RELEASES_ROOT.len()..])) {
+        // A release that is gone leads to all of them.
+        turn(mut m, RELEASES)
+        m.at_release = if garden.core.among(release_pages(m), path[RELEASES_ROOT.len()..]) { path[RELEASES_ROOT.len()..].clone() } else { "" }
+        return
+    }
     // A use case's part, after `#`.
     let h = path.find("#") ?? path.len()
     let part: u64 = DETAILS
@@ -344,6 +354,7 @@ pub fn Model.here(m: Model) -> plasma.Msg {
     if m.ticket is .Some(i) { return plasma.Msg { kind: TICKET, arg: i } }
     if m.view == SETTINGS && m.settings == TEAMS_PAGE { return to_page(m.sub) }
     if m.view == SETTINGS && m.settings == POSTS_PAGE { return to_posts(m.sub) }
+    if m.view == RELEASES && m.at_release != "" { return to_release(m.at_release) }
     if m.view == SETTINGS { return plasma.Msg { kind: SETTING, arg: m.settings } }
     if measured_here(m) is .Some(_) { for x in 1..SHEETS.len() { if SHEETS[x] == m.sheet { return to_sheet(m.showing, x) } } }
     if m.view == APPS && !m.all && m.part != DETAILS && m.spots.len() > 0 && m.spots[m.showing].case is .Some(_) { return part_of(m, m.showing, m.part) }
@@ -355,6 +366,7 @@ pub fn Model.everywhere(m: Model) -> Vec<plasma.Msg> {
     for i in 0..VIEWS { out.push(plasma.Msg { kind: VIEW, arg: i }) }
     for i in 0..SETTINGS_PAGES.len() { out.push(plasma.Msg { kind: SETTING, arg: i }) }
     for x in team_pages(m) { out.push(to_page(x)) }
+    for x in release_pages(m) { out.push(to_release(x)) }
     for x in post_pages(m) { if !x.starts_with("/new/") { out.push(to_posts(x)) } }
     for i in 0..m.board.tickets.len() { out.push(plasma.Msg { kind: TICKET, arg: i }) }
     if m.board.attachments.len() > 0 { out.push(plasma.Msg { kind: ATTACHED, arg: 0 }) }
@@ -1227,7 +1239,8 @@ fn tabs() -> Vec<plasma.Tab> {
         plasma.Tab { title: "Apps", symbol: .Checklist, message: plasma.Msg { kind: VIEW, arg: APPS } }
         plasma.Tab { title: "Track", symbol: .Ticket, message: plasma.Msg { kind: VIEW, arg: TRACK } }
         plasma.Tab { title: "Queues", symbol: .Desktop, message: plasma.Msg { kind: VIEW, arg: QUEUES } }
-        // Only its gear on a Mac, after the three sections.
+        plasma.Tab { title: "Releases", symbol: .Cube, message: plasma.Msg { kind: VIEW, arg: RELEASES } }
+        // Only its gear on a Mac, after the four sections.
         plasma.Tab { title: "Settings", symbol: .Gear, message: plasma.Msg { kind: VIEW, arg: SETTINGS }, compact: true }
     ]
 }
@@ -1429,6 +1442,7 @@ fn draw_view(m: Model) -> plasma.Screen {
         return s
     }
     if m.view == QUEUES { let s = screen(m, "Queues"); queues(m, mut s); return s }
+    if m.view == RELEASES { let s = screen(m, release_title(m)); releases_page(m, mut s); return s }
     if m.spots.is_empty() { let s = screen(m, "Apps"); nothing(mut s); return s }
     let at = m.spots[m.showing]
     let a = m.board.apps[at.app]
@@ -1451,13 +1465,14 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
     let was = m.path()
     match msg.kind {
         SHOW => if msg.arg < m.spots.len() { turn(mut m, APPS); place(mut m, msg.arg) }
-        VIEW => if msg.arg < VIEWS { turn(mut m, msg.arg) }
+        VIEW => if msg.arg < VIEWS { turn(mut m, msg.arg); if msg.arg == RELEASES { m.at_release = "" } }
         TICKET => if msg.arg < m.board.tickets.len() { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }
         ATTACHED => if msg.arg < m.board.attachments.len() { let id = m.board.attachments[msg.arg].id(); m.go("track/$id") }
         SETTING => if msg.arg < SETTINGS_PAGES.len() { turn(mut m, SETTINGS); m.settings = msg.arg; m.sub = "" }
         PLACE => {
             for x in team_pages(m) { if mark_of(x) == msg.arg { turn(mut m, SETTINGS); m.settings = TEAMS_PAGE; m.sub = x.clone(); break } }
             for x in post_pages(m) { if mark_of("$POSTS_ROOT$x") == msg.arg { turn(mut m, SETTINGS); m.settings = POSTS_PAGE; m.sub = x.clone(); break } }
+            for x in release_pages(m) { if mark_of("$RELEASES_ROOT$x") == msg.arg { turn(mut m, RELEASES); m.at_release = x.clone(); break } }
         }
         REFRESH => m.syncing()
         HIDE => m.toast = .None
@@ -2084,13 +2099,13 @@ test "Settings has the team, diagnostics and the app itself in its sidebar" {
     // Track is where Garden opens.
     assert m.path() == "track" && draw(m).tab == 1
     let s = draw(m)
-    assert s.tabs.len() == 4 && s.tabs[3].title == "Settings" && s.tabs[3].symbol == .Gear && s.tabs[3].compact && s.tools.is_empty()
-    on(mut m, s.tabs[3].message)
-    assert m.team_open() && m.path() == "team" && draw(m).tab == 3
+    assert s.tabs.len() == 5 && s.tabs[4].title == "Settings" && s.tabs[4].symbol == .Gear && s.tabs[4].compact && s.tools.is_empty()
+    on(mut m, s.tabs[4].message)
+    assert m.team_open() && m.path() == "team" && draw(m).tab == 4
     assert rows(m) == ["Server", "Teams", "Posts", "Diagnostics", "About"]
     for (i, path) in [(1u64, "settings/teams"), (2, "settings/posts"), (3, "settings/diagnostics"), (4, "settings/about"), (0, "team")] {
         on(mut m, draw(m).places[i].message)
-        assert m.path() == path && draw(m).selected == i && draw(m).tab == 3 && m.team_open() == (i == 0)
+        assert m.path() == path && draw(m).selected == i && draw(m).tab == 4 && m.team_open() == (i == 0)
     }
     // Its gear leads back to the page that was open.
     m.go("settings/about")
