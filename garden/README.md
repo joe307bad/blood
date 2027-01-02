@@ -108,15 +108,18 @@ A use case can be marked as a benchmark: it says what is measured, and the range
 
 ### A queue on each machine
 
-Two versions of one application tested at once on one machine would collide over the same installed app, ports and data. So each machine has a queue, shared by every Garden MCP on it:
+Two versions of one application tested at once on one machine would collide over the same installed app, ports and data. Two applications don't, but they share its processors: tests run into their time limits, and what they measure means nothing. So each machine has one queue for everything that is tested or built on it, shared by every Garden MCP there:
 
 - `start_run` asks for a turn to test an application at a branch and commit. It answers at once: either it is your turn, with the `robot` command that records the run, or what you wait for.
-- One version of an application runs at a time. Different applications run side by side.
+- One turn at a time, whichever the application, in the order they were asked for. `garden machine --at-once 2` lets a strong machine have two, each for another application; two versions of one application never run at once.
+- A run that measures time asks with `alone`, and an application whose tests always do is saved with it (`save_app`). Nothing else starts until it has ended. `benchmarks` "only" does so by itself.
+- A heavy build takes its place in the same line: `start_run` with `build` gives `garden build TURN`, to put before the build's own command, which says for as long as the build takes that the turn is used.
+- A session with an older Garden goes on working beside this. It waits only for its own application, so it can still start a turn beside another one's; the agent that has that one is told.
 - An agent asks when it is ready to run tests, and keeps the turn for a short fix and a rerun. It calls `end_run` as soon as it has handed in the results, and before any longer editing; that lets the next one go.
 - Given a ticket, it takes the newest commit of the ticket's branch and the checkout that has it, names the tests that haven't passed there yet, and its command runs only those. Their names are also in `tests.txt` in the run's folder, for a project with a runner of its own. A commit that doesn't exist is refused.
 - While it waits, it calls `start_run` again every few minutes. One that hasn't for 10 minutes holds nobody up, and has its place again when it asks.
 - The agent that has the turn is told who waits for it, whenever it calls `start_run` or `add_evidence`.
-- A turn without test activity for 10 minutes passes to an agent that asks for it, and never while a run reports through Garden's listener. The one that had it is told, and its old `robot` command runs no test. If nobody asks, it stays.
+- A turn without test activity for 10 minutes passes to an agent that asks for it, for any application, and never while a run reports through Garden's listener. The one that had it is told, and its old `robot` command runs no test. If nobody asks, it stays.
 - A turn ends by itself when the Garden MCP that holds it stops.
 
 Machines never wait for each other. The queue works without the hub, and is synced so every device can show it.

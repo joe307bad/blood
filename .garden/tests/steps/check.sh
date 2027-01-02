@@ -232,8 +232,9 @@ assert was.count(b'f, indent=1)') == 1, "the listener isn't in the program as it
 open(sys.argv[2], 'wb').write(was.replace(b'f, indent=1)', b'f, indent=2)'))
 P
     chmod +x other-garden; [ "$(uname)" != Darwin ] || codesign -s - --force other-garden 2>/dev/null
-    # A run needs its turn, and that lasts as long as its agent's session. Only runs of different
-    # applications have a turn at the same time, so the other version tests one of its own.
+    # A run needs its turn, and that lasts as long as its agent's session. So this machine is given two turns at once, each for
+    # another application.
+    garden machine --at-once 2 >/dev/null
     agent 'save_app {"id":"stall","name":"Stall","tests":{"folder":"tests"}}' >/dev/null
     session 3; session 4 "$work/other-garden"
     command_of() { echo "$1" | grep -o "cd '[^\\]*robot --listener [^\\]*" | head -1; }
@@ -557,7 +558,7 @@ T
     shop; agent 'save_ticket {"id":"go","gates":[{"id":"fast","name":"Pays in under 10 ms","needs":"number","unit":"ms","under":10}]}' >/dev/null
     agent 'add_evidence {"ticket":"go","gate":"fast","number":25}' >/dev/null; has "$(agent 'check_gates {"ticket":"go"}')" "not passed: Pays in under 10 ms"
     agent 'add_evidence {"ticket":"go","gate":"fast","number":4}' >/dev/null; has "$(agent 'check_gates {"ticket":"go"}')" "passed: Pays in under 10 ms" ;;
-  queue) # One version of an application runs at a time on a machine, and a turn ends with its agent.
+  queue) # One turn at a time on a machine, whichever the application, and a turn ends with its agent.
     shop; mkfifo in; garden mcp < in > first.out & first=$!; exec 3> in
     { hello; call 1 'start_run {"app":"shop","branch":"one","agent":"first"}'; } >&3
     n=0; until grep -q "your turn" first.out; do n=$((n+1)); [ $n -lt 50 ] || fail "the first never got a turn"; sleep 0.1; done
@@ -565,16 +566,80 @@ T
     has "$(garden status)" "running: shop one"
     exec 3>&-; wait $first
     has "$(agent 'start_run {"app":"shop","branch":"two"}')" "It is your turn"
-    # Other applications and other machines don't wait, whatever happens to this one's turn.
+    # Another application waits in the same line, and is told for whom. Another machine has a line of its own.
     agent 'save_app {"id":"blog","name":"Blog","tests":{"folder":"tests"}}' >/dev/null
     session 4; has "$(ask 4 'start_run {"app":"shop","branch":"one","agent":"first"}')" "It is your turn"
-    session 5; has "$(ask 5 'start_run {"app":"blog","branch":"two","agent":"second"}')" "It is your turn"
+    session 5; waits=$(ask 5 'start_run {"app":"blog","branch":"two","agent":"second"}'); has "$waits" "Not your turn"; has "$waits" "  shop one "; has "$waits" "by first, running since"
+    line=$(garden status | grep -A9 "^Queues"); has "$line" "waiting: blog two"; told "garden status: one line for the machine" "$line"; told "second, with another application, is told for whom it waits" "$waits"
     has "$(GARDEN_MACHINE=other agent 'start_run {"app":"shop","branch":"two","agent":"third"}')" "It is your turn on other"
     # A turn of an older Garden, which keeps no activity, is never taken for unused.
     back first heard 0; back first asked 7200
     out=$(ask 5 'start_run {"app":"shop","branch":"two","agent":"second"}'); has "$out" "Not your turn"
-    out=$(garden status); has "$out" "running: shop one"; hasnt "$(echo "$out" | grep "shop one")" "last test activity"
-    told "garden status: one version of an application at a time, and other applications beside it" "$out" ;;
+    out=$(garden status); has "$out" "running: shop one"; hasnt "$(echo "$out" | grep "shop one")" "last test activity" ;;
+  several) # A strong machine is given more turns at once, and two versions of one application still never run together.
+    shop; agent 'save_app {"id":"blog","name":"Blog","tests":{"folder":"tests"}}' 'save_app {"id":"mail","name":"Mail","tests":{"folder":"tests"}}' >/dev/null
+    has "$(garden machine)" "one turn at a time"; set_=$(garden machine --at-once 2); has "$set_" "up to 2 turns at once"; for x in 0 -1 two 65 ""; do ! garden machine --at-once $x >/dev/null 2>&1 || fail "--at-once '$x' was taken"; done; has "$(garden machine)" "up to 2"
+    for i in 3 4 5 6; do session $i; done
+    has "$(ask 3 'start_run {"app":"shop","branch":"one","agent":"first"}')" "It is your turn"
+    same=$(ask 4 'start_run {"app":"shop","branch":"two","agent":"second"}'); has "$same" "Not your turn"; has "$same" "shop one"
+    has "$(ask 5 'start_run {"app":"blog","agent":"third"}')" "It is your turn"
+    full=$(ask 6 'start_run {"app":"mail","agent":"fourth"}'); has "$full" "Not your turn"; has "$full" "by first"; has "$full" "by third"
+    told "A person lets this machine have two" "$set_"; told "garden status" "$(garden status | grep -A9 "^Queues")"; told "second asks with the same application as first" "$same"; told "fourth asks with a third application" "$full"
+    ask 5 'end_run {}' >/dev/null; has "$(ask 6 'start_run {"app":"mail","agent":"fourth"}')" "It is your turn"
+    # Another machine keeps one at a time.
+    has "$(GARDEN_MACHINE=other garden machine)" "one turn at a time" ;;
+  alone) # Tests that measure time have the machine to themselves, also a strong one.
+    shop; agent 'save_app {"id":"blog","name":"Blog","tests":{"folder":"tests"}}' 'save_app {"id":"mail","name":"Mail","tests":{"folder":"tests"}}' >/dev/null; garden machine --at-once 3 >/dev/null
+    for i in 3 4 5; do session $i; done
+    has "$(ask 3 'start_run {"app":"shop","agent":"first"}')" "It is your turn"
+    waits=$(ask 4 'start_run {"app":"blog","agent":"second","alone":true}'); has "$waits" "Not your turn"; has "$waits" "by first"
+    # Nobody goes past it, or it would wait for ever.
+    past=$(ask 5 'start_run {"app":"mail","agent":"third"}'); has "$past" "Not your turn"; has "$past" "blog main"; has "$past" "(needs the machine to itself) by second"
+    ask 3 'end_run {}' >/dev/null; has "$(ask 4 'start_run {"app":"blog","agent":"second","alone":true}')" "It is your turn"; has "$(ask 5 'start_run {"app":"mail","agent":"third"}')" "Not your turn"
+    told "second measures time, and waits until first is done" "$waits"; told "third asks after that, and waits too" "$past"
+    ask 4 'end_run {}' >/dev/null; has "$(ask 5 'start_run {"app":"mail","agent":"third"}')" "It is your turn"
+    # An application says it once for all its runs, and a turn that only comes to need it waits for those beside it.
+    agent 'save_app {"id":"blog","alone":true}' >/dev/null; has "$(ask 4 'start_run {"app":"blog","agent":"second"}')" "Not your turn"; ask 5 'end_run {}' >/dev/null
+    has "$(ask 4 'start_run {"app":"blog","agent":"second"}')" "It is your turn"; has "$(ask 3 'start_run {"app":"shop","agent":"first"}')" "Not your turn"; ask 4 'end_run {}' >/dev/null
+    agent 'save_app {"id":"blog","alone":false}' >/dev/null
+    has "$(ask 3 'start_run {"app":"shop","agent":"first"}')" "It is your turn"; has "$(ask 4 'start_run {"app":"blog","agent":"second"}')" "It is your turn"
+    now=$(ask 3 'start_run {"app":"shop","agent":"first","alone":true}'); has "$now" "Not your turn"; has "$now" "by second"; ask 4 'end_run {}' >/dev/null
+    has "$(ask 3 'start_run {"app":"shop","agent":"first","alone":true}')" "It is your turn"; told "first had a turn beside second, and now wants to measure" "$now" ;;
+  passes) # An unused turn of another application passes on too, and its holder hears it before it runs anything.
+    command -v robot >/dev/null || { echo "passes: skipped, it needs Robot Framework"; exit 0; }
+    printf '*** Settings ***\nLibrary    OperatingSystem\n*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay\n    Create File    %s/ran\n' "$work" > tests/shop.robot; git commit -qam two
+    shop; agent 'save_app {"id":"blog","name":"Blog","tests":{"folder":"tests"}}' >/dev/null; session 3; session 4
+    given=$(ask 3 'start_run {"app":"shop","branch":"main","agent":"first"}'); has "$given" "It is your turn"; run=$(echo "$given" | grep "robot --listener")
+    second='start_run {"app":"blog","agent":"second"}'; back first heard 540; has "$(ask 4 "$second")" "Not your turn"; hasnt "$(ask 4 "$second")" "passed on"
+    back first heard 610; got=$(ask 4 "$second"); has "$got" "It is your turn"
+    sh -c "$run" > robot.log 2>&1 || true; [ ! -e ran ] || fail "a test ran in a turn that was passed on"; has "$(tr '\n' ' ' < robot.log | tr -s ' ')" "call start_run again"
+    lost=$(ask 3 'start_run {"app":"shop","branch":"main","agent":"first"}'); has "$lost" "was passed on"; has "$lost" "second has it now, to test blog"; has "$lost" "Not your turn"
+    told "first did nothing for ten minutes, and second tests another application" "$(echo "$got" | head -1)"; told "first runs its old command" "$(grep -v '^Output\|^Log\|^Report\|^=' robot.log)"; told "first asks again" "$lost" ;;
+  builds) # A heavy build takes a place in the same line.
+    shop; agent 'save_app {"id":"blog","name":"Blog","tests":{"folder":"tests"}}' >/dev/null; session 3; session 4
+    given=$(ask 3 'start_run {"app":"shop","agent":"first","build":true}'); has "$given" "It is your turn"; has "$given" "to build Shop"; hasnt "$given" "robot --listener"
+    run=$(echo "$given" | grep "garden' build\|garden build\| build [0-9a-f]* COMMAND"); [ -n "$run" ] || fail "no command: $given"
+    waits=$(ask 4 'start_run {"app":"blog","agent":"second"}'); has "$waits" "Not your turn"; has "$waits" ", a build, by first"
+    # The command says that the turn is used, however long it takes, and ends as the build does.
+    back first heard 700
+    cmd=$(echo "$run" | sed "s#COMMAND#sh -c 'echo building; sleep 3; echo \$GARDEN_DB --db x; exit 7'#"); set +e; sh -c "$cmd" > built.log 2>&1 & b=$!; set -e; n=0; until grep -q building built.log; do n=$((n+1)); [ $n -lt 100 ] || fail "the build doesn't start: $(cat built.log)"; sleep 0.1; done
+    line=$(garden status | grep -A9 "^Queues"); has "$line" "a build"; has "$line" "building"; has "$(ask 4 'start_run {"app":"blog","agent":"second"}')" "Not your turn"
+    set +e; wait $b; code=$?; set -e; [ $code = 7 ] || fail "the build ended with $code: $(cat built.log)"; has "$(cat built.log)" "--db x"
+    # It can go on to its tests in the same turn, and a turn that is gone builds nothing.
+    has "$(ask 3 'start_run {"app":"shop","agent":"first"}')" "robot --listener"; ask 3 'end_run {}' >/dev/null; has "$(ask 4 'start_run {"app":"blog","agent":"second"}')" "It is your turn"
+    set +e; gone=$(sh -c "$(echo "$run" | sed "s#COMMAND#touch built#")" 2>&1); code=$?; set -e; [ $code = 3 ] && [ ! -e built ] || fail "it built without a turn ($code): $gone"
+    told "first wants to build" "$given"; told "second waits for it" "$waits"; told "garden status" "$line"; told "The command once the turn has ended" "$gone" ;;
+  older) # Sessions of an older Garden on the same machine go on working beside this one.
+    old=${GARDEN_OLDER:-/Users/Shared/none}; [ -x "$old" ] || { echo "older: skipped, no older Garden is here"; exit 0; }
+    shop; agent 'save_app {"id":"blog","name":"Blog","tests":{"folder":"tests"}}' >/dev/null; session 3; session 4 "$old"; session 5
+    has "$(ask 4 'start_run {"app":"blog","agent":"older"}')" "It is your turn"; new=$(ask 3 'start_run {"app":"shop","agent":"newer"}'); has "$new" "Not your turn"; has "$new" "by older"
+    ask 4 'end_run {}' >/dev/null; has "$(ask 3 'start_run {"app":"shop","agent":"newer"}')" "It is your turn"
+    # By its own rule the older one starts beside it, and the newer one is told.
+    has "$(ask 4 'start_run {"app":"blog","agent":"older"}')" "It is your turn"; told_=$(ask 3 'start_run {"app":"shop","agent":"newer"}'); has "$told_" "It is your turn"; has "$told_" "CAREFUL: older with blog runs on this machine at the same time"
+    same=$(ask 5 'start_run {"app":"blog","branch":"two","agent":"third"}'); has "$same" "Not your turn"
+    ran PASS ""; has "$(ask 4 'add_evidence {"app":"blog","output":"output.xml"}')" "1 passed"; has "$(ask 3 'add_evidence {"app":"shop","output":"output.xml"}')" "1 passed"; ask 4 'end_run {}' >/dev/null; ask 3 'end_run {}' >/dev/null
+    has "$(ask 5 'start_run {"app":"blog","branch":"two","agent":"third"}')" "It is your turn"
+    told "An older session has the turn, and a newer one waits" "$new"; told "The older one started beside it" "$(echo "$told_" | grep CAREFUL)" ;;
   told) # Agents hear when to give a turn up, and who waits for it.
     shop; session 3; session 4; session 5
     for f in "$root/garden/cli/mcp.blood" "$root/garden/README.md" "$root/site/docs/garden/agents.mdx"; do

@@ -883,22 +883,22 @@ fn gates(all: Vec<garden.core.Standing>) -> plasma.View {
     .Steps { items }
 }
 
-/// One card for each machine: what runs on it, and what waits.
+/// Each machine's one line: what runs on it, whichever the application, and what waits, in its order.
 fn queues(m: Model, mut s: plasma.Screen) {
     let lines: Vec<plasma.Line> = []
-    let (testing, waiting): (u64, u64) = (0, 0)
+    let (testing, building, waiting): (u64, u64, u64) = (0, 0, 0)
     let names: Vec<str> = []
     for t in m.turns { if !garden.core.among(names, t.machine) { names.push(t.machine.clone()) } }
-    for n in names { for t in garden.core.queue_of(n, m.turns) {
+    for n in names { let place: u64 = 0; for t in garden.core.queue_of(n, m.turns) {
         let holds = t.started != ""
-        if holds { testing += 1 } else { waiting += 1 }
-        let step: str = if !holds { "Waiting" } else if !runs(m, t) { "–" } else { match t.live.test() { .Some(i) => "${t.live.tests[i].step + 1} of ${t.live.tests[i].steps.len()}", .None => "–" } }
+        if holds { if t.build { building += 1 } else { testing += 1 } } else { waiting += 1; place += 1 }
+        let step: str = if !holds { "$place in line" } else if t.build { "Building" } else if !runs(m, t) { "–" } else { match t.live.test() { .Some(i) => "${t.live.tests[i].step + 1} of ${t.live.tests[i].steps.len()}", .None => "–" } }
         let at: str = if !runs(m, t) { "–" } else { match t.live.test() { .Some(i) => "${i + 1} of ${t.live.tests.len()}", .None => "–" } }
         lines.push(plasma.Line { title: "${if t.agent == "" { "An agent" } else { t.agent.clone() }}, ${app_name(m, t.app)}", note: "${if t.ticket == "" { "" } else { "${t.ticket} · " }}${if t.branch == "" { "" } else { "${t.branch} · " }}${t.machine}", cells: [plasma.Cell.Words { text: at }, plasma.Cell.Words { text: step }, plasma.Cell.Words { text: ago(m.now, if holds { t.started } else { t.asked }) }], message: run_at(m, t) })
     } }
     if lines.is_empty() { s.body.push(plasma.note("No agent is testing.")); return }
-    s.subtitle = "${count(testing, "agent", "agents")} testing${if waiting == 0 { "" } else { ", $waiting waiting" }}"
-    s.body.push(.Table { first: "Agent", columns: [plasma.Column { title: "Test" }, plasma.Column { title: "Step" }, plasma.Column { title: "For", about: "How long it has tested or waited" }], lines })
+    s.subtitle = "${count(testing, "agent", "agents")} testing${if building == 0 { "" } else { ", $building building" }}${if waiting == 0 { "" } else { ", $waiting waiting" }}"
+    s.body.push(.Table { first: "Agent", columns: [plasma.Column { title: "Test" }, plasma.Column { title: "Step" }, plasma.Column { title: "For", about: "How long it has tested, built or waited" }], lines })
 }
 
 fn runs(m: Model, t: garden.core.Turn) -> bool { t.live.running && (m.now == "" || unix(m.now) < unix(t.live.at) + garden.core.SILENT) }
@@ -1395,7 +1395,7 @@ fn working(m: Model, mut s: plasma.Screen) {
                 let l = t.live.tests[i]
                 ", step ${std.num.min(l.step + 1, l.steps.len())} of ${l.steps.len()}${if l.step < l.steps.len() { ": ${l.steps[l.step]}" } else { "" }}"
             }, .None => "" } }
-            items.push(plasma.note("${system_name(x.system)}${if t.agent == "" { "An agent" } else { t.agent.clone() }} tests ${app_name(m, t.app)}$step"))
+            items.push(plasma.note("${system_name(x.system)}${if t.agent == "" { "An agent" } else { t.agent.clone() }} ${if t.build { "builds" } else { "tests" }} ${app_name(m, t.app)}$step"))
         }
         if !busy { items.push(plasma.note("${system_name(x.system)}no agent is testing · last heard from ${moment(x.at)}")) }
     }
@@ -1730,7 +1730,13 @@ test "the queues are one thin table of agents" {
     assert s.body.len() == 1 && s.subtitle == "1 agent testing, 1 waiting" && plasma.audit(s) == []
     let out: Vec<str> = []
     if s.body[0] is .Table { lines, .. } { for l in lines { let line = l.title.clone(); for c in l.cells { if c is .Words { text } { line.push(" | $text") } }; out.push(line) } }
-    assert out == ["Claude, Engine | 1 of 1 | 2 of 2 | 5m", "Other, Engine | – | Waiting | 2m"]
+    assert out == ["Claude, Engine | 1 of 1 | 2 of 2 | 5m", "Other, Engine | – | 1 in line | 2m"]
+    // Another application is in the same line, in its place, and a build is no test.
+    m.turns.push(garden.core.Turn { id: "c", machine: "mac", app: "shop", agent: "Third", asked: "2026-12-27T13:04:00Z" })
+    m.turns[0].build = true
+    m.turns[0].live = garden.core.Live {}
+    let t = draw(m)
+    assert t.subtitle == "0 agents testing, 1 building, 2 waiting" && "${t.body}".contains("2 in line") && "${t.body}".contains("Building") && plasma.audit(t) == []
 }
 
 test "how long ago reads in a few characters" {

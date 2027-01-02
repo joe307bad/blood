@@ -47,13 +47,16 @@ The commands run only from the checkout the agent works in, never from what a te
 
 ## A queue on each machine
 
-Two versions of one application tested at once on one machine would collide over the same installed app, ports and data. So each machine has its own queue, and every Garden MCP on the machine shares it.
+Two versions of one application tested at once on one machine would collide over the same installed app, ports and data. Two applications share its processors, so tests run into their time limits and measured times mean nothing. So each machine has one queue for everything that is tested or built there, and every Garden MCP on the machine shares it.
 
-- One version of an application runs at a time; the next waits.
-- Different applications run side by side.
+- One turn runs at a time, whichever the application, in the order they were asked for.
+- `garden machine --at-once 2` lets a strong machine have two turns at once, each for another application. Two versions of one application never run at once.
+- Tests that measure time ask for the machine to themselves, with `alone`; an application whose tests always do is saved with it.
+- A heavy build takes its place in the same line: `start_run` with `build` gives `garden build TURN`, to put before the build's own command.
+- A session with an older Garden keeps working. It waits only for its own application, and whoever it runs beside is told.
 - An agent asks when it is ready to run tests, and keeps the turn for a short fix and a rerun. It calls `end_run` as soon as it has handed in the results, and before any longer editing.
 - The agent that has the turn is told who waits for it.
-- A turn without test activity for 10 minutes passes to an agent that asks for it. That never happens during a run with Garden's listener. Tests run without it can't be seen, so an agent that needs longer for them calls `start_run` again.
+- A turn without test activity for 10 minutes passes to an agent that asks for it, for any application. That never happens during a run with Garden's listener. Tests run without it can't be seen, so an agent that needs longer for them calls `start_run` again.
 - A turn ends with `end_run`, or by itself when the Garden MCP holding it stops.
 - Machines never wait for each other. The queue works without a server, and the apps show every machine's.
 

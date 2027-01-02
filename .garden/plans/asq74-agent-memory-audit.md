@@ -159,12 +159,12 @@ Each was left out in an empty project with the real `garden mcp`. `skipped.sh NA
 
 #### 15. Test one thing at a time on a machine
 
-- **Garden now:** Keeps two versions of one application apart. Two applications run side by side, and builds aren't known to it at all.
+- **Garden now:** One turn at a time on a machine, whichever the application, unless a person lets it have more. A build can take a place in the same line with `start_run` and `build`. One that doesn't ask isn't seen.
 - **Left out:** On 2027-01-01 the Mac had a load of 450 and more. Tests failed only because they were slow.
-- **Can people tell?** Partly: both runs are in the queue, and nothing says that they slow each other down.
-- **Code:** `garden/core/queue.blood: pub fn Turn.gave_up`
-- **Tried:** skipped.sh two-apps
-- **Instead:** **Garden does it.** One queue for the whole machine, in which a project can say that its runs are light. It is `shared-queue`. Until then the sessions here use a lock of their own.
+- **Can people tell?** Yes, of whatever asked. A build that didn't ask shows nowhere.
+- **Code:** `garden/core/queue.blood: pub fn Turn.behind`
+- **Tried:** skipped.sh two-apps, check.sh queue, check.sh alone, check.sh builds
+- **Instead:** **Garden does it** since `shared-queue`, for all that asks. What doesn't ask, it can't hold back.
 
 #### 16. Run Robot with Garden's listener
 

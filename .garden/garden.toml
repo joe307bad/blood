@@ -354,6 +354,38 @@ name = "A turn that nobody uses passes to the next agent, and its holder hears i
 id = "silent"
 name = "An agent that stops asking holds nobody up, and keeps its place"
 
+[[scenario.case]]
+id = "machine"
+name = "One turn at a time runs on a machine, whichever the application, in the order they were asked for"
+
+[[scenario.case]]
+id = "several"
+name = "A strong machine is given several turns at once, and never two of one application"
+
+[[scenario.case]]
+id = "alone"
+name = "Tests that measure time have the machine to themselves"
+
+[[scenario.case]]
+id = "passes"
+name = "An unused turn passes on to any application, and its run is stopped"
+
+[[scenario.case]]
+id = "builds"
+name = "A heavy build takes a place in the same line as tests"
+
+[[scenario.case]]
+id = "older"
+name = "Sessions of an older Garden go on working beside a new one"
+
+[[scenario.case]]
+id = "written"
+name = "The readme, the site and the tool say how turns work"
+
+[[scenario.case]]
+id = "shown"
+name = "Both apps and garden status show one line for a machine, with each turn's application"
+
 [[scenario]]
 id = "team"
 name = "A team shares it"

@@ -78,10 +78,11 @@ $(echo "$out" | sed -n '/acceptance criteria/,$p' | head -5)" ;;
     shop; session 3; session 4; ask 3 'start_work {"ticket":"go","gate":"passed","agent":"Claude"}' >/dev/null; seen=$(ask 4 'show_ticket {"ticket":"go"}' | grep "Scenario passed"); has "$seen" "in progress by Claude"
     b=$(ask 4 'start_work {"ticket":"go","gate":"passed","agent":"Helper"}'); hasnt "$b" "Claude"; has "$(garden tickets)" "in progress by Claude and Helper"
     told "What start_work tells the second one" "$(echo "$b" | head -1)"; told "What show_ticket had told" "$seen"; told "What people see" "$(garden tickets | grep go)" ;;
-  two-apps) # Two applications are tested at once on one machine.
+  two-apps) # Two applications take turns on a machine. A build for which nobody asked isn't seen.
     shop; agent 'save_app {"id":"blog","name":"Blog","tests":{"folder":"tests"}}' >/dev/null; session 3; session 4
-    has "$(ask 3 'start_run {"app":"shop","agent":"Claude"}')" "It is your turn"; has "$(ask 4 'start_run {"app":"blog","agent":"Helper"}')" "It is your turn"
-    told "Both have their turn" "$(garden status | grep "running: " | sed 's/, since.*//')" ;;
+    has "$(ask 3 'start_run {"app":"shop","agent":"Claude"}')" "It is your turn"; waits=$(ask 4 'start_run {"app":"blog","agent":"Helper"}'); has "$waits" "Not your turn"
+    sh -c : ; line=$(garden status | grep "running: \|waiting: " | sed 's/, since.*//'); hasnt "$line" "a build"
+    told "One has its turn and the other waits. A build beside them is nowhere" "$line" ;;
   no-end-run) # An agent keeps its turn and does something else. The next waits ten minutes, and no longer.
     shop; session 3; session 4; ask 3 'start_run {"app":"shop","agent":"Claude"}' >/dev/null; has "$(ask 4 'start_run {"app":"shop","agent":"Helper"}')" "Not your turn"
     back Claude heard 540; has "$(ask 4 'start_run {"app":"shop","agent":"Helper"}')" "Not your turn"; back Claude heard 610; has "$(ask 4 'start_run {"app":"shop","agent":"Helper"}')" "It is your turn"

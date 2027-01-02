@@ -296,6 +296,14 @@ pub fn Book.deleted(mut b: Book) -> Vec<Deleted> needs { std.sys.Fs, std.sys.Clo
     out
 }
 
+/// What people set for machines and applications in the queue.
+pub fn Book.rooms(mut b: Book) -> Vec<garden.core.Room> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: Vec<garden.core.Room> = []
+    for t in b.begun("room-")? { try { out.push(std.json.decode<garden.core.Room>(t)?) } catch { std.json.Bad { .. } => {} } }
+    out
+}
+pub fn Book.keep_room(mut b: Book, r: garden.core.Room) needs { std.sys.Fs, std.sys.Clock } fails { Error } { let now_ = r.clone(); now_.at = now(); b.put("recordings", r.id(), std.json.encode(now_))? }
+
 /// Every machine's queue.
 pub fn Book.turns(mut b: Book) -> Vec<garden.core.Turn> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let out: Vec<garden.core.Turn> = []

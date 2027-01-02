@@ -59,7 +59,7 @@ A turn that is kept passes on after ten minutes
     [Tags]    case:garden/left-out/lost    AC-2    AC-3
     Shown    no-end-run
 
-Two applications are tested at once on one machine
+Two applications take turns on a machine, and a build that asks for none goes on beside them
     [Tags]    case:garden/left-out/lost    AC-2    AC-3
     Shown    two-apps
 
