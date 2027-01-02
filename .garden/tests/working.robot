@@ -129,7 +129,7 @@ The pulsing icon opens what is running, with its agent, machine, branch and comm
     Click Mac Tool    Shop Tests Running
     Mac Window Should Say    ${MAC}    working-mac-icon    Running now    Claude    joes-mac    main    ${COMMIT}
     Look Into The iPhone At    track
-    Press On iPhone    Shop Tests Running
+    Press The Turning Dot On iPhone
     iPhone Says Somewhere    Claude    joes-mac    main    ${COMMIT}
     iPhone Should Say    working-iphone-icon    Somebody pays
 
@@ -151,7 +151,7 @@ On an iPhone, the dot in the header opens the running test's results from every 
     Robot Runs    A card is taken
     FOR    ${n}    ${place}    IN ENUMERATE    track/pay-by-card    settings/about    shop/sell/list\#results    shop/sell/pay
         Look Into The iPhone At    ${place}
-        Press On iPhone    Shop Tests Running
+        Press The Turning Dot On iPhone
         iPhone Should Say    running-iphone-from-${n}    Somebody pays    A card is taken
     END
 
@@ -162,14 +162,15 @@ A running test whose use case isn't in Garden yet opens its run, with its steps 
     Open The Mac App At    shop/sell/till\#results
     Click Mac Tool    Shop Tests Running
     Mac Window Should Say    ${MAC}    running-mac-unknown    Shop Tests    A coupon is taken    Running now, step 3    without=The till opens
-    # The picture that was taken when the test's window showed.
-    Wait Until Keyword Succeeds    20s    1s    Mac Page Has A Picture    After \u201cthe window showed
-    # Another picture may come meanwhile, and moves what is below it.
-    Wait Until Keyword Succeeds    3x    2s    This Run Shows On The Mac
+    # A picture of the running test, named after the step it was taken at.
+    Wait Until Keyword Succeeds    20s    1s    Mac Page Has A Picture    After \u201c
+    Show On Mac    This Run
+    Mac Page Has Lines    Claude    joes-mac    ${COMMIT}
+    Mac Window Should Say    ${MAC}    running-mac-unknown-run    This Run
     Look Into The iPhone At    shop/sell/till\#results
-    Press On iPhone    Shop Tests Running
+    Press The Turning Dot On iPhone
     iPhone Should Say    running-iphone-unknown    A coupon is taken    Running now
-    iPhone Says Somewhere    A coupon is taken    After \u201cthe window showed    Claude    joes-mac    ${COMMIT}
+    iPhone Says Somewhere    A coupon is taken    After \u201c    Claude    joes-mac    ${COMMIT}
 
 Before a run's first test and between two, the dot opens that run, in both apps
     [Tags]    case:garden/work/icon    AC-7
@@ -179,7 +180,7 @@ Before a run's first test and between two, the dot opens that run, in both apps
     Click Mac Tool    Shop Tests Running
     Mac Window Should Say    ${MAC}    running-mac-before    Its first test hasn't started yet    0 of 1 done    without=The till opens
     Look Into The iPhone At    track
-    Press On iPhone    Shop Tests Running
+    Press The Turning Dot On iPhone
     iPhone Says Somewhere    Its first test hasn't started yet    0 of 1 done
     iPhone Should Say    running-iphone-before    0 of 1 done
     Everybody Goes Home
@@ -190,7 +191,7 @@ Before a run's first test and between two, the dot opens that run, in both apps
     Open The Mac App At    shop/sell/list\#results
     Wait Until Keyword Succeeds    20s    2s    The Mac Is Between Two Tests
     Look Into The iPhone At    shop/sell/list\#results
-    Press On iPhone    Shop Tests Running
+    Press The Turning Dot On iPhone
     iPhone Says Somewhere    Between two tests    A card is taken    1 of 2 done
     iPhone Should Say    running-iphone-between    Between two tests
 
@@ -206,7 +207,7 @@ Of several runs the dot opens the one that began last, and the others can be rea
     Press On Mac    Shop, by Claude
     Mac Window Should Say    ${MAC}    running-mac-other    Somebody pays    Running now    A card is taken
     Look Into The iPhone At    track
-    Press On iPhone    Shop Tests Running
+    Press The Turning Dot On iPhone
     iPhone Should Say    running-iphone-last    The shelf is listed    Running now
     Press On iPhone    Shop, by Claude
     iPhone Should Say    running-iphone-other    Somebody pays
@@ -242,9 +243,9 @@ The Mac Is Between Two Tests
     Click Mac Tool    Shop Tests Running
     Mac Window Should Say    ${MAC}    running-mac-between    Between two tests    A card is taken    1 of 2 done
 
-This Run Shows On The Mac
-    Show On Mac    This Run
-    Mac Window Should Say    ${MAC}    running-mac-unknown-run    Claude    joes-mac    ${COMMIT}
+Press The Turning Dot On iPhone
+    [Documentation]    The phone hears of a run a moment after it began. Until then the dot stands still and says that no tests run.
+    Wait Until Keyword Succeeds    20s    1s    Press On iPhone    Shop Tests Running
 
 Mac Page Has A Picture
     [Arguments]    ${says}

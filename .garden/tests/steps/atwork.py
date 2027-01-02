@@ -43,9 +43,10 @@ class atwork:
             f.write('*** Settings ***\nLibrary    OperatingSystem\nLibrary    Process\n\n*** Test Cases ***\n')
             for name, case in TESTS:
                 if case == 'coupon':
-                    # It opens a window, so Garden takes pictures of it while it runs.
-                    f.write('%s\n    [Tags]    case:shop/sell/%s    AC-1\n    ${app}=    Start Process    %s/Contents/MacOS/Garden    --show    track\n    Create File    %s    ${app.pid}\n'
-                            '    Wait Until Created    %s    timeout=150s\n    [Teardown]    Terminate All Processes    kill=True\n' % (name, case, BuiltIn().get_variable_value('${OPEN}'), self._go('window'), self._go(name)))
+                    # It opens a window, so Garden takes pictures of it while it runs. Nothing is in its database, so nothing
+                    # moves in it: each change would be another picture, every five seconds, and the page would never rest.
+                    f.write('%s\n    [Tags]    case:shop/sell/%s    AC-1\n    ${app}=    Start Process    %s/Contents/MacOS/Garden    --show    settings/about    env:GARDEN_DB=%s\n    Create File    %s    ${app.pid}\n'
+                            '    Wait Until Created    %s    timeout=150s\n    [Teardown]    Terminate All Processes    kill=True\n' % (name, case, BuiltIn().get_variable_value('${OPEN}'), os.path.join(work, 'quiet.db'), self._go('window'), self._go(name)))
                     continue
                 f.write('%s\n    [Tags]    case:shop/sell/%s    AC-1\n    Log    <img src="%s">    html=yes\n    Wait Until Created    %s    timeout=150s\n' % (name, case, shot, self._go(name)))
         with open(os.path.join(self.shop, 'tests', 'zlate.robot'), 'w') as f:
