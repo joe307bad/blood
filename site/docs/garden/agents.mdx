@@ -119,7 +119,7 @@ Asks for this machine's turn to test an `app`, at a `branch` and `commit` (this 
 
 With a `ticket`, the command runs only that ticket's own tests: those tagged with its use cases that haven't passed at this commit. That is all its pull request and its merge need, with the tests of other features that the change directly touches. If no test is tagged for the ticket yet, there is no command. Without a ticket it is a full run, which is for a release.
 
-A ticket never waits for a full run: that stands still once the test it is at is over, lets the ticket's run in, and then goes on with its next test. A full run that an older Garden started doesn't, and has to end first.
+A ticket doesn't wait for a full run to end. That stands still between two tests, lets the ticket's run in, and then goes on with its next test. A file with a suite setup is finished first, because what it installed or started could be another version afterwards. If a ticket's run was let in and nothing happens in it for 10 minutes, its turn ends and the full run goes on. A full run that an older Garden started doesn't, and has to end first.
 
 ### end_run
 

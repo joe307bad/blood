@@ -66,55 +66,87 @@ class minutes:
 
     @keyword
     def a_ticket_is_tested_while_a_full_run_goes_on(self, folder):
-        """Four tests of 5 s each run for no ticket. Meanwhile an agent asks for a ticket's turn, gets it after the test that is
-        running, and hands its own run in. Each test writes when it began and ended. Gives what people could read meanwhile."""
+        """A full run has a file of two tests, a file of two that share a setup, and a last one. An agent asks for a ticket's turn
+        during the first test, and again in the middle of the file with the setup. While the ticket is tested the first time, the full
+        run's agent starts one more file. Each test and setup writes when it began and ended. Gives what people could read meanwhile."""
         shutil.rmtree(folder, ignore_errors=True)
         shop, database, log = os.path.join(folder, 'shop'), os.path.join(folder, 'garden.db'), os.path.join(folder, 'when.txt')
         os.makedirs(os.path.join(shop, 'tests'))
         git = lambda *a: subprocess.run(['git', '-c', 'user.email=test@example.com', '-c', 'user.name=test', *a], cwd=shop, check=True, capture_output=True)
-        note = lambda way: '    Evaluate    open($LOG, "a").write("%s " + $TEST_NAME + " " + str(time.time()) + chr(10))    modules=time\n' % way
-        one = lambda name, case, long: '%s\n    [Tags]    case:shop/sell/%s\n%s    Sleep    %d\n%s' % (name, case, note('from'), long, note('to'))
-        for name, tests in (('all', [('One', 'all', 5), ('Two', 'all', 5), ('Three', 'all', 5), ('Four', 'all', 5)]), ('pay', [('Pay', 'pay', 4)])):
+        write = lambda way, name: '    Evaluate    open($LOG, "a").write("%s %s " + str(time.time()) + chr(10))    modules=time\n' % (way, name)
+        one = lambda name, case, long: '%s\n    [Tags]    case:shop/sell/%s\n%s    Sleep    %d\n%s' % (name, case, write('from', name), long, write('to', name))
+        files = {'a_apart': (False, [('One', 'all', 5), ('Two', 'all', 5)]), 'b_shared': (True, [('Three', 'all', 5), ('Four', 'all', 5)]), 'c_last': (False, [('Five', 'all', 3)]),
+                 'late': (True, [('Six', 'all', 2)]), 'pay': (False, [('Pay', 'pay', 5)])}
+        for name, (setup, tests) in files.items():
             with open(os.path.join(shop, 'tests', name + '.robot'), 'w') as f:
-                f.write('*** Test Cases ***\n' + ''.join(one(*t) for t in tests))
+                f.write('*** Settings ***\nSuite Setup    Set Up\n' * setup + '*** Test Cases ***\n' + ''.join(one(*t) for t in tests))
+                f.write(('*** Keywords ***\nSet Up\n' + write('from', 'setup-' + name) + '    Sleep    1\n' + write('to', 'setup-' + name)) * setup)
         git('init', '-q', '-b', 'main', '.'), git('add', '.'), git('commit', '-qm', 'one')
         full, short = Session(shop, database, 'joes-mac'), Session(shop, database, 'joes-mac')
         full.call('save_app', id='shop', name='Shop', tests={'folder': 'tests'})
         full.call('save_scenario', app='shop', id='sell', name='Sell', cases=[{'id': c, 'name': c} for c in ('all', 'pay')])
         full.call('save_ticket', id='paying', name='People can pay', app='shop', criteria=['They pay'], cases=['shop/sell/pay'], branch='main')
+        path = lambda name: os.path.join(shop, 'tests', name + '.robot')
+
+        def noted():
+            with open(log) as f:
+                return [(way, name, float(at)) for way, name, at in (l.split() for l in f)]
+
+        def until(way, name, times=1):
+            end = time.time() + 90
+            while not os.path.exists(log) or sum((w, n) == (way, name) for w, n, _ in noted()) < times:
+                assert time.time() < end, '%s %s never came' % (way, name)
+                time.sleep(0.2)
+
+        def asks():
+            """The ticket's agent asks until it has its turn. Gives how long that took."""
+            asked, said = time.time(), ''
+            while 'It is your turn' not in said:
+                assert time.time() - asked < 60, said
+                said = short.call('start_run', app='shop', agent='The short one', ticket='paying')
+                assert 'It is your turn' in said or 'lets a ticket\'s run in between two of its tests' in said, said
+                time.sleep(1)
+            return time.time() - asked
+
+        def pays():
+            command, env, mine = short.turn('The short one', ticket='paying')
+            return subprocess.Popen(command + ['--variable', 'LOG:' + log, path('pay')], cwd=shop, env=env, stdout=subprocess.PIPE, text=True), mine
+
+        def hands_in(run, mine):
+            text = run.communicate(timeout=60)[0]
+            handed = short.call('add_evidence', output=os.path.join(mine, 'output.xml'))
+            assert '1 passed, 0 failed' in handed, text + handed
+            short.call('end_run')
+
         command, env, out = full.turn('The full one')
-        run = subprocess.Popen(command + ['--variable', 'LOG:' + log, os.path.join(shop, 'tests', 'all.robot')], cwd=shop, env=env, stdout=subprocess.PIPE, text=True)
-        until = time.time() + 60
-        while not os.path.exists(log):
-            assert time.time() < until, 'the full run never began'
-            time.sleep(0.2)
-        asked, said = time.time(), ''
-        while 'It is your turn' not in said:
-            assert time.time() - asked < 45, said
-            said = short.call('start_run', app='shop', agent='The short one', ticket='paying')
-            assert 'It is your turn' in said or 'lets a ticket\'s run in once the test it is at is over' in said, said
-            time.sleep(1)
-        waited = time.time() - asked
+        begins = lambda *more: subprocess.Popen(command + ['--variable', 'LOG:' + log, *more], cwd=shop, env=env, stdout=subprocess.PIPE, text=True)
+        run = begins(path('a_apart'), path('b_shared'), path('c_last'))
+        until('from', 'One')
+        waited = asks()
         status = subprocess.run(['garden', 'status'], env=short.env, cwd=shop, capture_output=True, text=True).stdout
-        command, env, mine = short.turn('The short one', ticket='paying')
-        r = subprocess.run(command + ['--variable', 'LOG:' + log, os.path.join(shop, 'tests', 'pay.robot')], cwd=shop, env=env, capture_output=True, text=True, timeout=60)
-        handed = short.call('add_evidence', output=os.path.join(mine, 'output.xml'))
-        assert '1 passed, 0 failed' in handed, r.stdout + handed
-        assert run.poll() is None, 'the full run was over before the ticket was tested'
-        short.call('end_run')
-        run.communicate(timeout=90)
+        paying = pays()
+        until('from', 'Pay')
+        late = begins('--outputdir', os.path.join(folder, 'late'), path('late'))
+        hands_in(*paying)
+        until('from', 'Three')
+        again = asks()
+        hands_in(*pays())
+        run.communicate(timeout=90), late.communicate(timeout=90)
         whole = full.call('add_evidence', output=os.path.join(out, 'output.xml'))
         full.call('end_run')
         full.end(), short.end()
-        with open(log) as f:
-            when = [l.split() for l in f]
-        logger.info('asked at %f, waited %.1f s\n%s\n%s\n%s\n%s' % (asked, waited, when, status, handed, whole))
-        # Every test once, and never two at a time.
-        assert sorted(n for w, n, _ in when if w == 'from') == ['Four', 'One', 'Pay', 'Three', 'Two'], when
-        assert [w for w, _, _ in when] == ['from', 'to'] * 5, when
-        assert [n for w, n, _ in when if w == 'from'][-1] == 'Four' and '4 passed, 0 failed' in whole, (when, whole)
-        assert 'stands still between two tests' in status and re.search(r"stood still \d+ .*for tickets' runs", whole), status + whole
-        return 'asked while the first of four tests ran, and had its turn %d s later\n\n%s\n\n%s' % (waited, re.split(r"\nAn agent's session", status[status.index('Queues:'):])[0].strip(), whole)
+        when = noted()
+        logger.info('waited %.1f s, then %.1f s\n%s\n%s\n%s' % (waited, again, when, status, whole))
+        # Every test once, and nothing of the full run, not even a setup, while the ticket is tested.
+        assert sorted(n for w, n, _ in when if w == 'from') == sorted(['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Pay', 'Pay', 'setup-b_shared', 'setup-late']), when
+        inside = False
+        for way, name, _ in when:
+            assert name == 'Pay' or not inside, when
+            inside = way == 'from' if name == 'Pay' else inside
+        order = [n for w, n, _ in when if w == 'from' and n not in ('Six', 'setup-late')]
+        assert order == ['One', 'Pay', 'Two', 'setup-b_shared', 'Three', 'Four', 'Pay', 'Five'], order
+        assert '5 passed, 0 failed' in whole and 'stands still between two tests' in status and re.search(r"stood still \d+ .*for tickets' runs", whole), status + whole
+        return 'asked during the first of five tests, and had its turn %d s later\n\n%s\n\nin this order: %s\n\n%s' % (waited, re.split(r"\nAn agent's session", status[status.index('Queues:'):])[0].strip(), ', '.join(order), whole)
 
     @keyword
     def every_part_is_as_long_as_it_was(self, said):

@@ -605,8 +605,10 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
     pass_on(mut book, machine, a.id, mut left) catch { e => fail sorry(e) }
     drop_left(argv, mut book, left)?
     let dropped: Vec<garden.core.File> = []
+    let was_full: Option<bool> = .None
     let t = match mine(mut book, machine, a.id) catch { e => fail sorry(e) } {
-        .Some(t) => { let u = t.clone(); u.branch = branch.clone(); u.commit = commit.clone(); if x.ticket != "" { u.ticket = x.ticket.clone() }; u.release = x.release.clone(); if x.release != "" { u.ticket = "" }; if x.agent != "" { u.agent = x.agent.clone() }
+        .Some(t) => { let u = t.clone(); u.branch = branch.clone(); u.commit = commit.clone(); // What it runs now is what was asked for now: without a ticket, everything.
+            u.ticket = if x.release != "" { "" } else { x.ticket.clone() }; u.release = x.release.clone(); was_full = .Some(t.is_full()); if x.agent != "" { u.agent = x.agent.clone() }
             // What ran at another commit says nothing of this one.
             if t.commit != commit {
                 u.live = t.live.going_on()
@@ -621,6 +623,12 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
     let all = book.turns() catch { e => fail sorry(e) }
     t.heard = now()
     t.beat = t.heard.clone()
+    // A full run and the ticket's that it let in both have begun. If one becomes the other kind, neither would make room, so it queues again.
+    if was_full is .Some(w) { if t.started != "" && w != t.is_full() && t.beside(all) {
+        if t.reporting(t.heard) { fail garden.core.Invalid { at: "ticket", why: "your run of ${if w { "everything" } else { "a ticket" }} still goes on, beside another turn. Let it end, hand it in, and ask again" } }
+        t.started = ""
+        t.asked = t.heard.clone()
+    } }
     let ahead = t.behind(all, t.heard)
     if t.started == "" && ahead.is_empty() { t.started = now() }
     book.put_turn(t) catch { e => fail sorry(e) }
@@ -631,8 +639,8 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
         for w in ahead { out.push("  ${w.app} ${w.branch} ${short(w.commit)} by ${w.agent}, ${if w.started == "" { "waiting since ${w.asked}" } else { "running since ${w.started}" }}\n") }
         let full = t.ticket != ""
         for w in ahead { if !w.is_full() || w.started == "" || !w.reporting(t.heard) || w.live.runs.is_empty() { full = false } }
-        if full { out.push("That is a full run, which lets a ticket's run in once the test it is at is over. Call start_run again every half minute until it is your turn."); return out }
-        out.push("Call start_run again every few minutes until it is your turn: that keeps your place, and takes the turn over if it goes unused. Watching `garden status` does neither.")
+        if full { out.push("That is a full run, which lets a ticket's run in between two of its tests, or after the file it is at if that has a setup. Call start_run again every half minute, with the same ticket, until it is your turn."); return out }
+        out.push("Call start_run again every few minutes until it is your turn: that keeps your place, and takes the turn over if it goes unused. Watching `garden status` does neither.${if t.ticket == "" { "" } else { " Name the ticket each time." }}")
         return out
     }
     let at = now()
@@ -1001,7 +1009,7 @@ fn add_evidence(argv: Vec<str>, had: Vec<Given>, x: Hand, me: Begun) -> str need
     prune(mut book, argv, me.replaced()) catch { e => fail sorry(e) }
     let out = "Recorded ${good + bad} tests of ${a.name} at ${short(commit)} on $machine: $good passed, $bad failed; $pictures screenshots, $videos videos."
     if !doubts.is_empty() { out.push(" THEY TURN NO GATE GREEN: ${garden.core.joined(doubts, "; ")}. They are kept. Commit what you changed, call start_run for that commit and run the command it gives.") }
-    if rec.spent is .Some(s) { out.push(" It took ${s.text()}.") }
+    if rec.spent is .Some(s) { out.push(" It took ${s.among(book.recordings() catch { e => fail sorry(e) }).text()}.") }
     if videos < good + bad { out.push(" A test without a video says why on its page.") }
     if trouble != "" { out.push(" Pictures aren't at the server yet: $trouble.") }
     if count_ > 0 { out.push("\n$count_ measured:$said_") }

@@ -32,7 +32,8 @@ On an iPhone, a ticket's page says last where the minutes of its last run went
     iPhone Scrolls    ${WORK}/garden.db    track/quick    minutes-iphone    ${{['Last run took', 'of setup', 'of tests']}}    2000 scroll 9000
 
 A ticket's run is let in between two tests of a full run, which then goes on with the next
-    [Documentation]    Each test notes when it began and ended: every one ran once, and never two at a time.
+    [Documentation]    Each test notes when it began and ended: every one ran once, and none beside the ticket's. A file with a setup is
+    ...                finished first, and one that starts meanwhile waits before its setup.
     [Tags]    case:garden/guided/let-in    AC-5
     ${seen}=    A Ticket Is Tested While A Full Run Goes On    ${ROOT}/target/let-in
     Picture Of    ${TEST NAME}    minutes-let-in    What both agents read    ${seen}

@@ -227,6 +227,8 @@ class garden_listener:
         self.lost = False
         # Whether a ticket's run waits for this full one, or goes on beside it; and how long this one stood still for such.
         self.asked = False
+        # Of each folder and file that it is in: whether it has a setup.
+        self.ready = []
         self.apart = 0.0
         self.unheard = 0
         self.saying = threading.Lock()
@@ -610,7 +612,7 @@ class garden_listener:
             return code in (0, 3, 4)
 
     def let_in(self):
-        """A ticket's run doesn't wait for a full one: that stands still between two tests, and goes on when the other is over."""
+        """A ticket's run doesn't wait for a full one to end: that stands still in between, and goes on when the other is over."""
         since, me = time.time(), self.live['runs'][0]
         while self.asked and not self.lost and self.unheard < 20:
             me['aside'] = True
@@ -664,6 +666,22 @@ class garden_listener:
             self.seen = {'run': '%d-%d' % (os.getpid(), time.time() * 1000), 'turn': os.environ.get('GARDEN_TURN', ''), 'branch': '', 'commits': [], 'changed': [], 'blind': False}
             self.look(first=True)
             self.begin_telling(data)
+            # One that starts while a ticket's run has its turn waits before it sets anything up.
+            self.stand_aside()
+            if self.lost and self.live is not None:
+                self.nothing(data)
+        self.ready.append(bool(data.has_setup))
+
+    def end_suite(self, data, result):
+        if self.ready:
+            self.ready.pop()
+        self.stand_aside()
+
+    def stand_aside(self):
+        """Only where nothing is set up: what a file's setup installed or started for all of its tests could be another version
+        once the other run is over. So a file with a setup is finished first, and others stop between any two tests."""
+        if self.asked and self.live is not None and not self.lost and not any(self.ready) and len(self.tests) < len(self.live['tests']):
+            self.let_in()
 
     def start_for(self, data, result):
         self.reach(data)
@@ -730,8 +748,7 @@ class garden_listener:
         self.tests.append(self.now)
         self.now = None
         self.save()
-        if self.asked and self.live is not None and not self.lost and len(self.tests) < len(self.live['tests']):
-            self.let_in()
+        self.stand_aside()
 
     def close(self):
         if self.video is not None or self.watcher is not None:
