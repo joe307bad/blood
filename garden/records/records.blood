@@ -93,6 +93,13 @@ fn Book.text_of(mut b: Book, sql: str, row: Vec<bsqlite.OwnedVal>) -> str needs 
     if r.len() > 0 { if r.cell(0, 0) is .Some(.Text(t)) { return std.text.from_utf8_lossy(t) } }
     ""
 }
+/// Says in a few words what the tables hold that gates are worked out from. It is another text after every change: a row
+/// that is written gets another number, another time or another length.
+pub fn Book.gates_from(mut b: Book) -> str needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: str = ""
+    for t in ["apps", "tickets", "tests", "recordings", "machines"] { out = "$out${b.text_of("SELECT count(*) || ' ' || coalesce(max(rowid), 0) || ' ' || coalesce(sum(rowid), 0) || ' ' || coalesce(max(at), '') || ' ' || coalesce(sum(unixepoch(at)), 0) || ' ' || coalesce(sum(length(${COLUMN[index(t)]})), 0) FROM $t", [])?}\n" }
+    out
+}
 /// Every row of a table, as text, in the order asked for.
 fn Book.texts(mut b: Book, table: str, order: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let from = std.sys.Clock.now()

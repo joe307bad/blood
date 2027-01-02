@@ -882,6 +882,18 @@ pub fn Model.judge(mut m: Model) {
     m.backs = backs
 }
 
+/// What `judge` worked out, to be kept beside the database, and `of`: what the database held then.
+@derive(Eq, Show, std.Json)
+pub struct Judged { pub of: str, stands: Vec<Vec<garden.core.Standing>>, backs: Vec<Vec<garden.core.Backing>> }
+pub fn Model.judged(m: Model, of: str) -> Judged { Judged { of: of.clone(), stands: if m.stands is .Some(all) { all.clone() } else { [] }, backs: m.backs.clone() } }
+/// Takes over what was worked out before, if it is about the same. Answers whether it was.
+pub fn Model.knows(mut m: Model, x: Judged, of: str) -> bool {
+    if of == "" || x.of != of || x.stands.len() != m.board.tickets.len() || x.backs.len() != x.stands.len() { return false }
+    m.stands = .Some(x.stands.clone())
+    m.backs = x.backs.clone()
+    true
+}
+
 /// Gates as steps, in the order they are asked.
 fn gates(all: Vec<garden.core.Standing>) -> plasma.View {
     let items: Vec<plasma.Step> = []
@@ -1016,7 +1028,10 @@ fn recorded(m: Model, name: str, video: Option<garden.core.File>, no_video: str,
 
 /// Every ticket in one list: a column for each gate any of them has, with a dot for how the ticket
 /// stands, then when it was added and when it turned all green.
-fn track_page(m: Model, mut s: plasma.Screen) {
+fn track_page(read: Model, mut s: plasma.Screen) {
+    // Each ticket is asked about several times below.
+    let m = read.clone()
+    if m.stands is .None { m.judge() }
     if m.board.tickets.is_empty() {
         s.body.push(plasma.text("No tickets yet", .Title2))
         s.body.push(plasma.note("A ticket is a plan with acceptance criteria, its use cases, and the gates it must pass. An agent adds one with `save_ticket`."))
