@@ -25,15 +25,24 @@ pub struct Turn {
     pub build: bool = false
 }
 
-/// What a person set for the machine `room`, or for the application, if `of` is "app". In a row of its own beside the
-/// recordings, so a Garden from before this leaves it as it is.
+/// What a person set for the machine `room`, or for the application, if `of` is "app". An application's is in a row of its
+/// own beside the recordings, so a Garden from before this leaves it as it is. A machine's stays on the machine.
 @derive(Eq, Show, std.Json)
 pub struct Room { pub room: str, pub of: str = "machine", pub at_once: u64 = 1, pub alone: bool = false, pub at: str = "" }
 pub fn Room.id(r: Room) -> str { "room-${r.of}-${r.room}" }
 /// How many turns may run at once on a machine: one, unless a person set more.
 pub fn at_once(all: Vec<Room>, machine: str) -> u64 { for r in all { if r.of == "machine" && r.room == machine { return std.num.max(1, r.at_once) } }; 1 }
-/// Whether an application's tests always need the machine to themselves, by any id it had.
-pub fn needs_alone(all: Vec<Room>, a: App) -> bool { for r in all { if r.of == "app" && r.alone && (r.room == a.id || among(a.was, r.room)) { return true } }; false }
+/// Whether an application's tests always need the machine to themselves. What was said of its id counts, or else the last
+/// that was said of one that it had: an older Garden renames it without that.
+pub fn needs_alone(all: Vec<Room>, a: App) -> bool {
+    let (at, said): (str, bool) = ("", false)
+    for r in all {
+        if r.of != "app" { continue }
+        if r.room == a.id { return r.alone }
+        if among(a.was, r.room) && r.at >= at { at = r.at.clone(); said = r.alone }
+    }
+    said
+}
 
 /// One test of a run: its steps as its file has them, and which one it is at, or stopped at.
 /// `state` is empty until it starts, then "running", "passed", "failed" or "skipped".
@@ -140,6 +149,31 @@ pub fn Turn.waited_for(t: Turn, all: Vec<Turn>, room: u64, now: str) -> Vec<Turn
     out
 }
 
+/// The turns that end because `t` asks: held, not used, and in the way of the first in line whom that lets start. No more
+/// than it takes, those used last are kept, and none if it still couldn't start.
+pub fn Turn.to_pass(t: Turn, all: Vec<Turn>, room: u64, now: str) -> Vec<Turn> {
+    let line: Vec<Turn> = []
+    for x in queue_of(t.machine, all) { if x.id != t.id && x.started == "" && !x.gave_up(now) && (t.started != "" || x.asked < t.asked || x.asked == t.asked && x.id < t.id) { line.push(x.clone()) } }
+    line.push(t.clone())
+    let there = all.clone()
+    for w in line {
+        if w.behind(there, room, now).is_empty() { for i in 0..there.len() { if there[i].id == w.id { there[i].started = now.clone(); there[i].heard = now.clone() } }; continue }
+        let idle: Vec<Turn> = []
+        for x in there { if x.machine == t.machine && x.id != t.id && !(x.pid == t.pid && x.agent == t.agent) && x.unused(now) { idle.push(x.clone()) } }
+        if idle.is_empty() || !w.behind(without(there, idle), room, now).is_empty() { continue }
+        idle.sort_by(|a: Turn, b: Turn| -> std.Ordering { (a.quiet(now) ?? 0).cmp(b.quiet(now) ?? 0) })
+        let gone = idle.clone()
+        for y in idle { let fewer = without(gone, [y.clone()]); if w.behind(without(there, fewer), room, now).is_empty() { gone = fewer } }
+        return gone
+    }
+    []
+}
+fn without(all: Vec<Turn>, some: Vec<Turn>) -> Vec<Turn> {
+    let out: Vec<Turn> = []
+    for x in all { if !some.any(|y: Turn| -> bool { y.id == x.id }) { out.push(x.clone()) } }
+    out
+}
+
 /// Turns that run beside this one though there is no room for them: a Garden from before this lets every application start.
 pub fn Turn.crowded(t: Turn, all: Vec<Turn>, room: u64) -> Vec<Turn> {
     let out: Vec<Turn> = []
@@ -198,6 +232,39 @@ test "a machine has one turn at a time until a person says otherwise, and an app
     let all: Vec<Room> = [Room { room: "mac", at_once: 3 }, Room { room: "shop", of: "app", alone: true }, Room { room: "odd", at_once: 0 }]
     assert at_once(all, "mac") == 3 && at_once(all, "other") == 1 && at_once(all, "odd") == 1
     assert needs_alone(all, App { id: "shop" }) && needs_alone(all, App { id: "store", was: ["shop"] }) && !needs_alone(all, App { id: "mac" })
+    // What is said of its new id counts.
+    all.push(Room { room: "store", of: "app" })
+    assert !needs_alone(all, App { id: "store", was: ["shop"] })
+}
+
+test "no more turns end for somebody who asks than it takes, and none for nothing" {
+    let (old, now): (str, str) = ("2026-12-29T11:00:00Z", "2026-12-29T12:00:00Z")
+    let all: Vec<Turn> = [turn("a", "shop", "1", "1"), turn("b", "mail", "2", "2")]
+    for i in 0..2 { all[i].pid = i + 1; all[i].heard = if i == 0 { now.clone() } else { old.clone() } }
+    let t = turn("c", "shop", "3", "")
+    t.pid = 9
+    // `shop` is tested, so ending `mail` would help nobody.
+    assert t.to_pass(all, 2, now).is_empty()
+    t.app = "blog"
+    assert t.to_pass(all, 2, now).len() == 1 && t.to_pass(all, 2, now)[0].id == "b"
+    // Both unused, and one place is enough: the one that was used last stays.
+    all[0].heard = "2026-12-29T11:30:00Z"
+    assert t.to_pass(all, 2, now).len() == 1 && t.to_pass(all, 2, now)[0].id == "b"
+    t.alone = true
+    assert t.to_pass(all, 2, now).len() == 2
+    // One agent's own turn is its own to end, and another agent of its session gets it like anybody.
+    t.alone = false
+    t.pid = 2
+    t.agent = "Ben"
+    all[1].agent = "Ada"
+    assert t.to_pass(all, 1, now).len() == 2
+    t.agent = "Ada"
+    assert t.to_pass(all, 1, now).is_empty()
+    // Who waits before this one is let in first.
+    all = [turn("a", "shop", "1", "1"), turn("b", "mail", "2", "")]
+    all[0].heard = old.clone()
+    all[1].heard = now.clone()
+    assert t.to_pass(all, 1, now).len() == 1
 }
 
 test "a turn that nobody uses may be passed on, and one with a run in it never" {

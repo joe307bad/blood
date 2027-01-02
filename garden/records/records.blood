@@ -204,6 +204,7 @@ pub fn Book.keep(mut b: Book, before: garden.core.Board, after: garden.core.Boar
     for t in after.tickets { b.put("tickets", t.id, std.json.encode(t))? }
     for a in after.attachments { b.put("tickets", a.id(), std.json.encode(a))? }
     b.keep_marks(before, after)?
+    b.keep_rooms(before, after)?
     b.rename_releases(after)?
     for a in before.attachments { let still = false; for x in after.attachments { if x.id() == a.id() { still = true } }; if !still { b.gone("tickets", a.id())? } }
     for a in before.apps { let still = false; for x in after.apps { if x.id == a.id { still = true } }; if !still { b.gone("apps", a.id)? } }
@@ -300,9 +301,32 @@ pub fn Book.deleted(mut b: Book) -> Vec<Deleted> needs { std.sys.Fs, std.sys.Clo
 pub fn Book.rooms(mut b: Book) -> Vec<garden.core.Room> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let out: Vec<garden.core.Room> = []
     for t in b.begun("room-")? { try { out.push(std.json.decode<garden.core.Room>(t)?) } catch { std.json.Bad { .. } => {} } }
+    if b.text_of("SELECT name FROM sqlite_master WHERE name = 'limits'", [])? == "" { return out }
+    let from = std.sys.Clock.now()
+    let rows = loop { break b.db.query("SELECT room FROM limits") catch { e => { wait(from, from_db(e))?; continue } } }
+    for i in 0..rows.len() { if rows.cell(i, 0) is .Some(.Text(x)) { try { out.push(std.json.decode<garden.core.Room>(std.text.from_utf8_lossy(x))?) } catch { std.json.Bad { .. } => {} } } }
     out
 }
-pub fn Book.keep_room(mut b: Book, r: garden.core.Room) needs { std.sys.Fs, std.sys.Clock } fails { Error } { let now_ = r.clone(); now_.at = now(); b.put("recordings", r.id(), std.json.encode(now_))? }
+pub fn Book.keep_room(mut b: Book, r: garden.core.Room) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let x = r.clone()
+    x.at = now()
+    if r.of == "app" { b.put("recordings", r.id(), std.json.encode(x))?; return }
+    // How strong a machine is has nothing to do with its team: this stays here, also when it goes to another team. The table
+    // is made once somebody says so, as most never do.
+    let _ = b.change("CREATE TABLE IF NOT EXISTS limits (machine TEXT PRIMARY KEY, room TEXT NOT NULL)", [], "", "", false)?
+    let _ = b.change("INSERT OR REPLACE INTO limits VALUES (?, ?)", [bsqlite.OwnedVal.text(r.room), bsqlite.OwnedVal.text(std.json.encode(x))], "", "", false)?
+}
+/// What was set for an application goes along to its new id, and goes with it.
+fn Book.keep_rooms(mut b: Book, before: garden.core.Board, after: garden.core.Board) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    for a in before.apps {
+        if after.apps.any(|x: garden.core.App| -> bool { x.id == a.id }) { continue }
+        for r in b.rooms()? {
+            if r.of != "app" || r.room != a.id { continue }
+            for x in after.apps { if garden.core.among(x.was, a.id) { let n = r.clone(); n.room = x.id.clone(); b.keep_room(n)? } }
+            b.gone("recordings", r.id())?
+        }
+    }
+}
 
 /// Every machine's queue.
 pub fn Book.turns(mut b: Book) -> Vec<garden.core.Turn> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
@@ -403,4 +427,24 @@ test "an old catalogue is carried over, tickets and all" {
     assert g.apps[0].scenarios[0].cases[0].name == "K"
     assert g.tickets[0].app == "plasma" && g.tickets[0].plan.criteria[1].id == "AC-2"
     g.check()?
+}
+
+test "what was set for a machine stays when it leaves its team, and an application's goes where the application goes" {
+    provide { std.sys.Host } {
+        let path = "/tmp/garden-rooms-${std.sys.Clock.wall().ns}.db"
+        defer { for f in [path.clone(), "$path-journal", "$path-wal"] { std.sys.Fs.remove(f) ?? () } }
+        let b = Book.open(path)?
+        defer b.close()
+        assert b.rooms()?.is_empty()
+        let g = garden.core.Board {}.save_app(garden.core.AppChange { id: "shop", name: .Some("Shop") })?
+        b.keep(garden.core.Board {}, g)?
+        b.keep_room(garden.core.Room { room: "mac", at_once: 3 })?
+        b.keep_room(garden.core.Room { room: "shop", of: "app", alone: true })?
+        let moved = g.rename(garden.core.Path.parse("shop")?, "", "store")?
+        b.keep(g, moved)?
+        let all = b.rooms()?
+        assert all.len() == 2 && garden.core.needs_alone(all, moved.apps[0]) && !garden.core.needs_alone(all, garden.core.App { id: "shop" })
+        b.leave(true)?
+        assert garden.core.at_once(b.rooms()?, "mac") == 3 && b.rooms()?.len() == 1
+    }
 }

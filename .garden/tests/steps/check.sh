@@ -585,7 +585,10 @@ T
     has "$(ask 5 'start_run {"app":"blog","agent":"third"}')" "It is your turn"
     full=$(ask 6 'start_run {"app":"mail","agent":"fourth"}'); has "$full" "Not your turn"; has "$full" "by first"; has "$full" "by third"
     told "A person lets this machine have two" "$set_"; told "garden status" "$(garden status | grep -A9 "^Queues")"; told "second asks with the same application as first" "$same"; told "fourth asks with a third application" "$full"
-    ask 5 'end_run {}' >/dev/null; has "$(ask 6 'start_run {"app":"mail","agent":"fourth"}')" "It is your turn"
+    # Nobody loses an unused turn to one whom that doesn't help: `shop` is in use, so `blog` stays.
+    back third heard 610; has "$(ask 4 'start_run {"app":"shop","branch":"two","agent":"second"}')" "Not your turn"; has "$(garden status)" "running: blog"
+    # It goes to the one whom it lets start, and `shop` stays, though it isn't used either.
+    ask 4 'end_run {}' >/dev/null; back first heard 605; has "$(ask 6 'start_run {"app":"mail","agent":"fourth"}')" "It is your turn"; line=$(garden status); has "$line" "running: shop one"; hasnt "$line" "running: blog"
     # Another machine keeps one at a time.
     has "$(GARDEN_MACHINE=other garden machine)" "one turn at a time" ;;
   alone) # Tests that measure time have the machine to themselves, also a strong one.
@@ -604,7 +607,10 @@ T
     agent 'save_app {"id":"blog","alone":false}' >/dev/null
     has "$(ask 3 'start_run {"app":"shop","agent":"first"}')" "It is your turn"; has "$(ask 4 'start_run {"app":"blog","agent":"second"}')" "It is your turn"
     now=$(ask 3 'start_run {"app":"shop","agent":"first","alone":true}'); has "$now" "Not your turn"; has "$now" "by second"; ask 4 'end_run {}' >/dev/null
-    has "$(ask 3 'start_run {"app":"shop","agent":"first","alone":true}')" "It is your turn"; told "first had a turn beside second, and now wants to measure" "$now" ;;
+    has "$(ask 3 'start_run {"app":"shop","agent":"first","alone":true}')" "It is your turn"; told "first had a turn beside second, and now wants to measure" "$now"
+    # What was refused changes nothing, and what is said of a new id counts.
+    ask 3 'end_run {}' >/dev/null; has "$(agent 'save_app {"id":"blog","alone":true,"tests":{"folder":"../x"}}')" "inside the repository"; agent 'save_app {"id":"blog","alone":true}' 'rename {"path":"blog","id":"news"}' 'save_app {"id":"news","alone":false}' >/dev/null
+    has "$(ask 3 'start_run {"app":"shop","agent":"first"}')" "It is your turn"; has "$(ask 4 'start_run {"app":"news","agent":"second"}')" "It is your turn" ;;
   passes) # An unused turn of another application passes on too, and its holder hears it before it runs anything.
     command -v robot >/dev/null || { echo "passes: skipped, it needs Robot Framework"; exit 0; }
     printf '*** Settings ***\nLibrary    OperatingSystem\n*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay\n    Create File    %s/ran\n' "$work" > tests/shop.robot; git commit -qam two
@@ -625,6 +631,8 @@ T
     cmd=$(echo "$run" | sed "s#COMMAND#sh -c 'echo building; sleep 3; echo \$GARDEN_DB --db x; exit 7'#"); set +e; sh -c "$cmd" > built.log 2>&1 & b=$!; set -e; n=0; until grep -q building built.log; do n=$((n+1)); [ $n -lt 100 ] || fail "the build doesn't start: $(cat built.log)"; sleep 0.1; done
     line=$(garden status | grep -A9 "^Queues"); has "$line" "a build"; has "$line" "building"; has "$(ask 4 'start_run {"app":"blog","agent":"second"}')" "Not your turn"
     set +e; wait $b; code=$?; set -e; [ $code = 7 ] || fail "the build ended with $code: $(cat built.log)"; has "$(cat built.log)" "--db x"
+    # Several commands are one text, for a shell.
+    sh -c "$(echo "$run" | sed "s#COMMAND#'AS=it make --version >/dev/null; echo one > both; echo two >> both'#")"; [ "$(tr '\n' ' ' < both)" = "one two " ] || fail "not both commands ran"
     # It can go on to its tests in the same turn, and a turn that is gone builds nothing.
     has "$(ask 3 'start_run {"app":"shop","agent":"first"}')" "robot --listener"; ask 3 'end_run {}' >/dev/null; has "$(ask 4 'start_run {"app":"blog","agent":"second"}')" "It is your turn"
     set +e; gone=$(sh -c "$(echo "$run" | sed "s#COMMAND#touch built#")" 2>&1); code=$?; set -e; [ $code = 3 ] && [ ! -e built ] || fail "it built without a turn ($code): $gone"

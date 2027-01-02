@@ -387,8 +387,9 @@ fn change(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.s
     let book = open(argv)?
     defer book.close()
     let g = book.board() catch { e => fail sorry(e) }
+    let alone: Option<(str, bool)> = .None
     let (said, now): (str, garden.core.Board) = match call.name {
-        "save_app" => { let x = call.decode<garden.core.AppChange>()?; if x.alone is .Some(y) { book.keep_room(garden.core.Room { room: x.id.clone(), of: "app", alone: y }) catch { e => fail sorry(e) } }; ("Saved ${x.id}.", g.save_app(x)?) }
+        "save_app" => { let x = call.decode<garden.core.AppChange>()?; if x.alone is .Some(y) { alone = .Some((x.id.clone(), y)) }; ("Saved ${x.id}.", g.save_app(x)?) }
         "save_scenario" => { let x = call.decode<garden.core.ScenarioChange>()?; g.unsourced(x.app)?; ("Saved ${x.app}/${x.id} with ${x.cases.len()} use cases.", g.save_scenario(x, now())?) }
         "save_ticket" => {
             let x = call.decode<SaveTicket>()?
@@ -420,6 +421,7 @@ fn change(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.s
         _ => { let x = call.decode<Drop>()?; one_of(x.path, x.ticket)?; sourced_part(g, x.path)?; ("Removed ${x.path}${x.ticket}.", if x.ticket != "" { g.remove_ticket(x.ticket)? } else { g.remove(garden.core.Path.parse(x.path)?)? }) }
     }
     book.keep(g, now) catch { e => fail sorry(e) }
+    if alone is .Some((id, y)) { book.keep_room(garden.core.Room { room: if now.app(id) is .Some(i) { now.apps[i].id.clone() } else { id.clone() }, of: "app", alone: y }) catch { e => fail sorry(e) } }
     said
 }
 /// A new ticket's code.
@@ -491,12 +493,10 @@ fn mine(mut book: garden.records.Book, machine: str, app: str) -> Option<garden.
 /// it is gone from the book: then others needed it, and its agent has to hear that.
 struct Given { turn: garden.core.Turn, folders: Vec<str> = [], told: bool = false }
 
-/// Ends the turns for `app` that another agent holds here and doesn't use: somebody asks for them now.
-/// Turns that `t` waits for and that nobody uses end now, whatever they are for.
+/// Turns that are in the way of whoever is next and that nobody uses end now, whatever they are for.
 fn pass_on(mut book: garden.records.Book, t: garden.core.Turn, room: u64, mut left: Vec<garden.core.File>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { garden.records.Error } {
     let at = now()
-    for x in t.behind(book.turns()?, room, at) {
-        if x.pid == t.pid || !x.unused(at) { continue }
+    for x in t.to_pass(book.turns()?, room, at) {
         for f in x.live.files() { left.push(f.clone()) }
         book.end_turn(x.id)?
     }
@@ -516,6 +516,37 @@ fn passed_on(mut given: Vec<Given>, all: Vec<garden.core.Turn>, app: str) -> str
         for same in [false, true] { for x in all { if x.machine == t.machine && x.started != "" && (!same || x.app == t.app) { who = "${x.agent} has it now${if x.app == t.app { "" } else { ", to ${to_do(x)}" }}${if x.branch == "" { "" } else { ", for ${x.branch}" }}" } } }
         out.push("Your turn to ${to_do(t)} was passed on, because it had no test activity for ${garden.core.span(garden.core.PATIENCE)} and others waited. $who. Don't run its tests until start_run gives you another turn.\n")
     }
+    out
+}
+
+/// What the agent of `t` can do about a turn that it waits for, if it is one of this session's. Several agents can share one.
+fn ours(t: garden.core.Turn, w: garden.core.Turn, now: str) -> str {
+    if w.pid != t.pid { return "" }
+    if w.agent != t.agent { return ", another agent of this session" }
+    if w.reporting(now) { ", which is you, and your run there still goes on" } else { ", which is you: call end_run with `app` ${w.app} first" }
+}
+/// Whether the run that is asked for has tests that measure something, which need the machine to themselves.
+fn will_measure(mut book: garden.records.Book, g: garden.core.Board, a: garden.core.App, x: Start, k: Option<garden.core.Ticket>, r: Option<garden.core.Release>, found: Vec<garden.core.Test>, commit: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    if x.benchmarks == "only" { return true }
+    if r is .Some(seen) {
+        // Those that measure come last, by themselves.
+        let it = seen.clone()
+        it.listed = listed_of(found)
+        let left = it.left(g, stands_now(mut book, g, it, book.releases()?)?)
+        return !left.is_empty() && left.all(|y: garden.core.Test| -> bool { a.only_measures(y) })
+    }
+    if k is .Some(t) {
+        let asked = t.clone()
+        if x.benchmarks == "with" { asked.required = t.cases.clone() }
+        asked.cases = asked.waited_for(a)
+        return garden.core.left_to_run(asked, found, book.known_tests()?, book.recordings()?, commit, a).any(|y: garden.core.Test| -> bool { a.only_measures(y) })
+    }
+    x.benchmarks == "with" && found.any(|y: garden.core.Test| -> bool { a.only_measures(y) })
+}
+/// The tests as a release keeps them: what they are, and nothing of how they went.
+fn listed_of(all: Vec<garden.core.Test>) -> Vec<garden.core.Test> {
+    let out: Vec<garden.core.Test> = []
+    for y in all { out.push(garden.core.Test { id: y.id.clone(), app: y.app.clone(), name: y.name.clone(), file: y.file.clone(), tags: y.tags.clone() }) }
     out
 }
 
@@ -622,7 +653,10 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
         }
         .None => garden.core.Turn { id: fresh_id(), machine: machine.clone(), app: a.id.clone(), branch: branch.clone(), commit: commit.clone(), ticket: x.ticket.clone(), release: x.release.clone(), agent: if x.agent == "" { "an agent" } else { x.agent.clone() }, pid: std.sys.Process.pid().to_u64(), asked: now(), build: x.build }
     }
-    t.alone = !x.build && (x.alone || x.benchmarks == "only" || garden.core.needs_alone(rooms, a))
+    let was_alone = t.alone
+    // Where only one runs at a time it is alone anyway, and nothing has to be worked out.
+    let asks_alone = !x.build && (x.alone || x.benchmarks == "only" || room > 1 && (will_measure(mut book, g, a, x, ticket, release, if p.warning == "" { found.clone() } else { tests_at(a, p.tests, commit) }, commit) catch { e => fail sorry(e) }))
+    t.alone = asks_alone || !x.build && garden.core.needs_alone(rooms, a)
     let left: Vec<garden.core.File> = []
     pass_on(mut book, t, room, mut left) catch { e => fail sorry(e) }
     drop_left(argv, mut book, left)?
@@ -631,9 +665,11 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
     t.beat = t.heard.clone()
     let ahead = t.behind(all, room, t.heard)
     // A turn that now needs the machine to itself waits for those beside it, before all that haven't begun.
-    if t.started != "" && t.alone && !t.crowded(all, room).is_empty() {
-        t.started = ""
-        ahead = t.crowded(all, room)
+    // One that had it to itself keeps it, whatever an older Garden started beside it: it is told of that.
+    if t.started != "" && t.alone && !was_alone && !t.crowded(all, room).is_empty() {
+        if !t.reporting(t.heard) { t.started = ""; ahead = t.crowded(all, room) }
+        else if asks_alone { fail garden.core.Invalid { at: "start_run", why: "these tests need the machine to themselves, and your run in this turn still goes on, beside others. Call it again once that has ended" } }
+        else { t.alone = false }
     }
     if t.started == "" && ahead.is_empty() { t.started = now() }
     book.put_turn(t) catch { e => fail sorry(e) }
@@ -641,7 +677,7 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
     let lost = passed_on(mut given, book.turns() catch { e => fail sorry(e) }, a.id)
     if t.started == "" {
         let out = "${lost}Not your turn on $machine yet. Waiting for:\n"
-        for w in ahead { out.push("  ${w.app} ${w.branch} ${short(w.commit)}${kind_of(w)} by ${w.agent}${if w.pid == t.pid { ", which is you: call end_run with `app` ${w.app} first" } else { "" }}, ${if w.started == "" { "waiting since ${w.asked}" } else { "running since ${w.started}" }}\n") }
+        for w in ahead { out.push("  ${w.app} ${w.branch} ${short(w.commit)}${kind_of(w)} by ${w.agent}${ours(t, w, t.heard)}, ${if w.started == "" { "waiting since ${w.asked}" } else { "running since ${w.started}" }}\n") }
         out.push("Call start_run again every few minutes until it is your turn: that keeps your place, and takes the turn over if it goes unused. Watching `garden status` does neither.")
         return out
     }
@@ -650,7 +686,9 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
     let out = "${std.path.parent(book_path(argv)) ?? "."}/runs/${a.id}-$stamp"
     keep_given(mut given, t, forward(whole(out)))
     if t.build {
-        return "${lost}It is your turn on $machine to build ${a.name} at ${if branch == "" { "" } else { "$branch, " }}${short(commit)}${if room == 1 { ", and nothing else is tested or built meanwhile" } else { "" }}. Put your build command after this, as it is; it says that the turn is used for as long as the build takes:\n\n  cd ${quote(p.project)} && GARDEN_DB=${quote(whole(book_path(argv)))} ${quote(own_path())} build ${t.id} COMMAND\n\nFor tests after it call start_run without `build`: that keeps this turn. Otherwise call end_run as soon as it is built.${if p.warning == "" { "" } else { "\n${p.warning}" }}${waiting_text(t, all, room, t.heard)}"
+        let run = "${quote(own_path())} build ${t.id} COMMAND"
+        let command = if on_windows() { "  cd ${quote(p.project)}; ${if had.path == "" { "" } else { "$$env:PATH = ${quote("${had.path};")} + $$env:PATH; " }}$$env:GARDEN_DB = ${quote(whole(book_path(argv)))}; & $run" } else { "  cd ${quote(p.project)} && ${if had.path == "" { "" } else { "PATH=${quote(had.path)}:\"$$PATH\" " }}GARDEN_DB=${quote(whole(book_path(argv)))} $run" }
+        return "${lost}It is your turn on $machine to build ${a.name} at ${if branch == "" { "" } else { "$branch, " }}${short(commit)}${if room == 1 { ", and nothing else is tested or built meanwhile" } else { "" }}. Put your build command in the place of COMMAND: as it is if it is one plain command, or else as one text in quotes, such as 'make tools && make'. This says that the turn is used for as long as the build takes:\n\n$command\n\nFor tests after it call start_run without `build`: that keeps this turn. Otherwise call end_run as soon as it is built.${if p.warning == "" { "" } else { "\n${p.warning}" }}${waiting_text(t, all, room, t.heard)}"
     }
     let tests_dir = p.tests.clone()
     let lines = "${lost}It is your turn on $machine to test ${a.name} at ${if branch == "" { "" } else { "$branch, " }}${short(commit)}. ${found.len()} tests in $tests_dir.\n"
@@ -692,8 +730,7 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
     if release is .Some(seen_) {
         // Its tests are those that its commit has, whatever lies in this checkout.
         let r = seen_.clone()
-        r.listed = []
-        for y in (if p.warning == "" { found.clone() } else { tests_at(a, p.tests, commit) }) { r.listed.push(garden.core.Test { id: y.id.clone(), app: y.app.clone(), name: y.name.clone(), file: y.file.clone(), tags: y.tags.clone() }) }
+        r.listed = listed_of(if p.warning == "" { found.clone() } else { tests_at(a, p.tests, commit) })
         if r.listed.is_empty() { return "${lines}No tests were found at ${short(commit)}, so nothing was noted for release ${r.version}. Call start_run again from a checkout of it." }
         let left = try { book.keep_tested(r.tested())?; r.left(g, stands_now(mut book, g, r, book.releases()?)?) } catch { e => fail sorry(e) }
         if left.is_empty() { return "${lines}Nothing is left to run for release ${r.version} at ${short(commit)}, so there is no command: a run without one would run everything again. Call end_run." }

@@ -257,7 +257,7 @@ pub fn main() -> u8 {
 }
 
 /// How many turns may run at once here. A person says it, for a machine that is strong enough.
-fn machine_room(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Process } {
+fn machine_room(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
     let asked = option(argv, "--at-once", "")
     let n: u64 = if asked == "" { 0 } else { asked.parse_u64() ?? 0 }
     if has(argv, "--at-once") && (n == 0 || n > 64) { return complain("usage: garden machine [--at-once N], with a number from 1 to 64") }
@@ -270,7 +270,6 @@ fn machine_room(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
         if n > 0 { book.keep_room(garden.core.Room { room: name.clone(), at_once: n })? }
         let now_ = garden.core.at_once(book.rooms()?, name)
         std.sys.Stdio.write_out("$name: ${if now_ == 1 { "one turn at a time, whichever the application" } else { "up to $now_ turns at once, each for another application" }}\n") ?? ()
-        if n > 0 { let _ = garden.team.meet(mut book, 3000, 0)? }
         0
     } catch { garden.core.Invalid { at, why } => complain("$at $why"), garden.records.Error { why } => complain(why) }
 }
@@ -278,9 +277,12 @@ fn machine_room(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
 /// Runs a build in its turn. Another process says every half minute that the turn is used, which a build can't do itself,
 /// and ends with this one, however that ends.
 fn build(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Poll } {
-    if argv.len() == 3 && argv[1] == "--beside" {
+    if argv.len() == 4 && argv[1] == "--beside" {
+        let of = argv[3].parse_u64() ?? 0
         loop {
-            if !(heard_of(argv[2]) catch { _ => true }) || ended(30_000_000_000) { return 0 }
+            if !(heard_of(argv[2]) catch { _ => true }) { return 0 }
+            // Windows can't wait for the end of a pipe, so there it looks whether the build is still there.
+            if on_windows() { for _ in 0..30 { std.sys.Clock.sleep(std.time.seconds(1)); if !alive(of) { return 0 } } } else if ended(30_000_000_000) { return 0 }
         }
     }
     if argv.len() < 3 { return complain("usage: garden build TURN COMMAND ...") }
@@ -288,11 +290,13 @@ fn build(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
     if !mine { complain("this turn has ended or was passed on, so nothing was built: call start_run again, and use the command it gives"); return NO_TURN }
     let beside: Option<std.sys.PipeChild> = try {
         let cmd = std.sys.command(std.sys.Process.self_path()?)
-        for a in ["build", "--beside", argv[1].clone()] { cmd.args.push(a.clone()) }
+        for a in ["build", "--beside", argv[1].clone(), "${std.sys.Process.pid()}"] { cmd.args.push(a.clone()) }
         .Some(std.sys.spawn_stdin(cmd)?)
     } catch { _ => .None }
-    let cmd = std.sys.command(argv[2])
-    for i in 3..argv.len() { cmd.args.push(argv[i].clone()) }
+    // One text with more than a name in it is for a shell, as several commands are.
+    let whole_: Vec<str> = if argv.len() == 3 && argv[2].contains(" ") { if on_windows() { ["cmd", "/c", argv[2].clone()] } else { ["sh", "-c", argv[2].clone()] } } else { { let all: Vec<str> = []; for i in 2..argv.len() { all.push(argv[i].clone()) }; all } }
+    let cmd = std.sys.command(whole_[0])
+    for i in 1..whole_.len() { cmd.args.push(whole_[i].clone()) }
     cmd.stdout = .Inherit
     cmd.stderr = .Inherit
     let code: u8 = try { match std.sys.Process.run_status(cmd)?.status { .Code { code } => (code.to_i64() % 256).to_u8(), .Signal { number } => (128 + number.to_i64()).to_u8(), .Unknown => 1 } } catch { e => complain("${argv[2]} didn't start: $e") }
@@ -362,6 +366,7 @@ fn kept_file(argv: Vec<str>, mut book: garden.records.Book, f: garden.core.File,
 fn keep_progress(argv: Vec<str>, mut book: garden.records.Book, turn: str, live: garden.core.Live) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
     let held = lock(argv)?
     defer held.release()
-    for t in book.turns()? { if t.id == turn { let u = t.clone(); u.live = t.live.with(live, now()); book.put_turn(u)?; return true } }
+    // One that waits again, because it asked for the machine to itself, runs nothing meanwhile.
+    for t in book.turns()? { if t.id == turn && t.started != "" { let u = t.clone(); u.live = t.live.with(live, now()); book.put_turn(u)?; return true } }
     false
 }
