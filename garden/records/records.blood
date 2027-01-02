@@ -44,8 +44,24 @@ const LETS_PASS_NS: i64 = 2_000_000_000
 fn turn_at(path: str) -> str { "$path.turn" }
 /// The turn is given back also if this process is killed.
 fn take_turn(path: str) -> std.sys.Fs.Lock needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    std.sys.Fs.lock_path_within(turn_at(path), std.time.Duration { ns: PATIENCE_NS.to_i64() }) catch { e => fail if e.kind == .TimedOut { busy() } else { Error { why: "$e" } } }
+    stand_in_line(turn_at(path), PATIENCE_NS) catch { e => fail if e.kind == .TimedOut { busy() } else { Error { why: "$e" } } }
 }
+/// Waits for a lock. Who has waited longest looks most often, so that hardly anybody is overtaken. `lock_path_within`
+/// looks less and less often: on a busy computer one of ten could be overtaken again and again.
+pub fn stand_in_line(path: str, patience: u64) -> std.sys.Fs.Lock needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let from = std.sys.Clock.now()
+    loop {
+        break std.sys.Fs.lock_path_within(path, std.time.Duration { ns: 0 }) catch { e => {
+            let waited = std.sys.Clock.now() - from
+            if e.kind != .TimedOut || waited > patience { fail e }
+            std.sys.Clock.sleep(std.time.millis(looks_after(waited / 1_000_000)))
+            continue
+        } }
+    }
+}
+/// After how many milliseconds somebody who has waited this many looks again.
+fn looks_after(waited: u64) -> i64 { if waited < 100 { 16 } else if waited < 300 { 8 } else if waited < 700 { 4 } else { 2 } }
+
 fn let_pass(path: str) needs { std.sys.Fs, std.sys.Clock } {
     // Without one, or in a folder that can only be read, there is nobody to wait for.
     let held = std.sys.Fs.lock_path_within(turn_at(path), std.time.Duration { ns: LETS_PASS_NS }, .Shared) catch { _ => return }
@@ -58,11 +74,13 @@ const BUSY: str = "Error.Busy"
 pub const IN_USE: str = "Garden's data on this computer was in use all the time"
 fn busy() -> Error { Error { why: "$IN_USE for ${PATIENCE_NS / 1_000_000_000} seconds" } }
 
-fn wait(from: u64, e: Error) needs { std.sys.Clock } fails { Error } {
+const IN_TURN: u64 = 9
+/// Whoever has the turn holds up all who stand in line, so they look again sooner: `most` is the longest wait in milliseconds.
+fn wait(from: u64, e: Error, most: u64 = 45) needs { std.sys.Clock } fails { Error } {
     if e.why != BUSY { fail e.clone() }
     if std.sys.Clock.now() - from > PATIENCE_NS { fail busy() }
     // Uneven waits, so that two that collided don't collide again.
-    std.sys.Clock.sleep(std.time.millis(5 + (std.sys.Clock.now() / 1000 % 40).to_i64()))
+    std.sys.Clock.sleep(std.time.millis((most / 9 + std.sys.Clock.now() / 1000 % (most - most / 9)).to_i64()))
 }
 
 pub fn Book.open(path: str) -> Book needs { std.sys.Fs, std.sys.Clock } fails { Error } {
@@ -76,7 +94,7 @@ fn open_in_turn(path: str) -> Book needs { std.sys.Fs, std.sys.Clock } fails { E
     let held = take_turn(path)?
     defer held.release()
     let from = std.sys.Clock.now()
-    loop { break open_once(path) catch { e => { wait(from, e)?; continue } } }
+    loop { break open_once(path) catch { e => { wait(from, e, IN_TURN)?; continue } } }
 }
 /// Opens it only to be read, for what shows it. Nothing is set up, so this is quicker, and nobody who is
 /// writing has to finish first. Fails on one that `open` hasn't set up yet.
@@ -91,7 +109,7 @@ pub fn Book.open_to_read(path: str) -> Book needs { std.sys.Fs, std.sys.Clock } 
 fn Book.begin(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let from = std.sys.Clock.now()
     loop {
-        let _ = b.db.exec("BEGIN IMMEDIATE") catch { e => { wait(from, from_db(e))?; continue } }
+        let _ = b.db.exec("BEGIN IMMEDIATE") catch { e => { wait(from, from_db(e), IN_TURN)?; continue } }
         return
     }
 }
@@ -455,6 +473,21 @@ test "an old catalogue is carried over, tickets and all" {
     assert g.apps[0].scenarios[0].cases[0].name == "K"
     assert g.tickets[0].app == "plasma" && g.tickets[0].plan.criteria[1].id == "AC-2"
     g.check()?
+}
+
+test "who waits for a lock gets it once it is free, looks more often the longer it takes, and gives up in the end" {
+    provide { std.sys.Host } {
+        let path = "/tmp/garden-line-${std.sys.Clock.wall().ns}"
+        let held = stand_in_line(path, 0)?
+        let from = std.sys.Clock.now()
+        let second = try { let x = stand_in_line(path, 150_000_000)?; x.release(); true } catch { _ => false }
+        let took = std.sys.Clock.now() - from
+        held.release()
+        assert !second && took >= 150_000_000 && took < 5_000_000_000
+        let after = stand_in_line(path, 0)?
+        after.release()
+        assert looks_after(0) > looks_after(150) && looks_after(150) > looks_after(400) && looks_after(400) > looks_after(5000) && looks_after(5000) > 0
+    }
 }
 
 test "a save goes before the reads that come after it, and an open book that nobody reads from holds nobody up" {

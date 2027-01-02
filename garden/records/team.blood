@@ -150,7 +150,7 @@ fn Book.replace_team(mut b: Book, t: Option<garden.core.Team>, login: Option<Log
     if place != "" { let _ = b.db.exec_params("INSERT INTO place VALUES (1, ?, ?, 0)", [bsqlite.OwnedVal.text(place), bsqlite.OwnedVal.text(std.json.encode(known))]) catch { e => fail from_db(e) } }
     if t is .Some(x) { let _ = b.db.exec_params("DELETE FROM trusted WHERE url <> ?", [bsqlite.OwnedVal.text(x.url)]) catch { e => fail from_db(e) } }
     let from = std.sys.Clock.now()
-    loop { let _ = b.db.exec("COMMIT") catch { e => { wait(from, from_db(e))?; continue } }; break }
+    loop { let _ = b.db.exec("COMMIT") catch { e => { wait(from, from_db(e), IN_TURN)?; continue } }; break }
     done = true
     if forget { b.scrub() }
 }
@@ -210,7 +210,7 @@ fn Book.change(mut b: Book, sql: str, row: Vec<bsqlite.OwnedVal>, table: str, id
     }
     // Somebody reading holds this up; what was changed is still there to commit.
     let from = std.sys.Clock.now()
-    loop { let _ = b.db.exec("COMMIT") catch { e => { wait(from, from_db(e))?; continue } }; break }
+    loop { let _ = b.db.exec("COMMIT") catch { e => { wait(from, from_db(e), IN_TURN)?; continue } }; break }
     done = true
     n.to_u64()
 }

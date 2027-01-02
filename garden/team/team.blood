@@ -329,7 +329,7 @@ fn change_release(mut b: garden.records.Book, g: garden.core.Board, verb: str, a
 /// Marks a use case as a benchmark, changes its range, or what a ticket can't do without. `what` is from `garden.app.Model.marks`.
 fn change_marks(mut b: garden.records.Book, path: str, what: str) -> Done needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
     // As an agent that changes something does, so that neither writes over the other.
-    let held = std.sys.Fs.lock_path_within("$path.lock", std.time.seconds(5)) catch { _ => fail garden.records.Error { why: "an agent is changing something here right now; try again" } }
+    let held = garden.records.stand_in_line("$path.lock", 5_000_000_000) catch { _ => fail garden.records.Error { why: "an agent is changing something here right now; try again" } }
     defer held.release()
     let p = what.split("\n")
     if p.len() < 4 { fail garden.core.Invalid { at: "it", why: "has changed since: look at the page again" } }
