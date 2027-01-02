@@ -71,7 +71,7 @@ fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
             "\"id\":{\"type\":\"string\",\"description\":\"a few words: lower-case letters, digits and hyphens. A new ticket gets a code before it, as in k3f9a-cloud-mcp; the words alone still find it, unless the name or application you give is another one: then give the whole id\"},\"name\":{\"type\":\"string\"},\"app\":{\"type\":\"string\",\"description\":\"whose gates it must pass\"},\"goal\":{\"type\":\"string\"},\"users_see\":{\"type\":\"string\",\"description\":\"what people will see when it is done\"},\"criteria\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"acceptance criteria\"},\"ac\":{\"type\":\"string\",\"description\":\"the acceptance criteria as markdown, instead of criteria\"},\"plan\":{\"type\":\"string\",\"description\":\"how it will be done, as markdown; it replaces the whole plan\"},\"mockups\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"cases\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"use cases it adds or changes, as app/scenario/case\"},\"required\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"those of its use cases that are benchmarks it can't do without: it isn't all green until each has a number in range at its commit. Others are optional\"},\"pr\":{\"type\":\"string\",\"description\":\"the pull request's https address\"},\"branch\":{\"type\":\"string\"},\"gates\":{\"description\":\"gates of its own, besides the application's\",\"type\":\"array\",\"items\":{\"type\":\"object\"}}", "\"id\"")?
         tool("diagnose", "Get this machine ready", "Call this before working on an application. Checks everything its checkout's `.garden/garden.toml` says it needs (`[[need]]`), installs what is missing and can be, and says what only a person can do. Give `fix` false to only look. People see the answer in the app, under Diagnostics.",
             "\"app\":{\"type\":\"string\"},\"fix\":{\"type\":\"boolean\",\"description\":\"install what is missing; true if left out\"}", "\"app\"")?
-        tool("start_run", "Take a turn to test or build", "First gets this machine ready, as `diagnose` does, and says so if it can't. Then asks for this machine's turn to test an application at a version. There is one line for the whole machine, whichever the application: one turn at a time, in the order they were asked for, unless a person lets the machine have more. A heavy build takes its place in the same line with `build`. It answers at once: either it is your turn, with the command to run, or what you wait for. With `ticket` it runs only that ticket's tests, which is all that its pull request and its merge need; a full run is for a `release`. While you wait, call this again every few minutes, which keeps your place. Ask when you are ready to run tests, not before. Keep the turn for a short fix and a rerun. Call `end_run` as soon as you have handed in the results, and before any longer editing; then ask again when you are ready. A turn without test activity for 10 minutes passes to an agent that asks for it, for any application. Two versions of one application never run at once on a machine.",
+        tool("start_run", "Take a turn to test or build", "First gets this machine ready, as `diagnose` does, and says so if it can't. Then asks for this machine's turn to test an application at a version. There is one line for the whole machine, whichever the application: one turn at a time, in the order they were asked for, unless a person lets the machine have more. Tickets and builds go before full runs, and a full run lets them in between two of its tests. A heavy build takes its place in the same line with `build`. It answers at once: either it is your turn, with the command to run, or what you wait for. With `ticket` it runs only that ticket's tests, which is all that its pull request and its merge need; a full run is for a `release`. While you wait, call this again every few minutes, which keeps your place. Ask when you are ready to run tests, not before. Keep the turn for a short fix and a rerun. Call `end_run` as soon as you have handed in the results, and before any longer editing; then ask again when you are ready. A turn without test activity for 10 minutes passes to an agent that asks for it, for any application. Two versions of one application never run at once on a machine.",
             "\"app\":{\"type\":\"string\"},$TICKET,\"branch\":{\"type\":\"string\",\"description\":\"the version being tested; the ticket's branch, or this checkout's, if left out\"},\"commit\":{\"type\":\"string\",\"description\":\"best left out: the newest of the ticket's branch, or this checkout's\"},\"agent\":{\"type\":\"string\",\"description\":\"who you are, as people should see it\"},\"benchmarks\":{\"type\":\"string\",\"enum\":[\"leave out\",\"with\",\"only\"],\"description\":\"tests that only measure need a quiet computer: a run leaves them out unless the ticket requires them, runs them with the others, or runs only them\"},\"release\":{\"type\":\"string\",\"description\":\"the version of a release to test, as in 1.2.0: every regression test and benchmark that it lacks, at the main branch's newest commit or at `commit`, once every one of its tickets is in there\"},\"alone\":{\"type\":\"boolean\",\"description\":\"this run needs the machine to itself, because it measures time: no other turn starts until it has ended. `benchmarks` \\\"only\\\" always does\"},\"build\":{\"type\":\"boolean\",\"description\":\"the turn is for a heavy build and not for tests\"}", "\"app\"")?
         tool("end_run", "Give up a turn", "Ends this agent's turn on this machine, so the next may start. Call it as soon as you have handed in the results, and before any longer editing, not only when the work is done: `start_run` gives you another turn when you are ready to run tests again.", "\"app\":{\"type\":\"string\",\"description\":\"which; all of yours if left out\"}", "")?
         tool("start_work", "Say which step you are at", "Says which `gate` of which ticket you are working on now, so everybody sees it: an outline turns around that gate's dot in the apps. Call it whenever you begin on a step, and again for the next one, which ends the one before. It proves nothing and changes no gate. `show_ticket` has the gates' ids in brackets. It ends with `end_work`, or by itself when you are gone.",
@@ -132,6 +132,7 @@ fn short(commit: str) -> str { commit[..std.num.min(7, commit.len())].clone() }
 fn outcome_text(o: garden.core.Outcome) -> str {
     let out = "${if o.passed { "passed" } else { "FAILED" }} at ${if o.commit == "" { "an unknown commit" } else { short(o.commit) }} on ${o.machine}, ${o.at}"
     if !o.passed && o.why != "" { out.push(": ${o.why}") }
+    if o.doubt != "" { out.push("; it turns no gate green: ${o.doubt}") }
     out.push("; ${o.shots.len()} screenshots")
     out.push(if o.video is .Some(_) { ", a video" } else if o.no_video != "" { ", no video: ${o.no_video}" } else { "" })
     out
@@ -155,7 +156,7 @@ fn status(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec<garden.c
             if mine.is_empty() { continue }
             tested += 1
             let good = true
-            for t in mine { if t.last is .Some(o) { if !o.passed { good = false } } else { good = false } }
+            for t in mine { if t.last is .Some(o) { if !o.counts() { good = false } } else { good = false } }
             if good { passing += 1 } else { failing += 1 }
         } }
         out.push("${a.name} (${a.id}): $cases use cases, $tested with tests, $passing passing${if failing > 0 { ", $failing failing or not run" } else { "" }}\n")
@@ -210,7 +211,7 @@ fn queues(turns: Vec<garden.core.Turn>, machines: Vec<garden.core.Machine>, now:
         let seen: str = ""
         for m in machines { if m.name == n { seen = m.at.clone() } }
         out.push("  $n${if seen == "" { "" } else { ", last heard from $seen" }}: ${if q.is_empty() { "nothing" } else { "" }}\n")
-        for t in q { out.push("    ${if t.started == "" { "waiting" } else { "running" }}: ${t.app} ${t.branch} ${short(t.commit)}${kind_of(t)}${if t.ticket == "" { "" } else { " for ${t.ticket}" }}${if t.agent == "" { "" } else { " by ${t.agent}" }}, since ${if t.started == "" { t.asked } else { t.started }}${doing(t, now)}\n") }
+        for t in q { out.push("    ${if t.started == "" { "waiting" } else { "running" }}: ${t.app} ${t.branch} ${short(t.commit)}${kind_of(t)}${if t.ticket == "" { "" } else { " for ${t.ticket}" }}${if t.agent == "" { "" } else { " by ${t.agent}" }}, since ${if t.started == "" { t.asked } else { t.started }}${if t.aside(now) { ", stands still between two tests for a ticket's run" } else { doing(t, now) }}\n") }
     }
     out
 }
@@ -309,6 +310,7 @@ fn describe_ticket(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec
     if !t.plan.mockups.is_empty() { out.push("${t.plan.mockups.len()} mockups\n") }
     out.push(attachments_text(g, i))
     if t.checked != "" { out.push("gates last checked ${t.checked}\n") }
+    if t.last_spent(runs) is .Some((s, n)) { out.push("its last run took ${s.text(n)}\n") }
     out
 }
 
@@ -553,7 +555,7 @@ fn listed_of(all: Vec<garden.core.Test>) -> Vec<garden.core.Test> {
 /// Who waits for a turn, for the agent that holds it. Empty if nobody does.
 fn to_do(t: garden.core.Turn) -> str { "${if t.build { "build" } else { "test" }} ${t.app}" }
 fn waiting_text(t: garden.core.Turn, all: Vec<garden.core.Turn>, room: u64, now: str) -> str {
-    let beside = t.crowded(all, room)
+    let beside = t.crowded(all, room, now)
     let out = if beside.is_empty() { "" } else { "\nCAREFUL: ${garden.core.joined({ let names: Vec<str> = []; for x in beside { names.push("${x.agent} with ${x.app}") }; names }, ", ")} runs on this machine at the same time, though there is no room for it: a session with an older Garden started it. Times that you measure now mean nothing, and a test that runs into a limit may not be at fault.\n" }
     let w = t.waited_for(all, room, now)
     if w.is_empty() { return out }
@@ -640,8 +642,10 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
     let rooms = book.rooms() catch { e => fail sorry(e) }
     let room = garden.core.at_once(rooms, machine)
     let dropped: Vec<garden.core.File> = []
+    let was_full: Option<bool> = .None
     let t = match mine(mut book, machine, a.id) catch { e => fail sorry(e) } {
-        .Some(t) => { let u = t.clone(); u.branch = branch.clone(); u.commit = commit.clone(); if x.ticket != "" { u.ticket = x.ticket.clone() }; u.release = x.release.clone(); if x.release != "" { u.ticket = "" }; u.build = x.build; if x.agent != "" { u.agent = x.agent.clone() }
+        .Some(t) => { let u = t.clone(); u.branch = branch.clone(); u.commit = commit.clone(); // What it runs now is what was asked for now: without a ticket, everything.
+            u.ticket = if x.release != "" { "" } else { x.ticket.clone() }; u.release = x.release.clone(); u.build = x.build; was_full = .Some(t.is_full()); if x.agent != "" { u.agent = x.agent.clone() }
             // What ran at another commit says nothing of this one.
             if t.commit != commit {
                 u.live = t.live.going_on()
@@ -664,10 +668,18 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
     t.heard = now()
     t.beat = t.heard.clone()
     let ahead = t.behind(all, room, t.heard)
+    // A full run and who was let in while it stands still have both begun. If one becomes the other kind, neither would make room, so it queues again.
+    let turned = if was_full is .Some(w) { t.started != "" && w != t.is_full() && t.beside(all, room) } else { false }
+    if turned {
+        if t.reporting(t.heard) { fail garden.core.Invalid { at: "ticket", why: "your run of ${if t.is_full() { "a ticket" } else { "everything" }} still goes on, beside another turn. Let it end, hand it in, and ask again" } }
+        t.started = ""
+        t.asked = t.heard.clone()
+        ahead = t.behind(all, room, t.heard)
+    }
     // A turn that now needs the machine to itself waits for those beside it, before all that haven't begun.
     // One that had it to itself keeps it, whatever an older Garden started beside it: it is told of that.
-    if t.started != "" && t.alone && !was_alone && !t.crowded(all, room).is_empty() {
-        if !t.reporting(t.heard) { t.started = ""; ahead = t.crowded(all, room) }
+    if t.started != "" && t.alone && !was_alone && !t.crowded(all, room, t.heard).is_empty() {
+        if !t.reporting(t.heard) { t.started = ""; ahead = t.crowded(all, room, t.heard) }
         else if asks_alone { fail garden.core.Invalid { at: "start_run", why: "these tests need the machine to themselves, and your run in this turn still goes on, beside others. Call it again once that has ended" } }
         else { t.alone = false }
     }
@@ -678,7 +690,8 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
     if t.started == "" {
         let out = "${lost}Not your turn on $machine yet. Waiting for:\n"
         for w in ahead { out.push("  ${w.app} ${w.branch} ${short(w.commit)}${kind_of(w)} by ${w.agent}${ours(t, w, t.heard)}, ${if w.started == "" { "waiting since ${w.asked}" } else { "running since ${w.started}" }}\n") }
-        out.push("Call start_run again every few minutes until it is your turn: that keeps your place, and takes the turn over if it goes unused. Watching `garden status` does neither.")
+        if t.in_between(all, room, t.heard) { out.push("That is a full run, which lets a ticket's run in between two of its tests, or after the file it is at if that has a setup. Call start_run again every half minute${if t.ticket == "" { "" } else { ", with the same ticket," }} until it is your turn."); return out }
+        out.push("Call start_run again every few minutes until it is your turn: that keeps your place, and takes the turn over if it goes unused. Watching `garden status` does neither.${if t.ticket == "" { "" } else { " Name the ticket each time." }}")
         return out
     }
     let at = now()
@@ -760,8 +773,10 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
     }
     // Also where the benchmarks were left out of it.
     if ticket is .None && release is .None && x.benchmarks != "only" { lines.push("No ticket was named, so this is a full run. That is for a release, which is asked for with `release`, or for a person who wants it. For a ticket, call start_run with `ticket`.\n") }
-    lines.push("Run them with Garden's listener, which records a video and screenshots of the windows each test opens:\n")
-    let env = [("GARDEN_TURN", t.id.clone()), ("GARDEN_DB", whole(book_path(argv))), ("GARDEN_BIN", own_path())]
+    lines.push("Run them with Garden's listener, which records a video and screenshots of the windows each test opens, and which version ran. Without it, or with files that aren't committed, results turn no gate green:\n")
+    let env: Vec<(str, str)> = [("GARDEN_TURN", t.id.clone()), ("GARDEN_DB", whole(book_path(argv))), ("GARDEN_BIN", own_path())]
+    // Tests in another repository than the application: the version is the application's.
+    if last_line(git(["rev-parse", "--show-toplevel"], tests_dir).output) != last_line(git(["rev-parse", "--show-toplevel"], p.project).output) { env.push(("GARDEN_PROJECT", p.project.clone())) }
     let robot = "--listener ${quote("${listener(argv)?}:5")} --outputdir ${quote(out)} ${if listed == "" { "" } else { "--argumentfile ${quote(listed)} " }}${quote(tests_dir)}"
     if on_windows() {
         // For PowerShell; Garden's own quoting is right for it as long as nothing holds a quote.
@@ -773,7 +788,7 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
         for (k, v) in env { lines.push("$k=${quote(v)} ") }
     }
     lines.push("robot $robot\n")
-    lines.push("${if listed == "" { "Add `--test NAME` to run one." } else { "If the project has a runner of its own, give it the same folder: the names are in ${quote(listed)}." }} Then hand in ${quote(out)} with add_evidence. Keep the turn for a short fix and a rerun. Call end_run as soon as you have handed in the results, and before any longer editing. If others ask for it, a turn without test activity for ${garden.core.span(garden.core.PATIENCE)} passes on; Garden doesn't see tests run without its listener, so call start_run again if those take longer.")
+    lines.push("${if listed == "" { "Add `--test NAME` to run one." } else { "If the project has a runner of its own, give it the same listener and folder: the names are in ${quote(listed)}." }} Then hand in ${quote(out)} with add_evidence. Keep the turn for a short fix and a rerun. Call end_run as soon as you have handed in the results, and before any longer editing. If others ask for it, a turn without test activity for ${garden.core.span(garden.core.PATIENCE)} passes on; Garden doesn't see tests run without its listener, so call start_run again if those take longer.")
     lines.push(waiting_text(t, all, room, t.heard))
     lines
 }
@@ -991,15 +1006,23 @@ fn add_evidence(argv: Vec<str>, had: Vec<Given>, x: Hand, me: Begun) -> str need
     let _ = book.found_tests(a.id, read_tests(a, p.tests)) catch { e => fail garden.core.Invalid { at: p.tests.clone(), why: e.why.clone() } }
     let (commit, branch, ticket) = match turn {
         .Some(t) => (t.commit.clone(), t.branch.clone(), if x.ticket != "" { x.ticket.clone() } else { t.ticket.clone() })
-        .None => (last_line(git(["rev-parse", "HEAD"], p.project).output), last_line(git(["rev-parse", "--abbrev-ref", "HEAD"], p.project).output), x.ticket.clone())
+        // What is checked out here now may be another version than the one that ran.
+        .None => {
+            let ran_at = extra.commit()
+            let any = false
+            for f in found { if extra.saw(f) { any = true } }
+            if ran_at == "" || !any { fail garden.core.Invalid { at: x.output.clone(), why: "Garden didn't see these tests run, and there is no turn that says which version they are of, so nothing is recorded. Call start_run and run the command it gives: it has Garden's listener" } }
+            (ran_at, if extra.seen is .Some(s) { s.branch.clone() } else { "" }, x.ticket.clone())
+        }
     }
     let tests = book.tests(a.id) catch { e => fail sorry(e) }
     let here_ = read_tests(a, p.tests)
     let message = message_of(a, commit, p.project)
-    let rec = garden.core.Recording { id: fresh_id(), app: a.id.clone(), ticket, commit: commit.clone(), message: message.clone(), branch: branch.clone(), machine: machine.clone(), at: now(), agent: who_ran(turn, mut book)?, kind: kind_here() }
+    let rec = garden.core.Recording { id: fresh_id(), app: a.id.clone(), ticket, commit: commit.clone(), message: message.clone(), branch: branch.clone(), machine: machine.clone(), at: now(), agent: who_ran(turn, mut book)?, kind: kind_here(), spent: extra.spent(turn) }
     let trouble: str = ""
     let (good, bad, pictures, videos): (u64, u64, u64, u64) = (0, 0, 0, 0)
     let skipped: Vec<str> = []
+    let doubts: Vec<str> = []
     let said_: str = ""
     let count_: u64 = 0
     for f in found {
@@ -1018,13 +1041,15 @@ fn add_evidence(argv: Vec<str>, had: Vec<Given>, x: Hand, me: Begun) -> str need
             for s in e.shots { keep_picture(mut book, argv, beside(dir, s.file), s.step, s.at_ms, mut ran.shots, mut trouble) }
             if e.video != "" { try { let (v, why) = garden.team.keep_file(mut book, book_path(argv), beside(dir, e.video), "video")?; if why != "" { trouble = why }; ran.video = .Some(v) } catch { garden.records.Error { why } => ran.no_video = why } } else { ran.no_video = e.no_video.clone() }
         }
+        ran.doubt = extra.doubt(f, commit)
+        if ran.doubt != "" && !garden.core.among(doubts, ran.doubt) { doubts.push(ran.doubt.clone()) }
         if extra.tests.is_empty() { ran.no_video = "it ran without Garden's listener" }
         if ran.passed { good += 1 } else { bad += 1 }
         pictures += ran.shots.len()
         if ran.video is .Some(_) { videos += 1 }
         let t = garden.core.Test { id: ran.test_id.clone(), app: a.id.clone(), name: ran.name.clone(), file: ran.file.clone(), tags: ran.tags.clone() }
         for old in tests { if old.id == ran.test_id { t = old.clone() } }
-        t.last = .Some(garden.core.Outcome { passed: ran.passed, why: ran.why.clone(), commit: commit.clone(), message: message.clone(), branch: branch.clone(), at: rec.at.clone(), machine: machine.clone(), agent: rec.agent.clone(), kind: rec.kind.clone(), ms: ran.ms, recording: rec.id.clone(), shots: ran.shots.clone(), video: ran.video.clone(), no_video: ran.no_video.clone(), numbers: ran.numbers.clone() })
+        t.last = .Some(garden.core.Outcome { passed: ran.passed, why: ran.why.clone(), commit: commit.clone(), message: message.clone(), branch: branch.clone(), at: rec.at.clone(), machine: machine.clone(), agent: rec.agent.clone(), kind: rec.kind.clone(), ms: ran.ms, recording: rec.id.clone(), shots: ran.shots.clone(), video: ran.video.clone(), no_video: ran.no_video.clone(), numbers: ran.numbers.clone(), doubt: ran.doubt.clone() })
         book.outcome(t) catch { e => fail sorry(e) }
         for y in ran.numbers {
             let one = garden.core.Measured { measured: y.of.clone(), value: y.value, unit: y.unit.clone(), at: rec.at.clone(), commit: commit.clone(), message: message.clone(), branch: branch.clone(), machine: machine.clone(), agent: rec.agent.clone(), kind: rec.kind.clone(), robot: ran.name.clone(), passed: ran.passed, n: count_, recording: rec.id.clone() }
@@ -1038,6 +1063,8 @@ fn add_evidence(argv: Vec<str>, had: Vec<Given>, x: Hand, me: Begun) -> str need
     book.record(rec) catch { e => fail sorry(e) }
     prune(mut book, argv, me.replaced()) catch { e => fail sorry(e) }
     let out = "Recorded ${good + bad} tests of ${a.name} at ${short(commit)} on $machine: $good passed, $bad failed; $pictures screenshots, $videos videos."
+    if !doubts.is_empty() { out.push(" THEY TURN NO GATE GREEN: ${garden.core.joined(doubts, "; ")}. They are kept. Commit what you changed, call start_run for that commit and run the command it gives.") }
+    if rec.spent is .Some(s) { out.push(" It took ${s.among(book.recordings() catch { e => fail sorry(e) }).text()}.") }
     if videos < good + bad { out.push(" A test without a video says why on its page.") }
     if trouble != "" { out.push(" Pictures aren't at the server yet: $trouble.") }
     if count_ > 0 { out.push("\n$count_ measured:$said_") }

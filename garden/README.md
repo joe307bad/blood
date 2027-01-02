@@ -112,6 +112,7 @@ Two versions of one application tested at once on one machine would collide over
 
 - `start_run` asks for a turn to test an application at a branch and commit. It answers at once: either it is your turn, with the `robot` command that records the run, or what you wait for.
 - One turn at a time, whichever the application, in the order they were asked for. `garden machine --at-once 2` lets a strong machine have two, each for another application; two versions of one application never run at once.
+- Tickets and builds go before full runs, which nobody waits for to merge something. A full run that goes on stands still between two of its tests, or after a file with a suite setup, lets in whoever is next in line, for any application, and then goes on. It does so only if that lets the other start, and keeps its own turn meanwhile. One that an older Garden started doesn't, nor does one that has the machine to itself.
 - A run that measures time asks with `alone`, and an application whose tests always do is saved with it (`save_app`). Nothing else starts until it has ended. `benchmarks` "only" does so by itself.
 - A heavy build takes its place in the same line: `start_run` with `build` gives `garden build TURN`, to put before the build's own command, which says for as long as the build takes that the turn is used.
 - A session with an older Garden goes on working beside this. It waits only for its own application, so it can still start a turn beside another one's; the agent that has that one is told.
@@ -126,7 +127,7 @@ Machines never wait for each other. The queue works without the hub, and is sync
 
 ### Recordings
 
-`garden listener FILE` writes a small Robot listener, and `start_run` hands it out. It takes a video of each test where the machine can make one, and screenshots after steps that change the screen, when a test fails, at the end, and every few seconds during a long step. Pictures that look the same as the last are dropped. On a Mac it records only the windows the test opened, never the whole screen; `GARDEN_WINDOW=APP` names a window that something else started. A test without a video still counts, and says why.
+`garden listener FILE` writes a small Robot listener, and `start_run` hands it out. It notes which commit ran and which files weren't as committed. A gate turns green only by results with that note, of the turn's commit, without changed or new files; `.garden/plans` is left out, as Garden writes it itself. Other results are kept and say why they don't count. Without a turn they are filed under the commit in the note, and without either they are refused. This keeps mistakes out, not somebody who forges the note too. It takes a video of each test where the machine can make one, and screenshots after steps that change the screen, when a test fails, at the end, and every few seconds during a long step. Pictures that look the same as the last are dropped. On a Mac it records only the windows the test opened, never the whole screen; `GARDEN_WINDOW=APP` names a window that something else started. A test without a video still counts, and says why.
 
 ## For agents
 

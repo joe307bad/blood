@@ -18,6 +18,10 @@ Turns start in the order they were asked for, whichever the application
     [Tags]    case:garden/queue/machine    AC-1    AC-4
     Scene    queue    Turns start in the order they were asked for, whichever the application
 
+A full run of one application lets a ticket of another in, and nobody else
+    [Tags]    case:garden/queue/full    AC-1
+    Scene    full    A full run of one application lets a ticket of another in, and nobody else
+
 A strong machine tests several applications at once, and never two versions of one
     [Tags]    case:garden/queue/several    AC-2
     Scene    several    A strong machine tests several applications at once, and never two versions of one

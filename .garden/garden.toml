@@ -313,6 +313,18 @@ name = "A run in several parts is handed in as one"
 id = "enough"
 name = "A ticket needs only its own tests, and agents are told so"
 
+[[scenario.case]]
+id = "minutes"
+name = "A ticket shows where the minutes of its last run went"
+about = "Waiting for tests is what slows work most. Whoever wants it quicker has to know which part is slow."
+verify = ["The agent that hands a run in reads how long it waited, built, set things up and tested", "The ticket says the same to agents, and on the Mac and the iPhone"]
+
+[[scenario.case]]
+id = "let-in"
+name = "A ticket's tests don't wait for a full run"
+about = "A full run is for a release, and can take an hour. A ticket is tested in minutes."
+verify = ["A ticket's run is let in between two tests of a full run", "The full run goes on with its next test, and repeats none", "Two tests never run at the same time"]
+
 [[scenario]]
 id = "left-out"
 name = "What happens when an agent leaves a step out"
@@ -357,6 +369,10 @@ name = "An agent that stops asking holds nobody up, and keeps its place"
 [[scenario.case]]
 id = "machine"
 name = "One turn at a time runs on a machine, whichever the application, in the order they were asked for"
+
+[[scenario.case]]
+id = "full"
+name = "A full run lets a ticket's run in between two tests, for any application on the machine"
 
 [[scenario.case]]
 id = "several"

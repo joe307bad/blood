@@ -317,6 +317,8 @@ fn heard_of(turn: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } 
 
 /// What `progress` ends with when the turn has ended or was passed on: the run must not go on.
 const NO_TURN: u8 = 3
+/// The answer to a full run while a ticket's run waits or goes on: it stands still once its test is over.
+const STEP_ASIDE: u8 = 4
 
 /// Keeps how far a run has come with its turn, and tells the team. A turn that has ended stays so.
 fn progress(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
@@ -335,6 +337,8 @@ fn progress(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
         if !all { let (whole, _) = with_files(argv, mut book, live, had, true); let _ = keep_progress(argv, mut book, argv[1], whole)? }
         // The next step says it again, so a hub that is away costs nothing but this moment.
         let _ = garden.team.meet(mut book, 3000, 0)?
+        let (all_turns, rooms, at) = (book.turns()?, book.rooms()?, now())
+        for t in all_turns { if t.id == argv[1] { let room = garden.core.at_once(rooms, t.machine); if t.lets_in(all_turns, room, at) { return STEP_ASIDE }; if !t.takes_back(all_turns, room, at).is_empty() { take_back(argv, mut book, argv[1])? } } }
         0
     } catch { garden.core.Invalid { at, why } => complain("$at $why"), garden.records.Error { why } => complain(why) }
 }
@@ -360,6 +364,18 @@ fn kept_file(argv: Vec<str>, mut book: garden.records.Book, f: garden.core.File,
     if !fetch { return .None }
     let (k, _) = garden.team.keep_file(mut book, book_path(argv), f.about, f.about) catch { _ => return .None }
     .Some(k)
+}
+
+/// Ends the turns that this full run let in and nobody uses. Under the lock, where each is looked at again: its run may have begun just now.
+fn take_back(argv: Vec<str>, mut book: garden.records.Book, turn: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid, garden.records.Error } {
+    let left: Vec<garden.core.File> = []
+    {
+        let held = lock(argv)?
+        defer held.release()
+        let (all, rooms) = (book.turns()?, book.rooms()?)
+        for t in all { if t.id == turn { for x in t.takes_back(all, garden.core.at_once(rooms, t.machine), now()) { for f in x.live.files() { left.push(f.clone()) }; book.end_turn(x.id)? } } }
+    }
+    drop_left(argv, mut book, left)?
 }
 
 /// Under the lock, so a turn that is just ending doesn't come back.

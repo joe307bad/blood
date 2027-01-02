@@ -19,7 +19,8 @@ call() { echo "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/call\",\"params
 agent() { { hello; n=1; for c in "$@"; do call $n "$c"; n=$((n+1)); done; } | garden mcp; }
 
 # A project with one Robot test of its own, tagged with a use case and a criterion.
-git init -q -b main .; git config user.email test@example.com; git config user.name test
+git init -q -b main .; printf '/*\n!/tests\n!/.garden\n!/quick\n!/new-*\n' > .git/info/exclude # what these tests themselves write here
+git config user.email test@example.com; git config user.name test
 mkdir tests; cat > tests/shop.robot <<'R'
 *** Test Cases ***
 It pays
@@ -27,8 +28,10 @@ It pays
     Log    paid
 R
 git add .; git commit -qm one
-# What Robot would write after running it: passed or not.
-ran() { cat > output.xml <<X
+# What Garden's listener notes of a run at what is checked out now: seen [LONGNAME]
+seen() { printf '{"tests":[{"longname":"%s","ms":20.0,"no_video":"the test opened no window"}],"seen":{"run":"1","branch":"%s","commits":["%s"],"changed":[]}}' "${1:-Tests.Shop.It pays}" "$(git rev-parse --abbrev-ref HEAD)" "$(git rev-parse HEAD)" > garden.json; }
+# What Robot would write after running it, with Garden's listener: passed or not.
+ran() { seen; cat > output.xml <<X
 <?xml version="1.0" encoding="UTF-8"?>
 <robot generator="Robot 7.1" rpa="false" schemaversion="5">
 <suite id="s1" name="Tests" source="$work/tests">
@@ -290,7 +293,7 @@ M
     fi ;;
   evidence) # A run handed in is recorded at its commit, with its pictures, and a failure says why.
     shop; has "$(agent 'start_run {"app":"shop"}')" "It is your turn"
-    ran FAIL "it didn't pay"; out=$(agent 'add_evidence {"app":"shop","output":"output.xml"}' 'show {"path":"shop/buy/pay"}')
+    ran FAIL "it didn't pay"; rm garden.json; out=$(agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'end_run {}' 'show {"path":"shop/buy/pay"}')
     has "$out" "1 failed; 1 screenshots"; has "$out" "FAILED at $(git rev-parse --short=7 HEAD)"; has "$out" "it didn't pay"; has "$out" "without Garden's listener"
     ran PASS ""; has "$(agent 'add_evidence {"app":"shop","output":"output.xml"}')" "1 passed, 0 failed"
     # A test that was skipped didn't fail: it is said, and what was known of it stays.
@@ -301,7 +304,7 @@ M
     out=$(agent 'check_gates {"ticket":"go"}'); has "$out" "passed: AC written"; has "$out" "passed: Scenario written"; has "$out" "passed: Scenario passed"; has "$out" "not passed: Screenshots in the PR (shots), no pull request yet"
     echo more >> tests/shop.robot; git commit -qam two
     out=$(agent 'check_gates {"ticket":"go"}'); has "$out" "not passed: Scenario passed"; has "$out" "not $(git rev-parse --short=7 HEAD)"
-    has "$(agent 'add_evidence {"app":"shop","ticket":"go","output":"output.xml"}' 'check_gates {"ticket":"go"}')" "passed: Scenario passed"
+    seen; has "$(agent 'add_evidence {"app":"shop","ticket":"go","output":"output.xml"}' 'check_gates {"ticket":"go"}')" "passed: Scenario passed"
     # The PR shows the screenshots: its address, and a link to them, are handed in. GitHub can't be
     # asked about example.org, so the commit last checked stands.
     out=$(agent 'save_ticket {"id":"go","pr":"https://example.org/pull/1"}' 'check_gates {"ticket":"go"}'); has "$out" "not passed: Screenshots in the PR (shots), no link to the screenshots"
@@ -318,6 +321,7 @@ M
       { echo "<robot><suite name=\"Shop\" source=\"$PWD/tests/shop.robot\">"
         for x in "It pays|pay|$3" ${4:+"It refunds|refund|$4"}; do echo "<test name=\"${x%%|*}\"><kw name=\"Log\"><msg level=\"INFO\" html=\"true\">&lt;img src=\"shot.png\"&gt;</msg><status status=\"PASS\"/></kw><tag>case:shop/buy/$(echo "$x" | cut -d'|' -f2)</tag><status status=\"${x##*|}\">no money</status></test>"; done
         echo "</suite></robot>"; } > output.xml
+      echo "{\"tests\":[{\"longname\":\"Shop.It pays\",\"ms\":0.0},{\"longname\":\"Shop.It refunds\",\"ms\":0.0}],\"seen\":{\"commits\":[\"$(git rev-parse HEAD)\"]}}" > garden.json
       agent 'start_run {"app":"shop"}' "add_evidence {\"app\":\"shop\",\"ticket\":\"$2\",\"output\":\"output.xml\"}" 'end_run {"app":"shop"}'; }
     # check FOLDER TICKET: asked from that folder. The app and every other way to ask must say the same.
     check() { out=$(cd "$work/$1"; agent "check_gates {\"ticket\":\"$2\"}"); }
@@ -352,7 +356,7 @@ M
     # even when a run was handed in from there and old runs were cleared.
     cd "$work/other"; mkdir tests; printf '*** Test Cases ***\nOther\n    Log    x\n' > tests/other.robot
     has "$(agent 'start_run {"app":"shop"}')" "It is your turn"
-    sed -e 's/It pays/Other/' -e "s#$work/tests/shop.robot#$work/other/tests/other.robot#" "$home/output.xml" > output.xml; printf 'other' > shot.png
+    sed -e 's/It pays/Other/' -e "s#$work/tests/shop.robot#$work/other/tests/other.robot#" "$home/output.xml" > output.xml; printf 'other' > shot.png; seen Tests.Shop.Other
     has "$(agent 'add_evidence {"app":"shop","output":"output.xml"}')" "1 passed"
     cd "$home"; has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"
     has "$(garden show shop/buy/pay)" "passed at"; for f in $files; do [ -f "$work/files/$f" ] || fail "picture $f was thrown away"; done
@@ -453,7 +457,7 @@ M
     told "It passes on main, which doesn't have the ticket's work" "$(garden ticket go | grep passed:)"
     git merge -q --no-ff -m merged go; at=$(git rev-parse --short=7 HEAD)
     out=$(agent 'check_gates {"ticket":"go"}'); hasnt "$out" "go): 4 of 4"; has "$out" "not passed: Scenario passed"
-    out=$(agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'check_gates {"ticket":"go"}'); has "$out" "passed at $at"; has "$(garden tickets)" "go): 4 of 4 gates"
+    seen; out=$(agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'check_gates {"ticket":"go"}'); has "$out" "passed at $at"; has "$(garden tickets)" "go): 4 of 4 gates"
     told "It passes on main at $at, which has $head" "$(garden ticket go | grep passed:)"
     # A failure on main after that isn't the pull request's: a pass at a commit that has it still counts.
     git commit -q --allow-empty -m later; ran FAIL "broken later"; agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'check_gates {"ticket":"go"}' >/dev/null; has "$(garden tickets)" "go): 4 of 4 gates" ;;
@@ -576,6 +580,28 @@ T
     back first heard 0; back first asked 7200
     out=$(ask 5 'start_run {"app":"shop","branch":"two","agent":"second"}'); has "$out" "Not your turn"
     out=$(garden status); has "$out" "running: shop one"; hasnt "$(echo "$out" | grep "shop one")" "last test activity" ;;
+  full) # A full run stands still for the next in line, whatever its application, and for nobody that this wouldn't let start.
+    mkdir blog; printf '*** Test Cases ***\nIt posts\n    [Tags]    case:blog/write/post    AC-1\n    Log    posted\n' > blog/blog.robot; echo '!/blog' >> .git/info/exclude; git add blog; git commit -qm blog
+    shop; agent 'save_app {"id":"blog","name":"Blog","tests":{"folder":"blog"}}' 'save_app {"id":"mail","name":"Mail","tests":{"folder":"tests"}}' 'save_scenario {"app":"blog","id":"write","name":"Write","cases":[{"id":"post","name":"It posts"}]}' 'save_ticket {"id":"posts","name":"People can post","app":"blog","criteria":["They post"],"cases":["blog/write/post"],"branch":"main"}' >/dev/null
+    for i in 3 4 5; do session $i; done
+    given=$(ask 3 'start_run {"app":"shop","agent":"first"}'); has "$given" "It is your turn"; turn=$(echo "$given" | sed -n "s/.*GARDEN_TURN='\{0,1\}\([0-9a-f]*\).*/\1/p" | head -1)
+    # What Garden's listener says between two tests, and what it hears: 4 is to stand still, 0 to go on.
+    says() { printf '{"running":true,"tests":[{"name":"It pays","state":"passed","run":"1"}],"runs":[{"id":"1","pid":%s,"running":true,"aside":%s}]}' $$ $1 > live.json; code=0; garden progress "$turn" live.json || code=$?; [ $code = $2 ] || fail "the full run hears $code, not $2"; }
+    says false 0; has "$(ask 5 'start_run {"app":"mail","agent":"third"}')" "Not your turn"; says false 0
+    ticket='start_run {"app":"blog","ticket":"posts","agent":"second"}'
+    waits=$(ask 4 "$ticket"); has "$waits" "Not your turn"; has "$waits" "by first"; hasnt "$waits" "by third"; has "$waits" "lets a ticket's run in"
+    says false 4; has "$(ask 4 "$ticket")" "Not your turn"; says true 4; got=$(ask 4 "$ticket"); has "$got" "It is your turn"; hasnt "$got" "CAREFUL"
+    line=$(garden status | grep -A9 "^Queues"); has "$line" "stands still between two tests"; has "$line" "running: blog main"; has "$line" "waiting: mail"
+    # It is still one line: who asks for a full run isn't let in beside the two.
+    late=$(ask 5 'start_run {"app":"mail","agent":"third"}'); has "$late" "Not your turn"; has "$late" "by first"; has "$late" "by second"
+    says true 4; ask 4 'end_run {}' >/dev/null; says false 0; has "$(ask 5 'start_run {"app":"mail","agent":"third"}')" "Not your turn"
+    # Let in and not used: the full run ends that turn and goes on.
+    ask 4 "$ticket" >/dev/null; says true 4; has "$(ask 4 "$ticket")" "It is your turn"; back second heard 610; says false 0; hasnt "$(garden status)" "running: blog"
+    # With room for two it needn't stand still, and one that has the machine to itself never does.
+    garden machine --at-once 2 >/dev/null; has "$(ask 4 "$ticket")" "It is your turn"; says false 0; ask 4 'end_run {}' >/dev/null
+    garden machine --at-once 1 >/dev/null; ask 3 'end_run {}' >/dev/null; ask 5 'end_run {}' >/dev/null; given=$(ask 3 'start_run {"app":"shop","agent":"first","alone":true}'); has "$given" "It is your turn"; turn=$(echo "$given" | sed -n "s/.*GARDEN_TURN='\{0,1\}\([0-9a-f]*\).*/\1/p" | head -1)
+    says false 0; no=$(ask 4 "$ticket"); has "$no" "Not your turn"; hasnt "$no" "lets a ticket's run in"; says false 0
+    told "second asks for a ticket of another application while first tests everything" "$waits"; told "first stands still: garden status" "$line"; told "third asks for a full run" "$late" ;;
   several) # A strong machine is given more turns at once, and two versions of one application still never run together.
     shop; agent 'save_app {"id":"blog","name":"Blog","tests":{"folder":"tests"}}' 'save_app {"id":"mail","name":"Mail","tests":{"folder":"tests"}}' >/dev/null
     has "$(garden machine)" "one turn at a time"; set_=$(garden machine --at-once 2); has "$set_" "up to 2 turns at once"; for x in 0 -1 two 65 ""; do ! garden machine --at-once $x >/dev/null 2>&1 || fail "--at-once '$x' was taken"; done; has "$(garden machine)" "up to 2"

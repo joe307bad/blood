@@ -50,6 +50,7 @@ The commands run only from the checkout the agent works in, never from what a te
 Two versions of one application tested at once on one machine would collide over the same installed app, ports and data. Two applications share its processors, so tests run into their time limits and measured times mean nothing. So each machine has one queue for everything that is tested or built there, and every Garden MCP on the machine shares it.
 
 - One turn runs at a time, whichever the application, in the order they were asked for.
+- Tickets and builds go before full runs. A full run that goes on lets in whoever is next, for any application, between two of its tests, and keeps its turn meanwhile. One that has the machine to itself doesn't.
 - `garden machine --at-once 2` lets a strong machine have two turns at once, each for another application. Two versions of one application never run at once.
 - Tests that measure time ask for the machine to themselves, with `alone`; an application whose tests always do is saved with it.
 - A heavy build takes its place in the same line: `start_run` with `build` gives `garden build TURN`, to put before the build's own command.
@@ -122,6 +123,8 @@ Asks for this machine's turn to test an `app`, at a `branch` and `commit` (this 
 
 With a `ticket`, the command runs only that ticket's own tests: those tagged with its use cases that haven't passed at this commit. That is all its pull request and its merge need, with the tests of other features that the change directly touches. If no test is tagged for the ticket yet, there is no command. Without a ticket it is a full run, which is for a release.
 
+A ticket doesn't wait for a full run to end. That stands still between two tests, lets the ticket's run in, whichever application either is for, and then goes on with its next test. A file with a suite setup is finished first, because what it installed or started could be another version afterwards. If a ticket's run was let in and nothing happens in it for 10 minutes, its turn ends and the full run goes on. A full run that an older Garden started doesn't, and has to end first.
+
 ### end_run
 
 Ends your turn on this machine, so the next may start. Call it as soon as you have handed in the results, and before any longer editing; `start_run` gives you another turn when you are ready to run tests again.
@@ -130,7 +133,7 @@ Ends your turn on this machine, so the next may start. Call it as soon as you ha
 
 Hands Garden what proves something. Give one of:
 
-- `output`: the path of Robot's `output.xml`. Every test in it is recorded, with its pictures and video, at the commit being tested.
+- `output`: the path of Robot's `output.xml`. Every test in it is recorded, with its pictures and video, at the commit being tested. The answer says where the run's minutes went: waiting for its turn, until the tests started, setup, and the tests. The ticket shows the same, as `show_ticket` does.
 - `number`, `picture` or `link`, for one `gate` of a `ticket`. A `link` for the gate `pr` sets the ticket's pull request.
 
 ### check_gates
