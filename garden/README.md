@@ -164,6 +164,12 @@ There is nothing to press but Refresh and the team. Every change comes from an a
 
 The hub before it, [`hub/hub.toml`](hub/hub.toml) on Marrow with links that hold keys, still works for devices that use it, and goes away once none does.
 
+### Posts that anybody can read
+
+**Promote to Post**, on a ticket or a use case, sends its result to a site of its own as a preview. Garden marks what may be private in the texts, the screenshots and the recordings: IP addresses, names of machines, e-mail addresses, home folders, tokens and keys. Each mark is hidden, covered, left out or said to be fine; an agent can be asked to look too. Only then can it be published, and then anybody can read it.
+
+`garden posts serve --data FOLDER --address https://HOST` is that site, apart from the team's server. `garden posts allow NAME --data FOLDER` lets somebody publish there: it gives a line that they type in Settings, Posts, or after `garden posts join`. Garden can't recognise people's names or sound, so somebody always has to look.
+
 ### Changing names
 
 | To change | Do |

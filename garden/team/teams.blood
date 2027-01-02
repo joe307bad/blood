@@ -89,7 +89,7 @@ fn change_there(mut b: garden.records.Book, db: str, change: str, here: str, own
 /// line what was typed. After that come the attachments that the page said would be lost, a line each. Answers the page to show next.
 pub fn change_teams(mut b: garden.records.Book, db: str, what: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error, garden.core.Invalid } {
     let p = what.split("\n")
-    if p.len() < 4 { fail garden.core.Invalid { at: "teams", why: "nothing was asked for" } }
+    if p.len() < 4 { fail garden.core.Invalid { at: "teams", why: "have changed since: look at the page again" } }
     let (verb, at, who, text) = (p[0].clone(), p[1].clone(), p[2].clone(), p[3].clone())
     let here = b.place()?
     if verb == "show" || verb == "show-anyway" {

@@ -5,6 +5,8 @@ namespace garden.core
 /// A picture or a video of an entry. `file` is its name in the entry's folder, and `what` says what it shows.
 @derive(Eq, Show, std.Json)
 pub struct Media { pub file: str, pub what: str = "" }
+/// The pictures and videos that a browser shows and that can be cleaned.
+pub fn can_be_posted(name: str) -> bool { let n = name.lower(); for e in [".png", ".jpg", ".jpeg", ".mp4", ".mov"] { if n.ends_with(e) { return true } }; false }
 pub fn Media.is_video(m: Media) -> bool { File { name: m.file.clone() }.is_video() }
 
 /// A test of a result, as people see it.
@@ -21,6 +23,8 @@ pub struct Download { pub name: str, pub address: str }
 pub struct Entry {
     pub id: str, pub kind: str = "result", pub app: str = "", pub title: str, pub about: str = "", pub posted: str = "", pub corrected: str = ""
     pub commit: str = "", pub tests: Vec<Shown> = [], pub unseen: u64 = 0, pub left_out: Vec<str> = [], pub version: str = "", pub downloads: Vec<Download> = []
+    /// Who published it, in a post.
+    pub by: str = ""
 }
 pub fn Entry.media(e: Entry) -> Vec<Media> {
     let out: Vec<Media> = []
@@ -230,7 +234,8 @@ pub fn Entry.score(e: Entry) -> str {
     out
 }
 
-fn page(title: str, about: str, up: str, body: str) -> str {
+/// `site` stands behind the title in a browser's tab, and apart from it where a shared link shows both.
+fn page(title: str, about: str, up: str, body: str, more: str = "", site: str = "") -> str {
     """
     <!doctype html>
     <html lang="en">
@@ -238,11 +243,11 @@ fn page(title: str, about: str, up: str, body: str) -> str {
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="no-referrer">
-    <title>${escaped(title)}</title>
+    <title>${escaped(if site == "" { title.clone() } else { "$title · $site" })}</title>
     <meta name="description" content="${escaped(about)}">
     <meta property="og:title" content="${escaped(title)}">
     <meta property="og:description" content="${escaped(about)}">
-    <link rel="stylesheet" href="${up}style.css">
+    ${if site == "" { "" } else { "<meta property=\"og:site_name\" content=\"${escaped(site)}\">\n" }}$more<link rel="stylesheet" href="${up}style.css">
     </head>
     <body>
     $body</body>
@@ -251,16 +256,17 @@ fn page(title: str, about: str, up: str, body: str) -> str {
     """
 }
 
-fn figure(m: Media, title: str) -> str {
+/// `at` is where the entry's files are, and `over` what a preview draws over a picture.
+fn figure(m: Media, title: str, at: str, over: str) -> str {
     let what = if m.what == "" { "Screenshot" } else { m.what.clone() }
     // From its first moment: an iPhone shows nothing of a video before it plays, unless it is told where to begin.
-    if m.is_video() { return "<figure class=\"film\"><video controls preload=\"metadata\" playsinline src=\"${m.file}#t=0.1\" aria-label=\"${escaped("$title: $what")}\"></video><figcaption>${escaped(what)}</figcaption></figure>\n" }
-    "<figure><a href=\"${m.file}\"><img loading=\"lazy\" src=\"${m.file}\" alt=\"${escaped("$title: $what")}\"></a><figcaption>${escaped(what)}</figcaption></figure>\n"
+    if m.is_video() { return "<figure class=\"film\"><video controls preload=\"metadata\" playsinline src=\"$at${m.file}#t=0.1\" aria-label=\"${escaped("$title: $what")}\"></video><figcaption>${escaped(what)}</figcaption></figure>\n" }
+    "<figure><a${if over == "" { "" } else { " class=\"spot\"" }} href=\"$at${m.file}\"><img loading=\"lazy\" src=\"$at${m.file}\" alt=\"${escaped("$title: $what")}\">$over</a><figcaption>${escaped(what)}</figcaption></figure>\n"
 }
 
-/// An entry's own page. `site` is the name of the whole site.
-pub fn Entry.page(e: Entry, site: str) -> str {
-    let body = "<nav><a href=\"../../index.html\">${escaped(site)}</a></nav>\n<main>\n<p class=\"kind\">${kind_name(e)}${if e.app == "" { "" } else { " · ${escaped(e.app)}" }} · ${time_of(e.posted)}</p>\n<h1>${escaped(e.title)}</h1>\n"
+/// What an entry's own page says, the same in a preview and once it is published. `over` are drawings over pictures, by file.
+fn Entry.main(e: Entry, when: str, at: str, over: Vec<(str, str)>) -> str {
+    let body = "<main>\n<p class=\"kind\">${kind_name(e)}${if e.app == "" { "" } else { " · ${escaped(e.app)}" }} · $when</p>\n<h1>${escaped(e.title)}</h1>\n"
     if e.corrected != "" { body.push("<p class=\"note\">Corrected on ${time_of(e.corrected)}.</p>\n") }
     if e.about.trim() != "" { body.push("<div class=\"about\">\n${html_of(e.about)}</div>\n") }
     if !e.downloads.is_empty() { body.push("<h2>Where to get it</h2>\n<ul class=\"downloads\">\n"); for d in e.downloads { body.push("<li><a href=\"${escaped(d.address)}\">${escaped(d.name)}</a></li>\n") }; body.push("</ul>\n") }
@@ -268,12 +274,17 @@ pub fn Entry.page(e: Entry, site: str) -> str {
         body.push("<h2>What was tested</h2>\n<p>${e.score()}${if e.commit == "" { "" } else { ", at commit <code>${escaped(short(e.commit))}</code>" }}.</p>\n")
         for t in e.tests {
             body.push("<section>\n<h3><span class=\"${if t.passed { "passed" } else { "failed" }}\">${if t.passed { "✓ Passed" } else { "✗ Failed" }}</span> ${escaped(t.name)}</h3>\n")
-            if !t.media.is_empty() { body.push("<div class=\"media\">\n"); for m in t.media { body.push(figure(m, t.name)) }; body.push("</div>\n") }
+            if !t.media.is_empty() { body.push("<div class=\"media\">\n"); for m in t.media { let drawn: str = ""; for (f, d) in over { if f == m.file { drawn = d.clone() } }; body.push(figure(m, t.name, at, drawn)) }; body.push("</div>\n") }
             body.push("</section>\n")
         }
     }
     body.push("</main>\n")
-    page("${e.title} · $site", first_words(e.about), "../../", body)
+    body
+}
+
+/// An entry's own page. `site` is the name of the whole site.
+pub fn Entry.page(e: Entry, site: str) -> str {
+    page("${e.title} · $site", first_words(e.about), "../../", "<nav><a href=\"../../index.html\">${escaped(site)}</a></nav>\n${e.main(time_of(e.posted), "", [])}")
 }
 
 /// The timeline.

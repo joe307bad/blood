@@ -26,6 +26,9 @@ pub struct Model {
     pub looking: bool = false
     /// Whether the server is being asked to change an organization or a team.
     pub changing: bool = false
+    /// The page on which something was asked of the posts' site that isn't done yet; empty for none. It may take minutes, and
+    /// holds up nothing else.
+    pub posting: str = ""
     /// Tests whose files the checkout that was last read doesn't have, and every run: a ticket's gates
     /// count what ran at its own commit.
     pub away: Vec<garden.core.Test> = [], pub runs: Vec<garden.core.Recording> = []
@@ -59,6 +62,8 @@ pub struct Model {
     /// The person's organizations, which team this device shows, and which page of Teams is showing: what
     /// follows `settings/teams` in its path.
     pub orgs: garden.core.Orgs = garden.core.Orgs {}, pub place: str = "", pub sub: str = ""
+    /// What this device knows of the site where results become posts.
+    pub posts: garden.core.PostsHere = garden.core.PostsHere {}
     /// What this build is, for About: see `Release.read`.
     pub release: Release = Release {}
     /// Whether this is an iPhone: a ticket's line has room for its id only there, so its page says the rest.
@@ -186,11 +191,13 @@ pub const PULL: u32 = 60
 pub const PART: u32 = 24
 
 /// The pages of Settings, as titled in its sidebar, and their paths.
-const SETTINGS_PAGES: [(str, str); 4] = [("Server", "team"), ("Teams", "settings/teams"), ("Diagnostics", "settings/diagnostics"), ("About", "settings/about")]
+const SETTINGS_PAGES: [(str, str); 5] = [("Server", "team"), ("Teams", "settings/teams"), ("Posts", "settings/posts"), ("Diagnostics", "settings/diagnostics"), ("About", "settings/about")]
 const TEAM_PAGE: u64 = 0
 const TEAMS_PAGE: u64 = 1
 pub const TEAMS: u64 = TEAMS_PAGE
-const DIAGNOSTICS: u64 = 2
+const POSTS_PAGE: u64 = 2
+pub const POSTS: u64 = POSTS_PAGE
+const DIAGNOSTICS: u64 = 3
 
 /// The parts of a use case, as named in a path after `#`, and how they are titled.
 const PARTS: [str; 7] = ["details", "scenario", "tickets", "dependencies", "setup", "verification", "results"]
@@ -231,6 +238,7 @@ pub fn Model.stay(mut m: Model, old: Model) {
     m.missing = old.missing.clone()
     m.looking = old.looking
     m.changing = old.changing
+    m.posting = old.posting.clone()
 }
 
 /// Notes which tests each tag names. Every page asks that for many use cases, and reading every tag of
@@ -258,7 +266,7 @@ pub fn Model.team_open(m: Model) -> bool { m.view == SETTINGS && m.settings == T
 
 /// The path of what is showing, to find it again after a refresh or by name.
 pub fn Model.path(m: Model) -> str {
-    if m.view == SETTINGS { return "${SETTINGS_PAGES[m.settings].1}${if m.settings == TEAMS_PAGE { m.sub } else { "" }}" }
+    if m.view == SETTINGS { return "${SETTINGS_PAGES[m.settings].1}${if m.settings == TEAMS_PAGE || m.settings == POSTS_PAGE { m.sub } else { "" }}" }
     if m.view == TRACK { return if attached_now(m) is .Some(_) { "track/${m.attached}" } else if m.ticket is .Some(i) { "track/${m.board.tickets[i].id}" } else { "track" } }
     if m.view == QUEUES { return "queues" }
     if m.spots.is_empty() { return "apps" }
@@ -284,6 +292,12 @@ pub fn Model.go(mut m: Model, path: str) {
         turn(mut m, SETTINGS)
         m.settings = TEAMS_PAGE
         m.sub = if garden.core.among(team_pages(m), path[TEAMS_ROOT.len()..]) { path[TEAMS_ROOT.len()..].clone() } else { "" }
+        return
+    }
+    if path.starts_with("$POSTS_ROOT/") {
+        turn(mut m, SETTINGS)
+        m.settings = POSTS_PAGE
+        m.sub = if garden.core.among(post_pages(m), path[POSTS_ROOT.len()..]) { path[POSTS_ROOT.len()..].clone() } else { "" }
         return
     }
     if path == "apps" { turn(mut m, APPS); return }
@@ -316,6 +330,7 @@ pub fn Model.here(m: Model) -> plasma.Msg {
     if attached_now(m) is .Some(n) { return plasma.Msg { kind: ATTACHED, arg: n } }
     if m.ticket is .Some(i) { return plasma.Msg { kind: TICKET, arg: i } }
     if m.view == SETTINGS && m.settings == TEAMS_PAGE { return to_page(m.sub) }
+    if m.view == SETTINGS && m.settings == POSTS_PAGE { return to_posts(m.sub) }
     if m.view == SETTINGS { return plasma.Msg { kind: SETTING, arg: m.settings } }
     if m.view == APPS && !m.all && m.part != DETAILS && m.spots.len() > 0 && m.spots[m.showing].case is .Some(_) { return part_of(m, m.showing, m.part) }
     if m.view == APPS && m.spots.len() > 0 { plasma.Msg { kind: if m.all { ALL } else { SHOW }, arg: m.showing } } else { plasma.Msg { kind: VIEW, arg: m.view } }
@@ -326,6 +341,7 @@ pub fn Model.everywhere(m: Model) -> Vec<plasma.Msg> {
     for i in 0..VIEWS { out.push(plasma.Msg { kind: VIEW, arg: i }) }
     for i in 0..SETTINGS_PAGES.len() { out.push(plasma.Msg { kind: SETTING, arg: i }) }
     for x in team_pages(m) { out.push(to_page(x)) }
+    for x in post_pages(m) { if !x.starts_with("/new/") { out.push(to_posts(x)) } }
     for i in 0..m.board.tickets.len() { out.push(plasma.Msg { kind: TICKET, arg: i }) }
     if m.board.attachments.len() > 0 { out.push(plasma.Msg { kind: ATTACHED, arg: 0 }) }
     // One ticket's editors.
@@ -755,6 +771,7 @@ fn case_page(m: Model, i: u64, j: u64, k: u64, mut s: plasma.Screen) {
             let told: Vec<u64> = []
             for (i, _) in now { if runs(m, m.turns[i]) && !told.contains(i) { told.push(i); run_views(m, m.turns[i], .Some(path.clone()), mut body) } }
             if now.is_empty() { body.push(verdict(state == .Passing, titled(state.text()), if tests.is_empty() { "Nothing has run yet" } else { count(tests.len(), "test", "tests") })) }
+            if tests.any(|t: garden.core.Test| -> bool { t.last is .Some(_) }) { body.push(promote_link(path)) }
             for t in tests { if !garden.core.among(names, t.name) { test_views(m, t, mut body) } }
         }
     }
@@ -1210,10 +1227,10 @@ fn screen(m: Model, title: str) -> plasma.Screen {
 }
 
 fn settings_page(m: Model, mut s: plasma.Screen) {
-    let symbols = [plasma.Symbol.Server, plasma.Symbol.People, plasma.Symbol.Wrench, plasma.Symbol.Info]
+    let symbols = [plasma.Symbol.Server, plasma.Symbol.People, plasma.Symbol.Document, plasma.Symbol.Wrench, plasma.Symbol.Info]
     for i in 0..SETTINGS_PAGES.len() { s.places.push(plasma.Place { title: SETTINGS_PAGES[i].0.clone(), symbol: symbols[i], message: plasma.Msg { kind: SETTING, arg: i } }) }
     s.selected = m.settings
-    if m.settings == TEAM_PAGE { team_page(m, mut s) } else if m.settings == TEAMS_PAGE { let _ = teams_page(m, mut s) } else if m.settings == DIAGNOSTICS { diagnostics_page(m, mut s) } else { about_page(m, mut s) }
+    if m.settings == TEAM_PAGE { team_page(m, mut s) } else if m.settings == TEAMS_PAGE { let _ = teams_page(m, mut s) } else if m.settings == POSTS_PAGE { let _ = posts_page(m, mut s) } else if m.settings == DIAGNOSTICS { diagnostics_page(m, mut s) } else { about_page(m, mut s) }
 }
 
 /// The server this device belongs to: whether it is reached, who is signed in and where, and what
@@ -1384,7 +1401,7 @@ pub fn draw(m: Model) -> plasma.Screen {
 }
 
 fn draw_view(m: Model) -> plasma.Screen {
-    if m.view == SETTINGS { let s = screen(m, if m.settings == TEAMS_PAGE { teams_title(m) } else { SETTINGS_PAGES[m.settings].0.clone() }); settings_page(m, mut s); return s }
+    if m.view == SETTINGS { let s = screen(m, if m.settings == TEAMS_PAGE { teams_title(m) } else if m.settings == POSTS_PAGE { posts_title(m) } else { SETTINGS_PAGES[m.settings].0.clone() }); settings_page(m, mut s); return s }
     if m.view == TRACK {
         let s = screen(m, if m.ticket is .Some(i) { m.board.tickets[i].name } else { "Track" })
         if attached_now(m) is .Some(n) { attachment_page(m, n, mut s) } else if m.ticket is .Some(i) { ticket_page(m, i, mut s) } else { track_page(m, mut s) }
@@ -1417,7 +1434,10 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
         TICKET => if msg.arg < m.board.tickets.len() { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }
         ATTACHED => if msg.arg < m.board.attachments.len() { let id = m.board.attachments[msg.arg].id(); m.go("track/$id") }
         SETTING => if msg.arg < SETTINGS_PAGES.len() { turn(mut m, SETTINGS); m.settings = msg.arg; m.sub = "" }
-        PLACE => for x in team_pages(m) { if mark_of(x) == msg.arg { turn(mut m, SETTINGS); m.settings = TEAMS_PAGE; m.sub = x.clone(); break } }
+        PLACE => {
+            for x in team_pages(m) { if mark_of(x) == msg.arg { turn(mut m, SETTINGS); m.settings = TEAMS_PAGE; m.sub = x.clone(); break } }
+            for x in post_pages(m) { if mark_of("$POSTS_ROOT$x") == msg.arg { turn(mut m, SETTINGS); m.settings = POSTS_PAGE; m.sub = x.clone(); break } }
+        }
         REFRESH => m.syncing()
         HIDE => m.toast = .None
         COPY_ID | COPY_TITLE => if copied(m, msg) is .Some(_) { m.toast = .Some(.Done { text: if msg.kind == COPY_ID { "Copied the ID" } else { "Copied the ID and title" }, hide: plasma.Msg { kind: HIDE } }) }
@@ -2042,8 +2062,8 @@ test "Settings has the team, diagnostics and the app itself in its sidebar" {
     assert s.tabs.len() == 4 && s.tabs[3].title == "Settings" && s.tabs[3].symbol == .Gear && s.tabs[3].compact && s.tools.is_empty()
     on(mut m, s.tabs[3].message)
     assert m.team_open() && m.path() == "team" && draw(m).tab == 3
-    assert rows(m) == ["Server", "Teams", "Diagnostics", "About"]
-    for (i, path) in [(1u64, "settings/teams"), (2, "settings/diagnostics"), (3, "settings/about"), (0, "team")] {
+    assert rows(m) == ["Server", "Teams", "Posts", "Diagnostics", "About"]
+    for (i, path) in [(1u64, "settings/teams"), (2, "settings/posts"), (3, "settings/diagnostics"), (4, "settings/about"), (0, "team")] {
         on(mut m, draw(m).places[i].message)
         assert m.path() == path && draw(m).selected == i && draw(m).tab == 3 && m.team_open() == (i == 0)
     }

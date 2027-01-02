@@ -47,6 +47,9 @@ GROUPS = [
     ('apps', ''),
     ('server', ''),
     ('organizations', 'A first sign-in|A device changes'),
+    ('posts', 'Each mark|looks as the post will'),
+    ('posts', 'becomes a preview|Only people who were|deployed again'),
+    ('posts', 'What may be private|A person publishes|A refresh'),
     ('editor', ''),
     ('speed', ''),
     ('organizations', ''),
@@ -54,6 +57,7 @@ GROUPS = [
     ('attachments', ''),
     ('systems', ''),
     ('left_out', ''),
+    ('posts', ''),
     ('code', ''),
 ]
 
@@ -61,11 +65,11 @@ GROUPS = [
 # keeps several processors busy while it starts.
 IPHONES = 4
 PHONES, MACHINES = threading.Semaphore(IPHONES), threading.Semaphore(2)
-PHONE_TESTS = r'^(apps|editor|iphone|team|attachments|where|working)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches|^site .*phone'
+PHONE_TESTS = r'^(apps|editor|iphone|team|attachments|where|working|posts)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches|^site .*phone'
 # Those that need Garden for Linux.
-LINUX_TESTS = r'^(server|systems) '
+LINUX_TESTS = r'^(server|systems) |deployed again'
 NEEDS = [(PHONES, PHONE_TESTS),
-         (MACHINES, r'^server .*(One script|site\'s|clean|cloud machine|private network)')]
+         (MACHINES, r'^server .*(One script|site\'s|clean|cloud machine|private network)|^posts .*deployed again')]
 
 
 def names(file):

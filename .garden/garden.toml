@@ -199,6 +199,59 @@ id = "correct"
 name = "An entry is corrected at its address, or taken down with its pictures and videos"
 
 [[scenario]]
+id = "posts"
+name = "Posts about results"
+about = "A result becomes a post that is checked for private things before anybody else can see it."
+
+[[scenario.case]]
+id = "promote"
+name = "A result becomes the preview of a post from either app or an agent, and nothing is published"
+
+[[scenario.case]]
+id = "preview"
+name = "A preview looks as the post will, and only people who may publish can open it"
+
+[[scenario.case]]
+id = "marks"
+name = "What may be private is marked in texts, screenshots and recordings, with what it is and where"
+
+[[scenario.case]]
+id = "solve"
+name = "Each mark is solved by changing, hiding, covering, leaving out or saying it is fine"
+
+[[scenario.case]]
+id = "review"
+name = "An agent reviews the whole post when asked, and its findings stand beside Garden's"
+
+[[scenario.case]]
+id = "seen"
+name = "Only what was looked through last, with nothing open, is published"
+
+[[scenario.case]]
+id = "publish"
+name = "A person publishes, or lets an agent publish one post, and the post says who and when"
+
+[[scenario.case]]
+id = "readable"
+name = "The site is readable without scripts, and a shared link has a title and a picture"
+
+[[scenario.case]]
+id = "newest"
+name = "A refresh shows the newest posts of everybody who may publish"
+
+[[scenario.case]]
+id = "correct"
+name = "A post is corrected at its address, or taken down with its pictures and videos"
+
+[[scenario.case]]
+id = "people"
+name = "Only people who were let in can publish"
+
+[[scenario.case]]
+id = "lasting"
+name = "The front page and docs stay at their addresses, and posts stay when the site is deployed again"
+
+[[scenario]]
 id = "work"
 name = "Where agents work"
 about = "What is being tested now, which tickets and gates it counts for, and who does it."
