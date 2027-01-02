@@ -155,6 +155,7 @@ Garden is driven by agents, over MCP. [`.mcp.json`](../.mcp.json) offers it to a
 | `start_work`, `end_work` | Says which gate of which ticket the agent is at, and that it stopped. An outline turns around that gate's dot in Track, on every device of the team. It proves nothing and changes no gate. Tests need none of it: while they run, the outline turns for every ticket that has their use case |
 | `start_run`, `end_run` | Takes and gives up a turn in this machine's queue |
 | `add_evidence` | Hands in a run's folder or one `output.xml`, or a number, a picture or a link for one gate |
+| `post_screenshots` | Garden writes a comment in the ticket's pull request with the screenshots of its newest passed run, or changes the one it wrote. In a public repository it first asks about what may be private in them |
 | `check_gates` | Finds the pull request's newest commit, reads the tests again, and works out every gate |
 
 None of them creates, changes or runs a Robot test. What a call leaves out stays as it was, and a bad change is refused with the reason.
