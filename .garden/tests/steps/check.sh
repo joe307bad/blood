@@ -537,7 +537,7 @@ T
     list=$(find "$work/runs" -name tests.txt | sort | tail -1); dry=$(robot --dryrun --output NONE --log NONE --report NONE --argumentfile "$list" tests); has "$dry" "It pays"; hasnt "$dry" "It ships"
     told "Once they have passed" "$(answer "$(agent 'start_run {"app":"shop","ticket":"go"}')" "Run them")"
     out=$(agent 'save_scenario {"app":"shop","id":"send","name":"Somebody sends","cases":[{"id":"parcel","name":"It is sent"}]}' 'save_ticket {"id":"new","name":"New","app":"shop","cases":["shop/send/parcel"]}' 'start_run {"app":"shop","ticket":"new"}'); has "$out" "So there is no command"; hasnt "$out" "robot --listener"; told "A ticket whose tests aren't tagged yet" "$(answer "$out")"
-    out=$(agent 'start_run {"app":"shop"}'); has "$out" "No ticket was named, so the command runs everything"; told "Without a ticket" "$(answer "$out" "Run them")"
+    out=$(agent 'start_run {"app":"shop"}'); has "$out" "No ticket was named, so this is a full run"; told "Without a ticket" "$(answer "$out" "Run them")"
     # The same is in the directions that each agent gets when it begins.
     how=$(hello | garden mcp | head -1); for w in "the ticket's own tests" "A full run belongs to a release" "No ticket, pull request or merge waits for it"; do has "$how" "$w"; done ;;
   commit) # A commit nobody has is refused, and an agent hears when a folder isn't what it says it tests.

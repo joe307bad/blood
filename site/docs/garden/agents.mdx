@@ -117,6 +117,8 @@ A ticket's words find it as long as you give no other name or application with t
 
 Asks for this machine's turn to test an `app`, at a `branch` and `commit` (this checkout's, if left out), for a `ticket`. It answers at once: either it is your turn, with the `robot` command that records the run, or what you are waiting for. Then call it again every few minutes. That keeps your place, and gives you the turn if it goes unused; watching `garden status` does neither. After 10 minutes without asking, others go first until you ask again.
 
+With a `ticket`, the command runs only that ticket's own tests: those tagged with its use cases that haven't passed at this commit. That is all its pull request and its merge need, with the tests of other features that the change directly touches. If no test is tagged for the ticket yet, there is no command. Without a ticket it is a full run, which is for a release.
+
 ### end_run
 
 Ends your turn on this machine, so the next may start. Call it as soon as you have handed in the results, and before any longer editing; `start_run` gives you another turn when you are ready to run tests again.

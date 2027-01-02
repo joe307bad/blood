@@ -703,7 +703,8 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
             try { std.sys.Fs.make_dir_all(out)?; std.sys.Fs.write_atomic(listed, options_of(these))? } catch { e => fail garden.core.Invalid { at: listed.clone(), why: "$e" } }
         }
     }
-    if listed == "" { lines.push("No ticket was named, so the command runs everything. That is for a release, which is asked for with `release`, or for a person who wants it. For a ticket, call start_run with `ticket`.\n") }
+    // Also where the benchmarks were left out of it.
+    if ticket is .None && release is .None && x.benchmarks != "only" { lines.push("No ticket was named, so this is a full run. That is for a release, which is asked for with `release`, or for a person who wants it. For a ticket, call start_run with `ticket`.\n") }
     lines.push("Run them with Garden's listener, which records a video and screenshots of the windows each test opens:\n")
     let env = [("GARDEN_TURN", t.id.clone()), ("GARDEN_DB", whole(book_path(argv))), ("GARDEN_BIN", own_path())]
     let robot = "--listener ${quote("${listener(argv)?}:5")} --outputdir ${quote(out)} ${if listed == "" { "" } else { "--argumentfile ${quote(listed)} " }}${quote(tests_dir)}"
