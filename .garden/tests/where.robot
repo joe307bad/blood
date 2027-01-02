@@ -36,21 +36,38 @@ On an iPhone, a dot shows where its results come from and how they went, without
     Stop Looking In
     iPhone Scrolls    ${WORK}/garden.db    track    origin-iphone-meaning    ${MEANING}    2000 scroll 3000
 
-On a Mac, the outline of a dot shows on which kind of machine its tests run
-    [Documentation]    The cloud agent only runs its tests: it doesn't say that it works on the ticket.
+On a Mac, a round line turns around a dot whichever kind of machine runs its tests, and VoiceOver says which
+    [Documentation]    The cloud agent only runs its tests: it doesn't say that it works on the ticket. Then one at home does as well.
     [Tags]    case:garden/origin/runs    AC-2
     ${app}=    Open The Mac App At    track
     A Cloud Agent Runs Tests
-    The Outline On A Mac Is    ${app.pid}    new    square    in progress by Helper on ${AWAY}    origin-mac-cloud-runs
+    The Outline On A Mac Is    ${app.pid}    new    round    in progress by Helper on ${AWAY}    origin-mac-cloud-runs
+    An Agent At Home Works On    new    passed
+    The Outline On A Mac Is    ${app.pid}    new    round    Claude on ${HOME}    origin-mac-both-run
     Nobody Works
+    Wait Until Keyword Succeeds    20s    1s    No Dot Turns On The Mac
     An Agent At Home Works On    own    passed
     The Outline On A Mac Is    ${app.pid}    own    round    in progress by Claude on ${HOME}    origin-mac-own-runs
 
-On an iPhone, the outline of a dot shows on which kind of machine its tests run
+On an iPhone, a round line turns around a dot whichever kind of machine runs its tests, and VoiceOver says which
     [Tags]    case:garden/origin/runs    AC-2
     A Cloud Agent Runs Tests
     Wait Until Keyword Succeeds    20s    2s    The iPhone Shows The Run
-    The Outline On The iPhone Is    new    square    in progress by Helper on ${AWAY}    origin-iphone-cloud-runs
+    The Outline On The iPhone Is    new    round    in progress by Helper on ${AWAY}    origin-iphone-cloud-runs
+    An Agent At Home Works On    new    passed
+    Wait Until Keyword Succeeds    20s    2s    The iPhone Shows The Run    Claude
+    The Outline On The iPhone Is    new    round    Claude on ${HOME}    origin-iphone-both-run
+
+With Reduce Motion the line is a whole circle that stands still, in both apps
+    [Tags]    case:garden/apps/working    case:garden/origin/runs    AC-2
+    A Cloud Agent Runs Tests
+    ${helper}=    Motion Is Reduced On The Mac
+    ${app}=    Open The Mac App At    track    env:DYLD_INSERT_LIBRARIES=${helper}
+    The Outline On A Mac Is    ${app.pid}    new    still    in progress by Helper on ${AWAY}    origin-mac-still
+    Reduce Motion On iPhone    yes
+    Wait Until Keyword Succeeds    20s    2s    The iPhone Shows The Run
+    The Outline On The iPhone Is    new    still    in progress by Helper on ${AWAY}    origin-iphone-still
+    [Teardown]    Run Keywords    Reduce Motion On iPhone    no    AND    Leave Everything
 
 A ticket's page names the agent, the machine, the time and the commit of each gate's results, in both apps
     [Documentation]    Both machines' where there are two, and the older commit where nothing ran at the newest.
@@ -71,18 +88,19 @@ Prepare
     Start iPhone    ${PHONE}    ${ID}    ${WORK}/garden.db
 
 Open The Mac App At
-    [Arguments]    ${place}
-    ${app}=    Start Process    ${OPEN}/Contents/MacOS/Garden    --show    ${place}    env:GARDEN_DB=${WORK}/garden.db
+    [Arguments]    ${place}    &{more}
+    ${app}=    Start Process    ${OPEN}/Contents/MacOS/Garden    --show    ${place}    env:GARDEN_DB=${WORK}/garden.db    &{more}
     Mac Window Should Say    ${app.pid}    origin-opened    Apps
     Reach Into App    ${app.pid}
     Set Test Variable    ${MAC}    ${app.pid}
     RETURN    ${app}
 
 The iPhone Shows The Run
+    [Arguments]    ${agent}=in progress by Helper
     ${now}=    Results As They Are Now
     Iphone Uses    ${now}
     Look Into The iPhone At    track
-    iPhone Lines Say    in progress by Helper
+    iPhone Lines Say    ${agent}
 
 Leave Everything
     Nobody Works

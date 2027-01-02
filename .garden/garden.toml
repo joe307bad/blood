@@ -116,6 +116,10 @@ name = "An agent in another project's folder changes none of an application's te
 id = "cloud"
 name = "A headless cloud agent joins its team from its environment"
 
+[[scenario.case]]
+id = "saving"
+name = "Saving works while many sessions are open and others read all the time"
+
 [[scenario]]
 id = "evidence"
 name = "It keeps what the tests saw"

@@ -39,6 +39,8 @@ static NSString *tree(void) {
       // What a dot is filled with, as one with a cross or a square one, is the dot itself and no picture beside it.
       UIView *in = v.superview;
       if (!(in.layer.cornerRadius > 0 && in.bounds.size.width < 16)) kind = @"image";
+      // A picture's name, as VoiceOver says it. Symbols are small, and stand beside words that say the same.
+      if (kind && r.size.width > 100) text = v.accessibilityLabel ?: @"";
     } else if (v.layer.cornerRadius > 0 && fabs(r.size.width - 2 * v.layer.cornerRadius) < 0.5 && r.size.width < 16) { kind = @"dot"; }
     if (kind) [out addObject:[NSString stringWithFormat:@"%@\t%@\t%.2f %.2f %.2f %.2f\t%@", kind, [text stringByReplacingOccurrencesOfString:@"\n" withString:@" "], r.origin.x, r.origin.y, r.size.width, r.size.height, more]];
   });
