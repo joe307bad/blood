@@ -129,19 +129,6 @@ pub fn Board.save_release(g: Board, all: Vec<Release>, c: ReleaseChange, now: st
     r
 }
 
-/// The last outcome of a test at a commit.
-fn outcome_at(x: Test, runs: Vec<Recording>, commit: str) -> Option<Outcome> {
-    let best: Option<Outcome> = .None
-    // An older Garden may have left the numbers out of `last`, so the recording counts if it is as new.
-    if x.last is .Some(o) { if same(o.commit, commit) { best = .Some(o.clone()) } }
-    for r in runs {
-        if r.app != x.app || !same(r.commit, commit) { continue }
-        if best is .Some(b) { if r.at < b.at { continue } }
-        for z in r.tests { if z.test_id == x.id { best = .Some(r.outcome(z)) } }
-    }
-    best
-}
-
 /// The benchmarks that a release can't do without: those that any of its tickets requires.
 pub fn Release.required(r: Release, g: Board) -> Vec<str> {
     let out: Vec<str> = []
@@ -170,8 +157,8 @@ pub fn Release.stands(r: Release, g: Board, known: Vec<Test>, runs: Vec<Recordin
         p.total += 1
         let y = x.clone()
         for k in known { if k.id == x.id { y.last = k.last.clone() } }
-        let o = outcome_at(y, runs, r.commit) ?? { p.left.push(Lacking { of: x.id.clone(), name: x.name.clone(), file: x.file.clone() }); continue }
-        if o.passed { p.passed += 1 } else { p.failed.push(Lacking { of: x.id.clone(), name: x.name.clone(), file: x.file.clone(), why: o.why.clone() }) }
+        let o = last_at(y, runs, r.commit) ?? { p.left.push(Lacking { of: x.id.clone(), name: x.name.clone(), file: x.file.clone() }); continue }
+        if o.counts() { p.passed += 1 } else { p.failed.push(Lacking { of: x.id.clone(), name: x.name.clone(), file: x.file.clone(), why: if o.passed { o.doubt.clone() } else { o.why.clone() } }) }
     }
     if p.total == 0 { p.lacks.push("${short(r.commit)} has no regression tests") }
     if p.failed.len() > 0 { p.lacks.push("${p.failed.len()} ${if p.failed.len() == 1 { "test" } else { "tests" }} failed") }
@@ -186,8 +173,8 @@ pub fn Release.stands(r: Release, g: Board, known: Vec<Test>, runs: Vec<Recordin
             if !measures { continue }
             let z = y.clone()
             for k in known { if k.id == y.id { z.last = k.last.clone() } }
-            let o = outcome_at(z, runs, r.commit) ?? continue
-            if !o.passed { x.failed = true }
+            let o = last_at(z, runs, r.commit) ?? continue
+            if !o.counts() { x.failed = true }
             for n in o.numbers {
                 if a.today(n.of) != path { continue }
                 if x.value is .Some(v) { if !b.fits(v, x.unit) || b.fits(n.value, n.unit) && o.at < x.at { continue } }

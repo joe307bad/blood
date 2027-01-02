@@ -133,6 +133,7 @@ fn short(commit: str) -> str { commit[..std.num.min(7, commit.len())].clone() }
 fn outcome_text(o: garden.core.Outcome) -> str {
     let out = "${if o.passed { "passed" } else { "FAILED" }} at ${if o.commit == "" { "an unknown commit" } else { short(o.commit) }} on ${o.machine}, ${o.at}"
     if !o.passed && o.why != "" { out.push(": ${o.why}") }
+    if o.doubt != "" { out.push("; it turns no gate green: ${o.doubt}") }
     out.push("; ${o.shots.len()} screenshots")
     out.push(if o.video is .Some(_) { ", a video" } else if o.no_video != "" { ", no video: ${o.no_video}" } else { "" })
     out
@@ -156,7 +157,7 @@ fn status(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec<garden.c
             if mine.is_empty() { continue }
             tested += 1
             let good = true
-            for t in mine { if t.last is .Some(o) { if !o.passed { good = false } } else { good = false } }
+            for t in mine { if t.last is .Some(o) { if !o.counts() { good = false } } else { good = false } }
             if good { passing += 1 } else { failing += 1 }
         } }
         out.push("${a.name} (${a.id}): $cases use cases, $tested with tests, $passing passing${if failing > 0 { ", $failing failing or not run" } else { "" }}\n")
@@ -714,8 +715,10 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
     }
     // Also where the benchmarks were left out of it.
     if ticket is .None && release is .None && x.benchmarks != "only" { lines.push("No ticket was named, so this is a full run. That is for a release, which is asked for with `release`, or for a person who wants it. For a ticket, call start_run with `ticket`.\n") }
-    lines.push("Run them with Garden's listener, which records a video and screenshots of the windows each test opens:\n")
-    let env = [("GARDEN_TURN", t.id.clone()), ("GARDEN_DB", whole(book_path(argv))), ("GARDEN_BIN", own_path())]
+    lines.push("Run them with Garden's listener, which records a video and screenshots of the windows each test opens, and which version ran. Without it, or with files that aren't committed, results turn no gate green:\n")
+    let env: Vec<(str, str)> = [("GARDEN_TURN", t.id.clone()), ("GARDEN_DB", whole(book_path(argv))), ("GARDEN_BIN", own_path())]
+    // Tests in another repository than the application: the version is the application's.
+    if last_line(git(["rev-parse", "--show-toplevel"], tests_dir).output) != last_line(git(["rev-parse", "--show-toplevel"], p.project).output) { env.push(("GARDEN_PROJECT", p.project.clone())) }
     let robot = "--listener ${quote("${listener(argv)?}:5")} --outputdir ${quote(out)} ${if listed == "" { "" } else { "--argumentfile ${quote(listed)} " }}${quote(tests_dir)}"
     if on_windows() {
         // For PowerShell; Garden's own quoting is right for it as long as nothing holds a quote.
@@ -727,7 +730,7 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
         for (k, v) in env { lines.push("$k=${quote(v)} ") }
     }
     lines.push("robot $robot\n")
-    lines.push("${if listed == "" { "Add `--test NAME` to run one." } else { "If the project has a runner of its own, give it the same folder: the names are in ${quote(listed)}." }} Then hand in ${quote(out)} with add_evidence. Keep the turn for a short fix and a rerun. Call end_run as soon as you have handed in the results, and before any longer editing. If others ask for it, a turn without test activity for ${garden.core.span(garden.core.PATIENCE)} passes on; Garden doesn't see tests run without its listener, so call start_run again if those take longer.")
+    lines.push("${if listed == "" { "Add `--test NAME` to run one." } else { "If the project has a runner of its own, give it the same listener and folder: the names are in ${quote(listed)}." }} Then hand in ${quote(out)} with add_evidence. Keep the turn for a short fix and a rerun. Call end_run as soon as you have handed in the results, and before any longer editing. If others ask for it, a turn without test activity for ${garden.core.span(garden.core.PATIENCE)} passes on; Garden doesn't see tests run without its listener, so call start_run again if those take longer.")
     lines.push(waiting_text(t, all, t.heard))
     lines
 }
@@ -945,7 +948,14 @@ fn add_evidence(argv: Vec<str>, had: Vec<Given>, x: Hand, me: Begun) -> str need
     let _ = book.found_tests(a.id, read_tests(a, p.tests)) catch { e => fail garden.core.Invalid { at: p.tests.clone(), why: e.why.clone() } }
     let (commit, branch, ticket) = match turn {
         .Some(t) => (t.commit.clone(), t.branch.clone(), if x.ticket != "" { x.ticket.clone() } else { t.ticket.clone() })
-        .None => (last_line(git(["rev-parse", "HEAD"], p.project).output), last_line(git(["rev-parse", "--abbrev-ref", "HEAD"], p.project).output), x.ticket.clone())
+        // What is checked out here now may be another version than the one that ran.
+        .None => {
+            let ran_at = extra.commit()
+            let any = false
+            for f in found { if extra.saw(f) { any = true } }
+            if ran_at == "" || !any { fail garden.core.Invalid { at: x.output.clone(), why: "Garden didn't see these tests run, and there is no turn that says which version they are of, so nothing is recorded. Call start_run and run the command it gives: it has Garden's listener" } }
+            (ran_at, if extra.seen is .Some(s) { s.branch.clone() } else { "" }, x.ticket.clone())
+        }
     }
     let tests = book.tests(a.id) catch { e => fail sorry(e) }
     let here_ = read_tests(a, p.tests)
@@ -954,6 +964,7 @@ fn add_evidence(argv: Vec<str>, had: Vec<Given>, x: Hand, me: Begun) -> str need
     let trouble: str = ""
     let (good, bad, pictures, videos): (u64, u64, u64, u64) = (0, 0, 0, 0)
     let skipped: Vec<str> = []
+    let doubts: Vec<str> = []
     let said_: str = ""
     let count_: u64 = 0
     for f in found {
@@ -972,13 +983,15 @@ fn add_evidence(argv: Vec<str>, had: Vec<Given>, x: Hand, me: Begun) -> str need
             for s in e.shots { keep_picture(mut book, argv, beside(dir, s.file), s.step, s.at_ms, mut ran.shots, mut trouble) }
             if e.video != "" { try { let (v, why) = garden.team.keep_file(mut book, book_path(argv), beside(dir, e.video), "video")?; if why != "" { trouble = why }; ran.video = .Some(v) } catch { garden.records.Error { why } => ran.no_video = why } } else { ran.no_video = e.no_video.clone() }
         }
+        ran.doubt = extra.doubt(f, commit)
+        if ran.doubt != "" && !garden.core.among(doubts, ran.doubt) { doubts.push(ran.doubt.clone()) }
         if extra.tests.is_empty() { ran.no_video = "it ran without Garden's listener" }
         if ran.passed { good += 1 } else { bad += 1 }
         pictures += ran.shots.len()
         if ran.video is .Some(_) { videos += 1 }
         let t = garden.core.Test { id: ran.test_id.clone(), app: a.id.clone(), name: ran.name.clone(), file: ran.file.clone(), tags: ran.tags.clone() }
         for old in tests { if old.id == ran.test_id { t = old.clone() } }
-        t.last = .Some(garden.core.Outcome { passed: ran.passed, why: ran.why.clone(), commit: commit.clone(), message: message.clone(), branch: branch.clone(), at: rec.at.clone(), machine: machine.clone(), agent: rec.agent.clone(), kind: rec.kind.clone(), ms: ran.ms, recording: rec.id.clone(), shots: ran.shots.clone(), video: ran.video.clone(), no_video: ran.no_video.clone(), numbers: ran.numbers.clone() })
+        t.last = .Some(garden.core.Outcome { passed: ran.passed, why: ran.why.clone(), commit: commit.clone(), message: message.clone(), branch: branch.clone(), at: rec.at.clone(), machine: machine.clone(), agent: rec.agent.clone(), kind: rec.kind.clone(), ms: ran.ms, recording: rec.id.clone(), shots: ran.shots.clone(), video: ran.video.clone(), no_video: ran.no_video.clone(), numbers: ran.numbers.clone(), doubt: ran.doubt.clone() })
         book.outcome(t) catch { e => fail sorry(e) }
         for y in ran.numbers {
             let one = garden.core.Measured { measured: y.of.clone(), value: y.value, unit: y.unit.clone(), at: rec.at.clone(), commit: commit.clone(), message: message.clone(), branch: branch.clone(), machine: machine.clone(), agent: rec.agent.clone(), kind: rec.kind.clone(), robot: ran.name.clone(), passed: ran.passed, n: count_, recording: rec.id.clone() }
@@ -992,6 +1005,7 @@ fn add_evidence(argv: Vec<str>, had: Vec<Given>, x: Hand, me: Begun) -> str need
     book.record(rec) catch { e => fail sorry(e) }
     prune(mut book, argv, me.replaced()) catch { e => fail sorry(e) }
     let out = "Recorded ${good + bad} tests of ${a.name} at ${short(commit)} on $machine: $good passed, $bad failed; $pictures screenshots, $videos videos."
+    if !doubts.is_empty() { out.push(" THEY TURN NO GATE GREEN: ${garden.core.joined(doubts, "; ")}. They are kept. Commit what you changed, call start_run for that commit and run the command it gives.") }
     if videos < good + bad { out.push(" A test without a video says why on its page.") }
     if trouble != "" { out.push(" Pictures aren't at the server yet: $trouble.") }
     if count_ > 0 { out.push("\n$count_ measured:$said_") }

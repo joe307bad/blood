@@ -76,7 +76,7 @@ pub fn result_of(t: Ticket, app: str, tests: Vec<Test>) -> (Entry, Vec<(str, Fil
     mine.sort_by(|a: Test, b: Test| -> Ordering { let (x, y) = ("${a.file} ${a.name}", "${b.file} ${b.name}"); if x < y { .Less } else if x > y { .Greater } else { .Equal } })
     for x in mine {
         let o = x.last ?? { e.unseen += 1; continue }
-        if !same(o.commit, head) { e.unseen += 1; continue }
+        if !same(o.commit, head) || o.doubt != "" { e.unseen += 1; continue }
         let s = Shown { name: x.name.clone(), passed: o.passed }
         let all: Vec<(File, str)> = []
         // `Log` is how a test shows a picture, and says nothing of what is in it.
