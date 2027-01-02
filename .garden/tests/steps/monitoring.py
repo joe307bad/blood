@@ -171,7 +171,7 @@ class monitoring:
         """Each day it said, with its numbers, in the order in which they came."""
         days = {}
         for one in heard.split('\n'):
-            for day, numbers in re.findall(r'(Today, So Far|[A-Z][a-z]+day, [A-Z][a-z]+ \d+)(?:\||, )(\d+ came in, \d+ merged)', one):
+            for day, numbers in re.findall(r'(Today, So Far|[A-Z][a-z]+day, [A-Z][a-z]+ \d+)(?:\||, (?:Tickets: )?)(\d+ came in, \d+ merged)', one):
                 assert days.setdefault(day, numbers) == numbers, (day, numbers, days[day])
         return list(days.items())
 
@@ -203,6 +203,8 @@ class monitoring:
             time.sleep(4)
             self._look(d, 'monitor-%s-%d' % (kind, days), 'Monitor', 'Last 24 Hours', 'Left and grey: came in')
             heard = self._voice(d, kind)
+            if days == 7:  # which has scrolled it to its end
+                self._look(d, 'monitor-%s-list' % kind, 'Today, So Far')
             lacking = [n for n in self._numbers(shop, days, app) if n not in heard]
             rows = shop.rows_of(days, app)
             lacking += [r for r in rows if isinstance(r, str) and r not in heard]
