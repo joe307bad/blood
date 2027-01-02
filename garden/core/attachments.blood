@@ -43,11 +43,14 @@ fn begins(b: [u8], from: u64, with: [u8]) -> bool {
     true
 }
 
+/// Whether one time as text is before another. A time leaves out the zeros it ends in, so 54.3Z is before 54.31Z, though
+/// "Z" comes after "1".
+fn earlier(a: str, b: str) -> Ordering { a.replace("Z", "").cmp(b.replace("Z", "")) }
 /// The attachments of ticket `i`, the first that was added first.
 pub fn Board.attached(g: Board, i: u64) -> Vec<Attachment> requires i < g.tickets.len() {
     let out: Vec<Attachment> = []
     for a in g.attachments { if a.ticket == g.tickets[i].id { out.push(a.clone()) } }
-    out.sort_by(|a: Attachment, b: Attachment| -> Ordering { if a.at == b.at { a.file.name.cmp(b.file.name) } else { a.at.cmp(b.at) } })
+    out.sort_by(|a: Attachment, b: Attachment| -> Ordering { if a.at == b.at { a.file.name.cmp(b.file.name) } else { earlier(a.at, b.at) } })
     out
 }
 /// Where an attachment is on the board, by its id: with all of its ticket's id or only the words of it.
@@ -106,6 +109,11 @@ test "a file is known by what is in it, and one that doesn't work says what does
     for start in [[37u8, 80, 68, 70, 45, 49], [0u8, 0, 0, 0, 0, 0]] { whys.push(try { let _ = attachable("notes.png", start)?; "" } catch { Invalid { at, why } => "$at $why" }) }
     whys.push(try { small_enough("notes.png", MOST_BYTES)?; small_enough("notes.png", MOST_BYTES + 1)?; "" } catch { Invalid { at, why } => "$at $why" })
     for why in whys { assert why.starts_with("notes.png ") && why.contains("PNG, JPEG") && why.contains("100 MB") }
+}
+
+test "what was added first is first, also when its time ends in a zero" {
+    assert earlier("2027-01-01T18:30:54.30211Z", "2027-01-01T18:30:54.302115Z") == .Less && earlier("2027-01-01T18:30:54Z", "2027-01-01T18:30:54.1Z") == .Less
+    assert earlier("2027-01-01T18:30:55Z", "2027-01-01T18:30:54.9Z") == .Greater && earlier("2027-01-01T18:30:54Z", "2027-01-01T18:30:54Z") == .Equal
 }
 
 test "attachments are a ticket's own, follow it, and are no part of its gates" {
