@@ -64,14 +64,16 @@ fn monitor_page(m: Model, day: str, mut s: plasma.Screen) {
     for w in words { items.push(w.clone()) }
     if !f.unclear.is_empty() { items.push(.Link { title: "Merged, Not Known When", note: "${f.unclear.len()}", symbol: .Circle, color: .Secondary, spoken: .Decorative, message: monitor_msg(UNCLEAR) }) }
     s.body.push(.Group { title: "Merged and Came In", items })
-    let rows: Vec<plasma.View> = []
+    // A table, as it makes only the lines that are in sight: ninety buttons take an iPhone longer than all the rest.
+    let (lines, before): (Vec<plasma.Line>, str) = ([], "")
     for n in 0..f.days.len() {
         let d = f.days[f.days.len() - 1 - n]
         // What was before anything was kept is one line, not a row of zeros.
-        if !d.known { rows.push(plasma.note("Before ${garden.core.day_short(f.since ?? d.day)} nothing was kept, so nobody knows.")); break }
-        rows.push(.Link { title: if n == 0 { "Today, So Far" } else { garden.core.day_said(d.day) }, note: "${came_in(d.came())}, ${d.merged.len()} merged", symbol: if d.merged.is_empty() { .Circle } else { .Check }, color: if d.merged.is_empty() { .Secondary } else { .Accent }, spoken: .Decorative, message: plasma.Msg { kind: MONITOR, arg: d.day } })
+        if !d.known { before = "Before ${garden.core.day_short(f.since ?? d.day)} nothing was kept, so nobody knows."; break }
+        lines.push(plasma.Line { title: if n == 0 { "Today, So Far" } else { garden.core.day_said(d.day) }, cells: [plasma.Cell.Words { text: "${came_in(d.came())}, ${d.merged.len()} merged" }], message: plasma.Msg { kind: MONITOR, arg: d.day } })
     }
-    s.body.push(.Group { title: "Days", items: rows })
+    if !lines.is_empty() { s.body.push(.Table { first: "Day", columns: [plasma.Column { title: "Tickets" }], lines }) }
+    if before != "" { s.body.push(plasma.note(before)) }
 }
 
 fn flow_words(f: garden.core.Flow) -> Vec<str> {
