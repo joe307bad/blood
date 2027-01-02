@@ -133,7 +133,7 @@ fn post_screenshots(argv: Vec<str>, x: PostShots) -> str needs { garden.team.Len
     if !x.fine.is_empty() || !x.cover.is_empty() {
         let held = lock(argv)?
         defer held.release()
-        let book = open(argv)?
+        let book = open(argv, false)?
         defer book.close()
         // Another session may have decided something since.
         choices = (book.choices(t.id) catch { e => fail sorry(e) }).with(mine)
@@ -218,7 +218,7 @@ fn written(pr: str, was: Option<garden.team.Comment>, body: str, first: str, oth
 fn keep_shots(argv: Vec<str>, id: str, e: garden.core.Evidence, mark: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { garden.core.Invalid } {
     let held = lock(argv)?
     defer held.release()
-    let book = open(argv)?
+    let book = open(argv, false)?
     defer book.close()
     let g = book.board() catch { err => fail sorry(err) }
     let i = g.ticket(id) ?? fail garden.core.Invalid { at: id.clone(), why: "there is no such ticket" }

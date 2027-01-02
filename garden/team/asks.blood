@@ -93,7 +93,7 @@ pub fn ask_github_for_all(db: str, machine: str, token: str) -> bool needs { std
     // One on this computer. Another computer sees in the team's data that somebody has just begun.
     let one = std.sys.Fs.lock_path_within("$db.github.lock", std.time.seconds(0)) catch { _ => return false }
     defer one.release()
-    let b = garden.records.Book.open(db)?
+    let b = garden.records.Book.open(db, false)?
     defer b.close()
     b.by = "GitHub"
     b.machine = machine.clone()
