@@ -167,7 +167,7 @@ fn fetch(mut m: garden.app.Model, path: str, files: std.sync.Channel<Vec<garden.
 }
 
 /// Whether the page is one of those whose buttons are deeds: see `garden.app.Deed`.
-fn in_rooms(at: str) -> bool { at.starts_with("settings/teams") || at.starts_with("settings/posts") || at.contains("#benchmark") || at.starts_with("track/") }
+fn in_rooms(at: str) -> bool { at.starts_with("settings/teams") || at.starts_with("settings/posts") || at.contains("#benchmark") || at.starts_with("track/") || at.starts_with("releases") }
 
 /// Puts in place what was done beside the window.
 fn hear(mut m: garden.app.Model, path: str, move n: News) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, plasma.mac.Kit } {

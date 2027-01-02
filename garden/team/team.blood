@@ -120,6 +120,7 @@ fn filled(mut b: garden.records.Book, db: str, move g: garden.core.Board, known:
     for t in known { if t.missing { m.away.push(t.clone()) } }
     m.runs = runs
     m.numbers = m.board.follows(b.numbers()?)
+    m.releases = b.releases()?
     m.now = std.time.format_rfc3339(std.sys.Clock.wall())
     m.turns = b.turns()?
     m.machines = b.machines()?
@@ -291,6 +292,40 @@ fn do_it(mut b: garden.records.Book, path: str, kind: u32, what: str, about: Nam
     done
 }
 
+/// Makes a release, or changes one: what the Releases page's buttons ask for. Who did it is who is signed in here.
+fn change_release(mut b: garden.records.Book, g: garden.core.Board, verb: str, at: str, ticket: str, typed: str) -> Done needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+    let all = b.releases()?
+    let now = std.time.format_rfc3339(std.sys.Clock.wall())
+    let who = if b.team()? is .Some(j) { j.team.holder().preferred_username ?? "" } else { "" }
+    let by = if who == "" { "somebody on this device" } else { who }
+    let r: garden.core.Release = if verb == "release-new" {
+        if garden.core.release_at(all, garden.core.release_name(at, typed)) is .Some(_) { fail garden.core.Invalid { at: typed.clone(), why: "is there already" } }
+        g.save_release(all, garden.core.ReleaseChange { app: at.clone(), version: typed.clone() }, now, by)?
+    } else {
+        let old = all[garden.core.release_at(all, at) ?? fail garden.core.Invalid { at: at.clone(), why: "isn't there any more" }].clone()
+        let c = garden.core.ReleaseChange { app: old.of.clone(), version: old.version.clone() }
+        if verb == "release-remove" {
+            if old.out != "" { fail garden.core.Invalid { at: old.version.clone(), why: "is out, and stays" } }
+            b.forget_release(old)?
+            return Done { changed: true, reached: true, go: "releases" }
+        }
+        if verb == "release-out" {
+            let p = old.stands(g, b.known_tests()?, b.recordings()?, b.numbers()?, all)
+            old.goes_out(p, if typed == "" { [] } else { [typed.clone()] }, now, by)?
+        } else {
+            if verb == "release-about" { c.about = .Some(typed.clone()) } else {
+                let ids: Vec<str> = []
+                for t in old.tickets { if t != ticket { ids.push(t.clone()) } }
+                if verb == "release-with" { ids.push(ticket.clone()) }
+                c.tickets = .Some(ids)
+            }
+            g.save_release(all, c, now, by)?
+        }
+    }
+    b.keep_release(r)?
+    Done { changed: true, reached: true, go: "releases/${r.of}/${r.version}" }
+}
+
 /// Marks a use case as a benchmark, changes its range, or what a ticket can't do without. `what` is from `garden.app.Model.marks`.
 fn change_marks(mut b: garden.records.Book, path: str, what: str) -> Done needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
     // As an agent that changes something does, so that neither writes over the other.
@@ -308,6 +343,7 @@ fn change_marks(mut b: garden.records.Book, path: str, what: str) -> Done needs 
         b.keep(g, g.save_ticket(garden.core.TicketChange { id: at.clone(), required: .Some(must) }, .None)?)?
         return Done { changed: true, reached: true, go: "track/$at" }
     }
+    if verb.starts_with("release-") { return change_release(mut b, g, verb, at, other, typed)? }
     let c = g.case_at(at) ?? fail garden.core.Invalid { at: at.clone(), why: "isn't there any more" }
     let now = c.benchmark ?? garden.core.Benchmark { measure: "", by_hand: true }
     match verb {

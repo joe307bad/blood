@@ -247,7 +247,7 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
         }
         s.body.push(.Group { title: "Gates", items })
     }
-    if !m.editing { ticket_benchmarks(m, t, mut s.body); attachments(m, i, mut s.body) }
+    if !m.editing { ticket_release(m, t, mut s.body); ticket_benchmarks(m, t, mut s.body); attachments(m, i, mut s.body) }
     let cases: Vec<plasma.View> = []
     for x in t.cases {
         let at = try { m.board.find(garden.core.Path.parse(x)?)? } catch { _ => continue }

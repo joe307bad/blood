@@ -90,8 +90,10 @@ const KEPT: u64 = 14 * 86400
 /// The recordings to keep, of `runs` with the newest first: the last of every test, also of one whose
 /// file is missing, for it may come back; those that tickets rely on; and each branch's newest, because
 /// its ticket's gates may not have been checked since.
-pub fn kept_runs(tickets: Vec<Ticket>, known: Vec<Test>, runs: Vec<Recording>, now: str) -> Vec<str> {
+pub fn kept_runs(tickets: Vec<Ticket>, known: Vec<Test>, runs: Vec<Recording>, now: str, releases: Vec<Release> = []) -> Vec<str> {
     let keep = relied_on(known)
+    // What a release was tested with stays with it: the last run of each test at its commit.
+    for l in releases { let had: Vec<str> = []; for r in runs { if l.commit != "" && r.app == l.of && same(r.commit, l.commit) { for x in r.tests { if !among(had, x.test_id) { had.push(x.test_id.clone()); keep.push(r.id.clone()) } } } } }
     for t in tickets { for r in t.relied { keep.push(r.clone()) }; for r in relied_on(own_tests(t, known, runs)) { keep.push(r.clone()) } }
     let seen: Vec<str> = []
     for r in runs {

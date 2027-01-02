@@ -102,7 +102,7 @@ An iPhone that is lent to a test has nothing of the test before it
 The gear on a Mac opens Settings, where the team's button was
     [Tags]    case:garden/apps/settings    AC-1    AC-2
     # The gear is a tab as Track is; pressed from there, by its message.
-    Mac Scrolls    ${OPEN}    ${DB}    track    mac-settings-gear    ${{['Server', 'Teams', 'Posts', 'Diagnostics', 'About', 'Not signed in']}}    2000 3 3
+    Mac Scrolls    ${OPEN}    ${DB}    track    mac-settings-gear    ${{['Server', 'Teams', 'Posts', 'Diagnostics', 'About', 'Not signed in']}}    2000 3 4
 
 Settings opens on a Mac, with its pages in a sidebar
     [Tags]    case:garden/apps/settings    AC-1    AC-2    AC-3    AC-4

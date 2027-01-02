@@ -142,6 +142,38 @@ pub fn Book.numbers(mut b: Book) -> Vec<garden.core.Measured> needs { std.sys.Fs
 }
 pub fn Book.measured(mut b: Book, m: garden.core.Measured) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.put("recordings", m.id(), std.json.encode(m))? }
 
+/// Every release. They lie beside the recordings: see garden/core/releases.blood.
+pub fn Book.releases(mut b: Book) -> Vec<garden.core.Release> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: Vec<garden.core.Release> = []
+    for t in b.begun("release-")? { try { out.push(std.json.decode<garden.core.Release>(t)?) } catch { std.json.Bad { .. } => {} } }
+    for t in b.begun("releasetest-")? {
+        let found = std.json.decode<garden.core.Tested>(t) catch { std.json.Bad { .. } => continue }
+        for i in 0..out.len() { if out[i].released == found.tested { out[i] = out[i].found(found) } }
+    }
+    for t in b.begun("releaseout-")? {
+        let r = std.json.decode<garden.core.Release>(t) catch { std.json.Bad { .. } => continue }
+        if garden.core.release_at(out, r.released) is .Some(i) { out[i] = r.clone() } else { out.push(r.clone()) }
+    }
+    out
+}
+/// What people say of a release. What its test found stays as `keep_tested` has it.
+pub fn Book.keep_release(mut b: Book, r: garden.core.Release) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    b.put("recordings", r.id(), std.json.encode(r.found(garden.core.Tested { tested: r.released.clone() })))?
+    if r.out != "" { b.put("recordings", r.out_id(), std.json.encode(r))? }
+}
+pub fn Book.keep_tested(mut b: Book, t: garden.core.Tested) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.put("recordings", t.id(), std.json.encode(t))? }
+pub fn Book.forget_release(mut b: Book, r: garden.core.Release) needs { std.sys.Fs, std.sys.Clock } fails { Error } { for id in [r.id(), r.tested().id(), r.out_id()] { b.gone("recordings", id)? } }
+/// Releases go by today's ids of their application and their tickets.
+fn Book.rename_releases(mut b: Book, g: garden.core.Board) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    for r in b.releases()? {
+        let now = g.renamed(r)
+        if now == r { continue }
+        if now.released != r.released { b.forget_release(r)? }
+        b.keep_release(now)?
+        if now.commit != "" || now.merges.len() > 0 { b.keep_tested(now.tested())? }
+    }
+}
+
 fn required_of(g: garden.core.Board, id: str) -> Vec<str> { for t in g.tickets { if t.id == id { return t.required.clone() } }; [] }
 /// What changed of which use cases are benchmarks, of their ranges, and of which benchmarks a ticket can't do without.
 fn Book.keep_marks(mut b: Book, before: garden.core.Board, after: garden.core.Board) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
@@ -172,6 +204,7 @@ pub fn Book.keep(mut b: Book, before: garden.core.Board, after: garden.core.Boar
     for t in after.tickets { b.put("tickets", t.id, std.json.encode(t))? }
     for a in after.attachments { b.put("tickets", a.id(), std.json.encode(a))? }
     b.keep_marks(before, after)?
+    b.rename_releases(after)?
     for a in before.attachments { let still = false; for x in after.attachments { if x.id() == a.id() { still = true } }; if !still { b.gone("tickets", a.id())? } }
     for a in before.apps { let still = false; for x in after.apps { if x.id == a.id { still = true } }; if !still { b.gone("apps", a.id)? } }
     for t in before.tickets { let still = false; for x in after.tickets { if x.id == t.id { still = true } }; if !still { b.gone("tickets", t.id)? } }
