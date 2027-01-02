@@ -269,7 +269,7 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     if t.branch != "" { small.push("Branch ${t.branch}") }
     if t.head != "" { small.push("Newest commit ${short(t.head)}") }
     if t.checked != "" { small.push("Gates last checked ${moment(t.checked)}") }
-    if garden.core.last_spent(t.id, m.runs) is .Some((s, n)) { small.push("Last run took ${s.text(n)}") }
+    if t.last_spent(m.runs) is .Some((s, n)) { small.push("Last run took ${s.text(n)}") }
     let lines: Vec<plasma.View> = []
     for x in small { lines.push(plasma.View.Text { text: x.clone(), style: .Footnote, color: .Secondary }) }
     if lines.len() > 0 { s.body.push(.Column { items: lines, space: .Tight }) }

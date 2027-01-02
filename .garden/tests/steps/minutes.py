@@ -72,11 +72,11 @@ class minutes:
         shop, database, log = os.path.join(folder, 'shop'), os.path.join(folder, 'garden.db'), os.path.join(folder, 'when.txt')
         os.makedirs(os.path.join(shop, 'tests'))
         git = lambda *a: subprocess.run(['git', '-c', 'user.email=test@example.com', '-c', 'user.name=test', *a], cwd=shop, check=True, capture_output=True)
-        line = '    Evaluate    open($LOG, "a").write("%s %%s %%f\\n" %% ($TEST_NAME, __import__("time").time()))\n'
-        one = '%s\n    [Tags]    case:shop/sell/%s\n' + line % 'from' + '    Sleep    %d\n' + line % 'to'
+        note = lambda way: '    Evaluate    open($LOG, "a").write("%s " + $TEST_NAME + " " + str(time.time()) + chr(10))    modules=time\n' % way
+        one = lambda name, case, long: '%s\n    [Tags]    case:shop/sell/%s\n%s    Sleep    %d\n%s' % (name, case, note('from'), long, note('to'))
         for name, tests in (('all', [('One', 'all', 5), ('Two', 'all', 5), ('Three', 'all', 5), ('Four', 'all', 5)]), ('pay', [('Pay', 'pay', 4)])):
             with open(os.path.join(shop, 'tests', name + '.robot'), 'w') as f:
-                f.write('*** Test Cases ***\n' + ''.join(one % t for t in tests))
+                f.write('*** Test Cases ***\n' + ''.join(one(*t) for t in tests))
         git('init', '-q', '-b', 'main', '.'), git('add', '.'), git('commit', '-qm', 'one')
         full, short = Session(shop, database, 'joes-mac'), Session(shop, database, 'joes-mac')
         full.call('save_app', id='shop', name='Shop', tests={'folder': 'tests'})
@@ -114,7 +114,7 @@ class minutes:
         assert [w for w, _, _ in when] == ['from', 'to'] * 5, when
         assert [n for w, n, _ in when if w == 'from'][-1] == 'Four' and '4 passed, 0 failed' in whole, (when, whole)
         assert 'stands still between two tests' in status and re.search(r"stood still \d+ .*for tickets' runs", whole), status + whole
-        return 'asked while the first of four tests ran, and had its turn %d s later\n\n%s\n\n%s' % (waited, status[status.index('Queues:'):].strip(), whole)
+        return 'asked while the first of four tests ran, and had its turn %d s later\n\n%s\n\n%s' % (waited, re.split(r"\nAn agent's session", status[status.index('Queues:'):])[0].strip(), whole)
 
     @keyword
     def every_part_is_as_long_as_it_was(self, said):

@@ -307,7 +307,7 @@ fn describe_ticket(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec
     if !t.plan.mockups.is_empty() { out.push("${t.plan.mockups.len()} mockups\n") }
     out.push(attachments_text(g, i))
     if t.checked != "" { out.push("gates last checked ${t.checked}\n") }
-    if garden.core.last_spent(t.id, runs) is .Some((s, n)) { out.push("its last run took ${s.text(n)}\n") }
+    if t.last_spent(runs) is .Some((s, n)) { out.push("its last run took ${s.text(n)}\n") }
     out
 }
 

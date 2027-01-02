@@ -32,15 +32,15 @@ pub fn Extra.spent(e: Extra, turn: Option<Turn>) -> Option<Spent> {
 
 /// The runs of a ticket's newest turn that say where their time went: the longest of them, and how many there are. Runs of one
 /// turn go side by side, so the longest is what people waited for.
-pub fn last_spent(ticket: str, runs: Vec<Recording>) -> Option<(Spent, u64)> {
+pub fn Ticket.last_spent(t: Ticket, runs: Vec<Recording>) -> Option<(Spent, u64)> {
     let newest: Option<Recording> = .None
-    for r in runs { if r.ticket == ticket && r.spent is .Some(_) { if newest is .Some(n) { if r.at <= n.at { continue } }; newest = .Some(r.clone()) } }
+    for r in runs { if r.ticket != "" && is_ticket(t, r.ticket) && r.spent is .Some(_) { if newest is .Some(n) { if r.at <= n.at { continue } }; newest = .Some(r.clone()) } }
     let s = (newest ?? return .None).spent ?? return .None
     let n: u64 = 1
     if s.turn != "" {
         n = 0
         let turn = s.turn.clone()
-        for r in runs { if r.ticket == ticket { if r.spent is .Some(x) { if x.turn == turn { n += 1; if x.before + x.setup + x.tests > s.before + s.setup + s.tests { s = x.clone() } } } } }
+        for r in runs { if r.ticket != "" && is_ticket(t, r.ticket) { if r.spent is .Some(x) { if x.turn == turn { n += 1; if x.before + x.setup + x.tests > s.before + s.setup + s.tests { s = x.clone() } } } } }
     }
     .Some((s, n))
 }
@@ -86,7 +86,7 @@ fn timed(ticket: str, at: str, turn: str, tests: u64) -> Recording {
 }
 test "a ticket shows the longest run of its newest turn" {
     let runs: Vec<Recording> = [timed("x", "1", "old", 900), timed("x", "2", "new", 60), timed("x", "3", "new", 20), timed("x", "4", "", 0), timed("y", "5", "other", 5)]
-    let (s, n) = last_spent("x", runs) ?? { assert false; return }
+    let (s, n) = Ticket { id: "nv6r6-x", name: "X", app: "a" }.last_spent(runs) ?? { assert false; return }
     assert s.tests == 60 && n == 2 && s.text(n) == "1 min: 1 min of tests (the longest of 2 runs side by side)"
-    assert last_spent("z", runs) is .None
+    assert Ticket { id: "nv6r6-z", name: "Z", app: "a" }.last_spent(runs) is .None
 }
