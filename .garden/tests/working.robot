@@ -161,13 +161,15 @@ A running test whose use case isn't in Garden yet opens its run, with its steps 
     Robot Runs    A coupon is taken
     Open The Mac App At    shop/sell/till\#results
     Click Mac Tool    Shop Tests Running
-    Mac Window Should Say    ${MAC}    running-mac-unknown    Shop Tests    A coupon is taken    Running now, step 2 of 2    without=The till opens
+    Mac Window Should Say    ${MAC}    running-mac-unknown    Shop Tests    A coupon is taken    Running now, step 3    without=The till opens
     Show On Mac    This Run
     Mac Window Should Say    ${MAC}    running-mac-unknown-run    Claude    joes-mac    ${COMMIT}
+    # The picture that was taken when the test's window showed.
+    Wait Until Keyword Succeeds    20s    1s    Mac Page Has A Picture    After \u201cthe window showed
     Look Into The iPhone At    shop/sell/till\#results
     Press On iPhone    Shop Tests Running
     iPhone Should Say    running-iphone-unknown    A coupon is taken    Running now
-    iPhone Says Somewhere    A coupon is taken    After \u201cLog    Claude    joes-mac    ${COMMIT}
+    iPhone Says Somewhere    A coupon is taken    After \u201cthe window showed    Claude    joes-mac    ${COMMIT}
 
 Before a run's first test and between two, the dot opens that run, in both apps
     [Tags]    case:garden/work/icon    AC-7
@@ -205,7 +207,7 @@ Of several runs the dot opens the one that began last, and the others can be rea
     Mac Window Should Say    ${MAC}    running-mac-other    Somebody pays    Running now    A card is taken
     Look Into The iPhone At    track
     Press On iPhone    Shop Tests Running
-    iPhone Should Say    running-iphone-last    Somebody looks at the shelf
+    iPhone Should Say    running-iphone-last    The shelf is listed    Running now
     Press On iPhone    Shop, by Claude
     iPhone Should Say    running-iphone-other    Somebody pays
 
@@ -239,6 +241,10 @@ Everything stands still within ten seconds of the end of a run, or of its agent
 The Mac Is Between Two Tests
     Click Mac Tool    Shop Tests Running
     Mac Window Should Say    ${MAC}    running-mac-between    Between two tests    A card is taken    1 of 2 done
+
+Mac Page Has A Picture
+    [Arguments]    ${says}
+    Mac Page Says    ${says}
 
 Prepare
     Needs A Mac

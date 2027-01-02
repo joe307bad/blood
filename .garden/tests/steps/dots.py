@@ -71,6 +71,13 @@ class dots:
         return self._tell(FIND % (MAC, SAYS % ('NSButton', gate)) + LABELS, JOINED).split('|')
 
     @keyword
+    def mac_page_says(self, words):
+        """Something on the page that VoiceOver calls this, such as a picture."""
+        says = '(bool)[v isKindOfClass:(Class)objc_getClass("NSImageView")]'
+        said = self._tell(FIND % (MAC, says) + LABELS, JOINED)
+        assert words in said, 'no picture says %r: %s' % (words, said)
+
+    @keyword
     def click_mac_dot(self, gate, line):
         """The dot of a gate, on a line counted from 0."""
         self._tell(FIND % (MAC, SAYS % ('NSButton', gate)) + '(void)[(id)[theFound objectAtIndex:%d] performClick:(id)0]; ' % int(line) + WAKE)

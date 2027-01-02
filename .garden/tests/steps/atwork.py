@@ -1,6 +1,6 @@
 """Robot keywords for what shows where an agent works: a shop whose tests wait until they are let go on, real turns and real
 runs of Robot on this Mac, whose app reads the same database, and an iPhone that hears of it through a real server."""
-import os, shutil, sqlite3, subprocess, time
+import os, shutil, signal, sqlite3, subprocess, time
 
 from robot.api import logger
 from robot.api.deco import keyword, library
@@ -40,8 +40,13 @@ class atwork:
         os.makedirs(os.path.join(self.shop, 'tests')), os.makedirs(os.path.join(work, 'go'))
         shot = servers.picture('The till', [('Drawer', 'open')], 'till', work)
         with open(os.path.join(self.shop, 'tests', 'shop.robot'), 'w') as f:
-            f.write('*** Settings ***\nLibrary    OperatingSystem\n\n*** Test Cases ***\n')
+            f.write('*** Settings ***\nLibrary    OperatingSystem\nLibrary    Process\n\n*** Test Cases ***\n')
             for name, case in TESTS:
+                if case == 'coupon':
+                    # It opens a window, so Garden takes pictures of it while it runs.
+                    f.write('%s\n    [Tags]    case:shop/sell/%s    AC-1\n    ${app}=    Start Process    %s/Contents/MacOS/Garden    --show    track\n    Create File    %s    ${app.pid}\n'
+                            '    Wait Until Created    %s    timeout=150s\n    [Teardown]    Terminate All Processes    kill=True\n' % (name, case, BuiltIn().get_variable_value('${OPEN}'), self._go('window'), self._go(name)))
+                    continue
                 f.write('%s\n    [Tags]    case:shop/sell/%s    AC-1\n    Log    <img src="%s">    html=yes\n    Wait Until Created    %s    timeout=150s\n' % (name, case, shot, self._go(name)))
         with open(os.path.join(self.shop, 'tests', 'zlate.robot'), 'w') as f:
             f.write('*** Settings ***\nLibrary    OperatingSystem\nSuite Setup    Wait Until Created    %s    timeout=150s\n\n*** Test Cases ***\n%s\n    [Tags]    case:shop/sell/list    AC-1\n    Wait Until Created    %s    timeout=150s\n' % (self._go('The morning comes'), LATE, self._go(LATE)))
@@ -145,6 +150,12 @@ class atwork:
         for p, _ in self.runs:
             if p.poll() is None:
                 p.kill(), p.wait()
+        # A run that is killed can't close the window that its test opened.
+        if os.path.exists(self._go('window')):
+            with open(self._go('window')) as f:
+                pid = f.read().strip()
+            if 'Garden.app' in subprocess.run(['ps', '-p', pid, '-o', 'command='], capture_output=True, text=True).stdout:
+                os.kill(int(pid), signal.SIGKILL)
         if self.agent and self.agent.p.poll() is None:
             self.agent.end()
         if self.other and self.other.p.poll() is None:
