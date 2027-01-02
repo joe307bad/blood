@@ -325,6 +325,31 @@ id = "enough"
 name = "A ticket needs only its own tests, and agents are told so"
 
 [[scenario]]
+id = "seen"
+name = "Only what Garden saw run turns a gate green"
+about = "A green gate means that Garden's listener saw these tests run, at exactly that commit. Everything else that is handed in is kept, and says why it doesn't count."
+
+[[scenario.case]]
+id = "counts"
+name = "Results that nobody saw run, or of changed files, turn no gate green"
+
+[[scenario.case]]
+id = "turnless"
+name = "Results without a turn are filed under the version that ran, or refused"
+
+[[scenario.case]]
+id = "why"
+name = "A ticket's page says why a test that passed doesn't count"
+
+[[scenario.case]]
+id = "older"
+name = "A ticket that was green before the update stays green"
+
+[[scenario.case]]
+id = "anywhere"
+name = "Runs in parts and on a cloud agent's machine count like any other"
+
+[[scenario]]
 id = "left-out"
 name = "What happens when an agent leaves a step out"
 about = "What .garden/plans/asq74-agent-memory-audit.md found. A test here that fails means that Garden got better or worse at it: then the report is out of date."
