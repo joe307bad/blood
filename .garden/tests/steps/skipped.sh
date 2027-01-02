@@ -35,7 +35,9 @@ case "$1" in
     open_ "Scenario passed"; has "$(gate "Scenario passed")" "Garden didn't see it run"; has "$(garden show shop/buy/pay)" "Garden didn't see it run"; told "An output.xml that no run wrote" "$(said "$out")"; told "What people see" "$(gate "Scenario passed")"
     # The note of an earlier run, left in the folder, isn't about this one.
     seen; sed 's/0\.020/7.300/' output.xml > other.xml; agent 'add_evidence {"app":"shop","output":"other.xml"}' >/dev/null; open_ "Scenario passed"
-    agent 'add_evidence {"app":"shop","output":"output.xml"}' >/dev/null; stands "Scenario passed" ;;
+    agent 'add_evidence {"app":"shop","output":"output.xml"}' >/dev/null; stands "Scenario passed"
+    # And a run that doesn't count takes nothing away from one that does.
+    ran FAIL "half done"; rm garden.json; agent 'start_run {"app":"shop","ticket":"go"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'end_run {}' 'check_gates {"ticket":"go"}' >/dev/null; stands "Scenario passed" ;;
   uncommitted) # Files were changed and not committed: the results are kept, and don't count for the commit.
     shop; session 3; echo "# more" >> tests/shop.robot; out=$(ask 3 'start_run {"app":"shop","ticket":"go"}'); warned=$(echo "$out" | grep "CAREFUL"); has "$warned" "1 file has changes"; told "What the agent is told at the start" "$warned"
     hand() { folder=$(grep -o "^Output: .*" ran.txt | sed 's/^Output: *//'); ask 3 "add_evidence {\"app\":\"shop\",\"output\":\"$folder\"}"; }
@@ -46,16 +48,18 @@ case "$1" in
     run "$out"; has "$(hand)" "it ran at $(git rev-parse --short=7 HEAD)"; open_ "Scenario passed"
     ask 3 'end_run {}' >/dev/null; out=$(ask 3 'start_run {"app":"shop","ticket":"go"}'); run "$out"; hasnt "$(hand)" "NO GATE"; stands "Scenario passed"
     # A new test that nobody added to git, in a file whose name isn't English.
-    printf '*** Test Cases ***\nEs zahlt\n    Log    ja\n' > "$(printf 'tests/gr\303\266\303\237e.robot')"; out=$(ask 3 'start_run {"app":"shop"}'); run "$out"; has "$(hand)" "$(printf 'tests/gr\303\266\303\237e.robot')" ;;
+    printf '*** Test Cases ***\nEs zahlt\n    Log    ja\n' > "$(printf 'tests/gr\303\266\303\237e.robot')"; out=$(ask 3 'start_run {"app":"shop"}'); run "$out"; has "$(hand)" "$(printf 'tests/gr\303\266\303\237e.robot')"
+    # What a test needs beside it counts as well.
+    rm tests/gr*.robot; echo "VALUE = 1" > new-helper.py; run "$out"; has "$(hand)" "new-helper.py" ;;
   parts) # A run in two parts, one of them from before a change was taken back: only that one doesn't count.
     printf 'It pays back\n    [Tags]    case:shop/buy/pay\n    Log    back\n' >> tests/shop.robot; git commit -qam both; shop; agent 'start_run {"app":"shop","ticket":"go"}' > start.txt
     listener=$(grep -o "listener '[^']*'" start.txt | head -1 | sed "s/listener '//;s/'$//"); [ -n "$listener" ] || listener=$(grep -o 'listener [^ ]*' start.txt | head -1 | sed 's/listener //'); [ -n "$listener" ] || fail "no listener: $(cat start.txt)"
     robot --listener "$listener" --outputdir run/one --test "It pays" tests >/dev/null; echo "# more" >> tests/shop.robot; robot --listener "$listener" --outputdir run/two --test "It pays back" tests >/dev/null; git checkout -q tests/shop.robot
     out=$(agent 'add_evidence {"app":"shop","output":"run"}' 'end_run {}'); has "$out" "1 file wasn't as committed"; g=$(gate "Scenario passed"); has "$g" "“It pays back” passed, but doesn't count"; hasnt "$g" "“It pays” passed"; told "Two parts, one of them with a changed file" "$g" ;;
   before-update) # A result from a Garden that didn't look at any of this has no doubt in it, and stays as it was. It turns red only by a newer run.
-    shop; green; rm garden.json; agent 'start_run {"app":"shop","ticket":"go"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'end_run {}' >/dev/null; open_ "Scenario passed"
+    shop; ran PASS ""; rm garden.json; agent 'start_run {"app":"shop","ticket":"go"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'end_run {}' >/dev/null; open_ "Scenario passed"
     python3 -c 'import re, sqlite3, sys; d = sqlite3.connect(sys.argv[1]); [d.execute("update %s set %s = ? where id = ?" % (t, c), (re.sub(r",\"doubt\":\"[^\"]*\"", "", x), i)) for t, c in (("tests", "test"), ("recordings", "recording")) for i, x in d.execute("select id, %s from %s" % (c, t)).fetchall()]; d.commit()' "$GARDEN_DB"
-    agent 'check_gates {"ticket":"go"}' >/dev/null; stands "Scenario passed"; has "$(garden tickets)" "go): 4 of 4"; told "A green ticket from before the update, checked again" "$(garden ticket go | grep "passed: ")" ;;
+    agent 'save_ticket {"id":"go","pr":"https://example.org/pull/1"}' 'add_evidence {"ticket":"go","gate":"shots","link":"https://example.org/pull/1#c"}' 'check_gates {"ticket":"go"}' >/dev/null; stands "Scenario passed"; has "$(garden tickets)" "go): 4 of 4"; told "A green ticket from before the update, checked again" "$(garden ticket go | grep "passed: ")" ;;
   cloud) # A cloud agent's machine ran the tests in a checkout of its own, and the results are handed in from here.
     shop; agent 'start_run {"app":"shop","ticket":"go"}' > start.txt; listener=$(grep -o "listener '[^']*'" start.txt | head -1 | sed "s/listener '//;s/'$//"); [ -n "$listener" ] || fail "no listener: $(cat start.txt)"
     git clone -q . "$work/cloud"; ( cd "$work/cloud"; robot --listener "$listener" --outputdir "$work/brought" tests >/dev/null ); rm -rf "$work/cloud"

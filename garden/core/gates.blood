@@ -52,15 +52,7 @@ pub fn own_tests(t: Ticket, known: Vec<Test>, runs: Vec<Recording>) -> Vec<Test>
     let out: Vec<Test> = []
     for x in mine {
         let y = x.clone()
-        let best: Option<Outcome> = .None
-        if x.last is .Some(o) { if same(o.commit, head) { best = .Some(o.clone()) } }
-        for r in runs {
-            if r.app != t.app || !same(r.commit, head) { continue }
-            // An older Garden leaves the numbers and the doubt out when it writes a test again: its recording has them.
-            let again = false
-            if best is .Some(b) { if r.at < b.at { continue }; again = r.at == b.at }
-            for z in r.tests { if z.test_id == x.id && (!again || !z.numbers.is_empty() || z.doubt != "") { best = .Some(r.outcome(z)) } }
-        }
+        let best = last_at(x, runs, head)
         // Without a list, one that isn't there now is this commit's only if it ran at it.
         if !listed && x.missing && best is .None { continue }
         if best is .Some(b) { y.last = .Some(b.clone()) }
@@ -68,6 +60,40 @@ pub fn own_tests(t: Ticket, known: Vec<Test>, runs: Vec<Recording>) -> Vec<Test>
         out.push(y)
     }
     out
+}
+
+/// A test's last result at a commit that counts for it, or its last one there if none does: what ran with changed files says
+/// nothing about the commit, so it takes nothing away from a run that did.
+pub fn last_at(x: Test, runs: Vec<Recording>, commit: str) -> Option<Outcome> {
+    let best: Option<Outcome> = .None
+    if x.last is .Some(o) { if same(o.commit, commit) {
+        best = .Some(o.clone())
+        // An older Garden leaves the numbers and the doubt out when it writes a test again: its recording has them.
+        for r in runs { if r.app == x.app && r.at == o.at && same(r.commit, commit) { for z in r.tests { if z.test_id == x.id && (!z.numbers.is_empty() || z.doubt != "") { best = .Some(r.outcome(z)) } } } }
+    } }
+    for r in runs {
+        if r.app != x.app || !same(r.commit, commit) { continue }
+        for z in r.tests {
+            if z.test_id != x.id { continue }
+            if best is .Some(b) { if (b.doubt == "") == (z.doubt == "") { if r.at <= b.at { continue } } else if b.doubt == "" { continue } }
+            best = .Some(r.outcome(z))
+        }
+    }
+    best
+}
+
+fn ran_at(at: str, passed: bool, doubt: str) -> Recording { Recording { id: at.clone(), app: "a", commit: "abcdef0", at: at.clone(), tests: [Ran { test_id: "t", name: "t", passed, doubt: doubt.clone() }] } }
+fn last_is(x: Test, runs: Vec<Recording>, at: str) -> bool { if last_at(x, runs, "abcdef0") is .Some(o) { o.recording == at } else { false } }
+test "a run with changed files takes nothing away from one that counts, and an older Garden can't make it count" {
+    let (good, bad) = (ran_at("1", true, ""), ran_at("2", false, "1 file wasn't as committed: x"))
+    let x = Test { id: "t", app: "a", name: "t", file: "t.robot" }
+    assert last_is(x, [good.clone(), bad.clone()], "1") && last_is(x, [bad.clone(), good.clone()], "1") && last_is(x, [bad.clone()], "2")
+    assert last_is(x, [good.clone(), ran_at("3", false, "")], "3") && last_is(x, [bad.clone(), ran_at("4", true, "no")], "4")
+    let stripped = bad.outcome(bad.tests[0])
+    stripped.doubt = ""
+    x.last = .Some(stripped)
+    assert last_is(x, [good.clone(), bad.clone()], "1") && last_is(x, [bad.clone(), good.clone()], "1")
+    assert (last_at(x, [bad.clone()], "abcdef0") ?? return assert false).doubt != ""
 }
 
 /// The recordings that these tests' results are from.

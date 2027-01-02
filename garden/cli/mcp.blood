@@ -709,7 +709,7 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
     lines.push("Run them with Garden's listener, which records a video and screenshots of the windows each test opens, and which version ran. Without it, or with files that aren't committed, results turn no gate green:\n")
     let env: Vec<(str, str)> = [("GARDEN_TURN", t.id.clone()), ("GARDEN_DB", whole(book_path(argv))), ("GARDEN_BIN", own_path())]
     // Tests in another repository than the application: the version is the application's.
-    if !forward(tests_dir).starts_with(forward(p.project)) { env.push(("GARDEN_PROJECT", p.project.clone())) }
+    if last_line(git(["rev-parse", "--show-toplevel"], tests_dir).output) != last_line(git(["rev-parse", "--show-toplevel"], p.project).output) { env.push(("GARDEN_PROJECT", p.project.clone())) }
     let robot = "--listener ${quote("${listener(argv)?}:5")} --outputdir ${quote(out)} ${if listed == "" { "" } else { "--argumentfile ${quote(listed)} " }}${quote(tests_dir)}"
     if on_windows() {
         // For PowerShell; Garden's own quoting is right for it as long as nothing holds a quote.
@@ -942,7 +942,9 @@ fn add_evidence(argv: Vec<str>, had: Vec<Given>, x: Hand, me: Begun) -> str need
         // What is checked out here now may be another version than the one that ran.
         .None => {
             let ran_at = extra.commit()
-            if ran_at == "" { fail garden.core.Invalid { at: x.output.clone(), why: "Garden didn't see these tests run, and there is no turn that says which version they are of, so nothing is recorded. Call start_run and run the command it gives: it has Garden's listener" } }
+            let any = false
+            for f in found { if extra.saw(f) { any = true } }
+            if ran_at == "" || !any { fail garden.core.Invalid { at: x.output.clone(), why: "Garden didn't see these tests run, and there is no turn that says which version they are of, so nothing is recorded. Call start_run and run the command it gives: it has Garden's listener" } }
             (ran_at, if extra.seen is .Some(s) { s.branch.clone() } else { "" }, x.ticket.clone())
         }
     }

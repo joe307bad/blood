@@ -281,12 +281,14 @@ class garden_listener:
 
     # Which version runs: Garden turns gates green only by what it saw run as it was committed.
 
-    def look(self):
+    def look(self, first=False):
         """Notes the folder's commit, and which of its files aren't as they were committed."""
         def git(folder, *args):
             env = {k: v for k, v in os.environ.items() if not k.startswith('DYLD_') and k not in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')}
             r = subprocess.run(['git', '--no-optional-locks', '-C', folder, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-            return r.stdout.decode('utf-8', 'replace') if r.returncode == 0 else ''
+            if r.returncode:
+                raise OSError(r.stderr.decode('utf-8', 'replace'))
+            return r.stdout.decode('utf-8', 'replace')
         try:
             folders = [self.project or self.tested] + ([self.tested] if self.project else [])
             commit = git(folders[0], 'rev-parse', 'HEAD').strip()
@@ -295,19 +297,17 @@ class garden_listener:
             self.seen['branch'] = git(folders[0], 'rev-parse', '--abbrev-ref', 'HEAD').strip()
             for folder in folders:
                 top = git(folder, 'rev-parse', '--show-toplevel').rstrip('\n')
-                if not top:
-                    continue
-                changed = git(top, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=no').split('\0')
-                # A new Robot file that nobody added isn't in the commit either.
-                mine = [s for s in self.sources if os.path.realpath(s).startswith(os.path.realpath(top) + os.sep)]
-                if mine:
-                    changed += git(top, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--', *map(os.path.realpath, mine)).split('\0')
-                for line in changed:
+                # A new file that nobody added isn't in the commit either. Later ones may be what the tests wrote.
+                new = 'all' if first else 'no'
+                out = os.path.relpath(os.path.realpath(self.folder()), os.path.realpath(top)) + '/'
+                for line in git(top, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=' + new).split('\0'):
+                    if line.startswith('??') and line[3:].startswith(out):
+                        continue
                     # Garden writes the plans itself, also while tests run.
                     if line and not ('/' + line[3:]).rpartition('/')[0].endswith('/.garden/plans') and line[3:] not in self.seen['changed']:
                         self.seen['changed'].append(line[3:])
         except Exception:
-            pass  # Without git there is no commit in the note, and Garden says so.
+            self.seen['blind'] = True  # No git, or it didn't answer: Garden says so, and nothing is green by it.
 
     # The window to look at: the one being looked at until it closes, then the largest that a
     # process these tests started has open. macOS adds tiny ones to an app while it is recorded.
@@ -630,8 +630,8 @@ class garden_listener:
             self.sources = sorted({str(t.source) for t in data.all_tests if t.source})
             at = str(data.source or (self.sources or [os.getcwd()])[0])
             self.tested = at if os.path.isdir(at) else os.path.dirname(at)
-            self.seen = {'run': '%d-%d' % (os.getpid(), time.time() * 1000), 'turn': os.environ.get('GARDEN_TURN', ''), 'branch': '', 'commits': [], 'changed': []}
-            self.look()
+            self.seen = {'run': '%d-%d' % (os.getpid(), time.time() * 1000), 'turn': os.environ.get('GARDEN_TURN', ''), 'branch': '', 'commits': [], 'changed': [], 'blind': False}
+            self.look(first=True)
             self.begin_telling(data)
 
     def start_for(self, data, result):

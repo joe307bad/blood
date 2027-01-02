@@ -19,7 +19,8 @@ call() { echo "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/call\",\"params
 agent() { { hello; n=1; for c in "$@"; do call $n "$c"; n=$((n+1)); done; } | garden mcp; }
 
 # A project with one Robot test of its own, tagged with a use case and a criterion.
-git init -q -b main .; git config user.email test@example.com; git config user.name test
+git init -q -b main .; printf '/*\n!/tests\n!/.garden\n!/quick\n!/new-*\n' > .git/info/exclude # what these tests themselves write here
+git config user.email test@example.com; git config user.name test
 mkdir tests; cat > tests/shop.robot <<'R'
 *** Test Cases ***
 It pays
