@@ -35,9 +35,11 @@ fn monitor_page(m: Model, day: str, mut s: plasma.Screen) {
     let apps = track_apps(m)
     if day == UNCLEAR {
         let f = flow_of(m, 1)
-        s.subtitle = count(f.unclear.len(), "ticket", "tickets")
+        let app = flow_app(m)
+        s.subtitle = "${count(f.unclear.len(), "ticket", "tickets")}${if app == "" { "" } else { ", in ${app_name(m, app)}" }}"
+        if f.unclear.is_empty() { s.body.push(plasma.note("It is known of every merged ticket when that was.")); return }
         s.body.push(plasma.note("Somebody marked these as merged, and GitHub didn't say when that was. They are counted on no day."))
-        if !f.unclear.is_empty() { s.body.push(.Group { title: "Merged", items: [ticket_row(m, i, "") for i in f.unclear] }) }
+        s.body.push(.Group { title: "Merged", items: [ticket_row(m, i, "") for i in f.unclear] })
         return
     }
     if day != "" { day_page(m, garden.core.day_named(day) ?? 0, mut s); return }
@@ -58,7 +60,7 @@ fn monitor_page(m: Model, day: str, mut s: plasma.Screen) {
     s.body.push(.Group { title: "Last 24 Hours", items: [plasma.text("${f.last_merged} merged, ${came_in(f.last_came)}", .Title2)] })
     let words: Vec<plasma.View> = []
     for line in flow_words(f) { words.push(plasma.note(line)) }
-    let items: Vec<plasma.View> = [plasma.note("Left and grey: came in. Right and blue: merged."), .Drawing { shapes: flow_shapes(f), spoken: .Says { text: flow_text(f) } }]
+    let items: Vec<plasma.View> = [plasma.note("Left and grey: came in. Right and in color: merged."), .Drawing { shapes: flow_shapes(f), spoken: .Says { text: flow_text(f) } }]
     for w in words { items.push(w.clone()) }
     if !f.unclear.is_empty() { items.push(.Link { title: "Merged, Not Known When", note: "${f.unclear.len()}", symbol: .Circle, color: .Secondary, spoken: .Decorative, message: monitor_msg(UNCLEAR) }) }
     s.body.push(.Group { title: "Merged and Came In", items })
@@ -118,7 +120,7 @@ fn flow_shapes(f: garden.core.Flow) -> Vec<plasma.Shape> {
     for i in 0..n {
         let (x, d) = (wide * i.to_f64(), f.days[i].clone())
         // Side by side with a gap between them, so that they can be told apart without a colour.
-        if d.came() > 0 { let y = up(d.came(), high); out.push(.Box { at: plasma.Point { x: x + wide * 0.12, y }, wide: wide * 0.34, high: BOTTOM - y, color: .Pending }) }
+        if d.came() > 0 { let y = up(d.came(), high); out.push(.Box { at: plasma.Point { x: x + wide * 0.12, y }, wide: wide * 0.34, high: BOTTOM - y, color: .Secondary }) }
         if d.merged.len() > 0 { let y = up(d.merged.len(), high); out.push(.Box { at: plasma.Point { x: x + wide * 0.54, y }, wide: wide * 0.34, high: BOTTOM - y, color: .Accent }) }
     }
     // Today isn't over: a line sets it apart.
@@ -136,9 +138,10 @@ fn day_page(m: Model, day: u64, mut s: plasma.Screen) {
     if day > today { s.body.push(plasma.note("This day is yet to come.")); return }
     let f = flow_of(m, today - day + 1)
     let d = f.days[0]
+    // No numbers then: a zero would say that nothing came in.
+    if !d.known { s.body.push(plasma.note("Nothing was kept on this day, so nobody knows.")); return }
     let app = flow_app(m)
     s.subtitle = "${came_in(d.came())}, ${d.merged.len()} merged${if app == "" { "" } else { ", in ${app_name(m, app)}" }}${if day == today { ", so far" } else { "" }}"
-    if !d.known { s.body.push(plasma.note("Nothing was kept on this day, so nobody knows.")); return }
     if d.came() == 0 && d.merged.is_empty() { s.body.push(plasma.note("No ticket came in, and none was merged.")); return }
     if !d.merged.is_empty() { s.body.push(.Group { title: "Merged", items: [ticket_row(m, i, m.board.tickets[i].merged) for i in d.merged] }) }
     if d.came() > 0 {
@@ -177,6 +180,9 @@ test "Monitor shows each day's tickets for one application or all, and says what
         assert said.contains("1 merged, 1 came in") && said.contains("1 merged of 4 that came in: 25%.") && said.contains("2 are open now, 2 more than when these days began.")
         assert said.contains("The first ticket is from Dec 28. What was before isn't known.") && said.contains("Before Dec 28 nothing was kept") && said.contains("Today, So Far")
         assert said.contains("Wednesday, December 30") && said.contains("0 came in, 0 merged") && said.contains("Merged, Not Known When")
+        // The line above the chart names the bars by their place and their color.
+        assert said.contains("Left and grey: came in. Right and in color: merged.")
+        for shape in flow_shapes(flow_of(m, 30)) { if shape is .Box { at, color, .. } { assert color == (if (at.x / RIGHT * 30.0) % 1.0 < 0.5 { plasma.Color.Secondary } else { plasma.Color.Accent }) } }
         on(mut m, plasma.Msg { kind: FLOW_DAYS, arg: 7 })
         on(mut m, plasma.Msg { kind: FLOW_APP, arg: 2 })
         assert filters(FLOW_DAYS) && filters(FLOW_APP) && m.tracked.flow_days == 7 && "${draw(m).body}".contains("0 merged of 1 that came in: 0%.") && plasma.audit(draw(m)) == []
@@ -197,7 +203,9 @@ test "a day on Monitor lists what came in and what was merged then, and each lea
     }
     assert shown_at(m, "track.monitor/2027-01-01").contains("Friday, January 1") && shown_at(m, "track.monitor/2027-01-01").contains("Pay") && !shown_at(m, "track.monitor/2027-01-01").contains("Hand")
     assert shown_at(m, "track.monitor/2027-01-02").contains("Home") && shown_at(m, "track.monitor/2027-01-02").contains("so far") && shown_at(m, "track.monitor/2026-12-30").contains("No ticket came in, and none was merged.")
-    assert shown_at(m, "track.monitor/2026-12-01").contains("nobody knows") && shown_at(m, "track.monitor/2028-01-01").contains("yet to come") && shown_at(m, "track.monitor/unknown").contains("Hand")
+    assert !shown_at(m, "track.monitor/2026-12-01").contains("came in") && shown_at(m, "track.monitor/2026-12-01").contains("nobody knows") && shown_at(m, "track.monitor/2028-01-01").contains("yet to come") && shown_at(m, "track.monitor/unknown").contains("Hand")
+    on(mut m, plasma.Msg { kind: FLOW_APP, arg: 2 })
+    assert shown_at(m, "track.monitor/unknown").contains("0 tickets, in Site") && shown_at(m, "track.monitor/unknown").contains("known of every merged ticket")
     // Two hours west of Greenwich, what came in at 03:00 came in at 01:00; four hours west, the day before.
     m.zone = [garden.core.Shift { from: 0, ahead: -14400 }]
     assert shown_at(m, "track.monitor/2027-01-01").contains("Home") && shown_at(m, "track.monitor/2027-01-01").contains("23:00")

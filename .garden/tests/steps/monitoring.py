@@ -1,6 +1,6 @@
 """Robot keywords for the Monitor page: .garden/plans/yv4x3-monitor-page.md. A shop whose tickets came in and were merged at
 known times, both apps, and the same numbers counted here, in another way, from the rows as they are kept."""
-import csv, datetime, io, json, os, random, shutil, sqlite3, statistics, subprocess, sys, tempfile, time
+import csv, datetime, io, json, os, random, re, shutil, sqlite3, statistics, subprocess, sys, tempfile, time
 
 from robot.api import logger
 from robot.api.deco import keyword, library
@@ -15,6 +15,23 @@ VIEW, TICKET = pages.VIEW, pages.TICKET
 DAY = datetime.timedelta(days=1)
 LIMIT = pages.LIMIT
 YEARS = 5000
+VIEW_FILE = '%s.view.json'  # garden/team/team.blood
+# Everything on a page from its top to its end: what VoiceOver says for a view, or the text it reads there. A Mac's page
+# and an iPhone's have only what is in sight or near it, so the page is scrolled as well.
+WALK = (dots.NEW % 'theQueue' + dots.NEW % 'w' + '(void)[theQueue addObject:%s]; '
+        'while ((unsigned long)[theQueue count]) { id v = (id)[theQueue objectAtIndex:0]; (void)[theQueue removeObjectAtIndex:0]; if ((bool)[v isHidden]) continue; %s '
+        'id kids = (id)[v subviews]; for (long i = (long)[kids count] - 1; i >= 0; i--) (void)[theQueue insertObject:(id)[kids objectAtIndex:i] atIndex:0]; } ')
+IS = '(bool)[v isKindOfClass:(Class)objc_getClass("%s")]'
+SPEAKS = ('id s = ' + IS % '{picture}' + ' ? (id)0 : (id)[v accessibilityLabel]; '
+          'if (!(unsigned long)[s length] && ' + IS % '{text}' + ' && !(bool)[(id)[v superview] isKindOfClass:(Class)objc_getClass("{button}")]) s = (id)[v {says}]; '
+          'if ((unsigned long)[s length]) (void)[w addObject:s]; ')
+HEARD = {'mac': WALK % (dots.MAC, SPEAKS.format(picture='NSImageView', text='NSTextField', button='NSButton', says='stringValue')),
+         'phone': WALK % (dots.PHONE, SPEAKS.format(picture='UIImageView', text='UILabel', button='UIButton', says='text'))}
+# Scrolls the page down to %d points, and says how far it goes.
+DOWN = {'mac': dots.NEW % 'w' + 'id it = (id)0; ' + WALK.replace(dots.NEW % 'w', '') % (dots.MAC, 'if (' + IS % 'NSScrollView' + ') it = v;') +
+               'id of = (id)[it documentView]; struct Four r = (struct Four)[of bounds]; (void)[of scrollPoint:(struct Two){0, %d}]; double far = r.height; ' + dots.WAKE,
+        'phone': dots.NEW % 'w' + 'id it = (id)0; double far = 0; ' + WALK.replace(dots.NEW % 'w', '') % (dots.PHONE, 'if (' + IS % 'UIScrollView' + ') { struct Two z = (struct Two)[v contentSize]; if (z.y > far) { far = z.y; it = v; } }') +
+                 '(void)[it setContentOffset:(struct Two){0, %d}]; '}
 
 
 def text(t):
@@ -49,7 +66,7 @@ class Shop:
                 n += 1
         # Two that somebody marked by hand, and of which GitHub never said anything.
         for k in range(2):
-            self.unclear.append({'id': 'h%d' % k, 'name': 'Marked by hand %d' % k, 'app': 'shop', 'created': now - 9 * DAY, 'merged': now - (k + 2) * DAY})
+            self.unclear.append({'id': 'h%d' % k, 'name': 'Marked by hand, the ' + ('first', 'second')[k], 'app': 'shop', 'created': now - 9 * DAY, 'merged': now - (k + 2) * DAY})
 
     def day(self, t):
         return t.astimezone(self.zone).date()
@@ -134,20 +151,36 @@ class monitoring:
         assert not lacking and not [w for w in never if w in words], f'{name} lacks {lacking}: {words}'
 
     def _voice(self, d, kind):
-        """What VoiceOver says for everything on the page, from its top to its end."""
-        lib = BuiltIn().get_library_instance('dots')
+        """What VoiceOver says on the page, from its top to its end. Each line is a place to which the page was scrolled."""
+        lib, heard, y = BuiltIn().get_library_instance('dots'), [], 0
         lib.reach_into_app(d.pid if kind == 'phone' else d.process.pid)
         try:
-            cls, where = ('UIView', dots.PHONE) if kind == 'phone' else ('NSView', dots.MAC)
-            words = lib._tell(dots.FIND % (where, '(bool)[v isKindOfClass:(Class)objc_getClass("%s")] && (unsigned long)[(id)[v accessibilityLabel] length] > 0' % cls) + dots.LABELS, dots.JOINED)
+            while True:
+                heard.append(lib._tell(HEARD[kind], dots.JOINED))
+                y += 400
+                far = float(lib._tell(DOWN[kind] % y, '(id)[(id)[(Class)objc_getClass("NSNumber") numberWithDouble:far] stringValue]'))
+                if y > far:
+                    break
+                assert y < 8000, 'the page has no end'
         finally:
             lib.leave_app()
-        logger.info('VoiceOver: ' + words)
-        return words
+        logger.info('VoiceOver: ' + '\n'.join(heard))
+        return '\n'.join(heard)
+
+    def _days(self, heard):
+        """Each day it said, with its numbers, in the order in which they came."""
+        days = {}
+        for one in heard.split('\n'):
+            for day, numbers in re.findall(r'(Today, So Far|[A-Z][a-z]+day, [A-Z][a-z]+ \d+)(?:\||, )(\d+ came in, \d+ merged)', one):
+                assert days.setdefault(day, numbers) == numbers, (day, numbers, days[day])
+        return list(days.items())
 
     def _shop(self, kind, **more):
         d = self._device(kind)
         d.stop()
+        # The page keeps the application and the time that were chosen last: each test begins with all of them, for 30 days.
+        if os.path.exists(VIEW_FILE % d.db):
+            os.remove(VIEW_FILE % d.db)
         shop = Shop(datetime.datetime.now(datetime.timezone.utc), **more)
         shop.keep(d.db)
         return d, shop
@@ -171,14 +204,10 @@ class monitoring:
             self._look(d, 'monitor-%s-%d' % (kind, days), 'Monitor', 'Last 24 Hours', 'Left and grey: came in')
             heard = self._voice(d, kind)
             lacking = [n for n in self._numbers(shop, days, app) if n not in heard]
-            at = 0
-            for row in shop.rows_of(days, app):
-                for part in (row if isinstance(row, tuple) else (row,)):
-                    found = heard.find(part, at)
-                    if found < 0:
-                        lacking.append(part)
-                        break
-                    at = found
+            rows = shop.rows_of(days, app)
+            lacking += [r for r in rows if isinstance(r, str) and r not in heard]
+            rows = [r for r in rows if isinstance(r, tuple)]
+            assert self._days(heard) == rows, 'for %d days of %s it says %s, and should say %s' % (days, app or 'all', self._days(heard), rows)
             assert not lacking, 'for %d days of %s it lacks %s' % (days, app or 'all', lacking)
             d.stop()
         quiet = next(r for r in shop.rows_of(30) if r[0] == said(shop.quiet))
@@ -192,16 +221,14 @@ class monitoring:
         here = Shop(shop.now)
         here.rows, here.unclear = shop.rows, shop.unclear
         assert here.rows_of(30) != shop.rows_of(30), 'the two zones have the same days'
-        d.start('track.monitor', TZ='Pacific/Auckland')
+        # For all applications and 30 days: the page keeps what was chosen last.
+        d.start('track.monitor', '%d %d 30, %d %d 0' % (d.least + 2500, FLOW_DAYS, d.least + 1200, FLOW_APP), TZ='Pacific/Auckland')
+        d.wait_for(2)
         self._look(d, 'monitor-mac-auckland', 'Last 24 Hours')
         heard = self._voice(d, 'mac')
-        lacking = [r for r in shop.rows_of(30) if isinstance(r, tuple) and not any(r[0] in h and r[1] in h for h in self._pairs(heard))]
-        assert not lacking, lacking
+        rows = [r for r in shop.rows_of(30) if isinstance(r, tuple)]
+        assert self._days(heard) == rows, (self._days(heard), rows)
         d.stop()
-
-    def _pairs(self, heard):
-        parts = heard.split('|')
-        return parts + [a + '|' + b for a, b in zip(parts, parts[1:])] + [a + '|' + b + '|' + c for a, b, c in zip(parts, parts[1:], parts[2:])]
 
     @keyword
     def a_day_leads_to_its_tickets(self, kind):
@@ -234,9 +261,9 @@ class monitoring:
         """Merged by hand: named, and on no day. Before the first ticket: not known, which isn't zero. And a garden without any."""
         d, shop = self._shop(kind)
         d.start('track.monitor/unknown')
-        self._look(d, 'monitor-%s-unknown' % kind, 'Marked by hand 0', 'Marked by hand 1', 'counted on no day', never=('Work 0',))
+        self._look(d, 'monitor-%s-unknown' % kind, 'Marked by hand, the first', 'Marked by hand, the second', 'counted on no day', never=('Work 0',))
         d.start('track.monitor/' + (shop.day(shop.now) - 40 * DAY).isoformat())
-        self._look(d, 'monitor-%s-before' % kind, 'Nothing was kept on this day')
+        self._look(d, 'monitor-%s-before' % kind, 'Nothing was kept on this day', never=('came in',))
         d.start('track.monitor/' + shop.quiet.isoformat())
         self._look(d, 'monitor-%s-quiet' % kind, 'No ticket came in, and none was merged')
         with sqlite3.connect(d.db) as c:
@@ -252,7 +279,7 @@ class monitoring:
         d.wait_for(1)
         self._look(d, 'monitor-%s-from-track' % kind, 'Monitor', 'Last 24 Hours')
         d.start('track')
-        self._look(d, 'monitor-%s-track' % kind, 'Monitor', 'What came in and was merged')
+        self._look(d, 'monitor-%s-track' % kind, 'Monitor', 'What came in and was merged', 'Work 0')
         d.stop()
 
     # --- how quick it is
@@ -281,7 +308,7 @@ class monitoring:
             today += [('Queues', VIEW, pages.QUEUES), ('Track', VIEW, pages.TRACK), ('Monitor', MONITOR, 0), ('90 days', FLOW_DAYS, 90), ('A day', MONITOR, number - 1 - n % 30), ('30 days', MONITOR, 0), ('30 days', FLOW_DAYS, 30)]
         # The second `Monitor` shows 90 days: it is timed as that.
         presses = [('90 days' if p == '30 days' and k == MONITOR else p, k, a) for p, k, a in today]
-        d.start('queues', pages.script(presses, d.least))
+        d.start('track', pages.script(presses, d.least))  # the first press is Queues, so not from there
         found = pages.table(presses, d.wait_for(len(presses)))
         logger.info(f'<pre>{pages.report(found)}</pre>', html=True)
         logger.console(f'\n{kind}\n{pages.report(found)}')
