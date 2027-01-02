@@ -27,7 +27,7 @@ pub fn part_of(p: Part, moments: Vec<Moment>, long: u64) -> (u64, u64) fails { I
         if first < 1 || last > moments.len() || last < first { fail Invalid { at: "first_step", why: "the steps of this video are 1 to ${moments.len()}, and the first comes before the last" } }
         for n in [first, last] { if !moments[n - 1].seen { fail Invalid { at: if n == first { "first_step" } else { "last_step" }, why: "step $n isn't in the video: no window was open. Those that are: ${seen_steps(moments)}" } } }
         from = moments[first - 1].from_ms
-        to = std.num.max(moments[last - 1].to_ms, from + SHORTEST_GIF)
+        to = std.num.max(moments[last - 1].to_ms, moments[last - 1].from_ms + SHORTEST_GIF)
         // What can be shown of a step at the very end is what comes before it.
         if to > long { to = long; if from + SHORTEST_GIF > to { from = if to > SHORTEST_GIF { to - SHORTEST_GIF } else { 0 } } }
     } else {
@@ -61,6 +61,7 @@ test "a part is named by seconds or by steps, and lies in the video" {
     assert part_of(Part { first: .Some(1), last: .Some(3) }, all, 6000)? == (0, 6000)
     // A click is over at once: what came of it shows too.
     assert part_of(Part { first: .Some(2) }, all, 6000)? == (2000, 3500)
+    assert part_of(Part { first: .Some(1), last: .Some(2) }, all, 6000)? == (0, 3500)
     assert part_of(Part { first: .Some(3) }, all, 2100)? == (600, 2100)
 }
 

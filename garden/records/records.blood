@@ -235,7 +235,12 @@ pub fn Book.kept_tests(mut b: Book, apps: Vec<str>) -> Vec<Kept> needs { std.sys
 pub fn Book.recordings_of(mut b: Book, apps: Vec<str>) -> Vec<garden.core.Recording> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let out: Vec<garden.core.Recording> = []
     for t in b.texts("recordings", "at DESC, id")? { if is_of(t, apps) { try { out.push(std.json.decode<garden.core.Recording>(t)?) } catch { std.json.Bad { .. } => {} } } }
+    newest_first(mut out)
     out
+}
+/// By when they ran: a run is written again when somebody adds to it, or when it comes from the server.
+fn newest_first(mut runs: Vec<garden.core.Recording>) {
+    runs.sort_by(|a: garden.core.Recording, b: garden.core.Recording| -> Ordering { if a.at > b.at { .Less } else if a.at < b.at { .Greater } else if a.id < b.id { .Less } else if a.id > b.id { .Greater } else { .Equal } })
 }
 /// Whether a test's or a run's text names one of these as its application. A quote inside of a text has a backslash before it,
 /// so this finds only the field. What doesn't look as expected counts as asked for.
@@ -273,6 +278,7 @@ pub fn Book.outcome(mut b: Book, t: garden.core.Test) needs { std.sys.Fs, std.sy
 pub fn Book.recordings(mut b: Book) -> Vec<garden.core.Recording> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let out: Vec<garden.core.Recording> = []
     for t in b.texts("recordings", "at DESC, id")? { try { out.push(std.json.decode<garden.core.Recording>(t)?) } catch { std.json.Bad { .. } => {} } }
+    newest_first(mut out)
     out
 }
 pub fn Book.record(mut b: Book, r: garden.core.Recording) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.put("recordings", r.id, std.json.encode(r))? }

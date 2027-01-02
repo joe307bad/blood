@@ -26,6 +26,8 @@ An agent cuts GIFs out of a test's video, by its steps or by seconds
     ${green}=    A Gif Of    The light turns green    first_step=3    last_step=4
     It Shows    ${green}    off    green
     Its Words Can Be Read    ${green}    green
+    # Another try at the same moment takes the place of the one before.
+    A Gif Of    It is dark    from=0.1    to=1.5
     ${off}=    A Gif Of    The light is off at first    from=0.2    to=1.7
     It Shows    ${off}    off
     The Last Run Has Gifs    The light is off at first    The light turns green

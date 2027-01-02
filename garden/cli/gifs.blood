@@ -51,6 +51,7 @@ fn make_gif(argv: Vec<str>, x: MakeGif) -> str needs { std.sys.Env, std.sys.Fs, 
     // Read again: another run may have come in meanwhile, and this GIF is not of that one.
     let gif: Option<garden.core.Gif> = .None
     let trouble: str = ""
+    let went: Vec<str> = []
     for r in book.recordings() catch { e => fail sorry(e) } {
         if r.id != o.recording { continue }
         let new = r.clone()
@@ -59,6 +60,7 @@ fn make_gif(argv: Vec<str>, x: MakeGif) -> str needs { std.sys.Env, std.sys.Fs, 
             let (f, why) = garden.team.keep_file(mut book, book_path(argv), made, x.says.trim()) catch { e => fail sorry(e) }
             trouble = why
             let one = garden.core.Gif { file: f, says: x.says.trim().clone(), from_ms: from, to_ms: to }
+            for g in new.tests[i].gifs { if is_again(g, one) { went.push("“${g.says}”, ${garden.core.seconds(g.from_ms)} to ${garden.core.seconds(g.to_ms)} s") } }
             new.tests[i].gifs = with_gif(new.tests[i].gifs, one)
             gif = .Some(one)
         }
@@ -76,13 +78,19 @@ fn make_gif(argv: Vec<str>, x: MakeGif) -> str needs { std.sys.Env, std.sys.Fs, 
         break
     }
     let there = "${garden.team.files_folder(book_path(argv))}/${one.file.name}"
-    "Made a GIF of ${garden.core.seconds(from)} to ${garden.core.seconds(to)} s of “${found[0].name}” at ${short(o.commit)}: “${one.says}”, ${size_of(there)}. It shows in the use case's Results with that run.\nThe file: $there\nFor the pull request: commit it beside the screenshots, and put it in their comment as\n![${one.says}](ADDRESS)${if trouble == "" { "" } else { "\nIt isn't at the server yet: $trouble." }}"
+    "Made a GIF of ${garden.core.seconds(from)} to ${garden.core.seconds(to)} s of “${found[0].name}” at ${short(o.commit)}: “${one.says}”, ${size_of(there)}. It shows in the use case's Results with that run.${if went.is_empty() { "" } else { " It took the place of ${garden.core.joined(went, " and ")}." }}\nThe file: $there\nFor the pull request: commit it beside the screenshots, and put it in their comment as\n![${one.says}](ADDRESS)${if trouble == "" { "" } else { "\nIt isn't at the server yet: $trouble." }}"
 }
 
-/// The same part again takes the place of the one before, with its new words.
+/// Whether the new one is another try at what the old one shows: it has the same words, or half of the shorter one is in both.
+fn is_again(had: garden.core.Gif, one: garden.core.Gif) -> bool {
+    if had.says == one.says { return true }
+    let (from, to) = (std.num.max(had.from_ms, one.from_ms), std.num.min(had.to_ms, one.to_ms))
+    to > from && (to - from) * 2 >= std.num.min(had.to_ms - had.from_ms, one.to_ms - one.from_ms)
+}
+/// Another try takes the place of the one before, so none is left that somebody thought better of.
 fn with_gif(had: Vec<garden.core.Gif>, one: garden.core.Gif) -> Vec<garden.core.Gif> {
     let out: Vec<garden.core.Gif> = []
-    for g in had { if g.from_ms != one.from_ms || g.to_ms != one.to_ms { out.push(g.clone()) } }
+    for g in had { if !is_again(g, one) { out.push(g.clone()) } }
     out.push(one.clone())
     out.sort_by(|a: garden.core.Gif, b: garden.core.Gif| -> Ordering { if a.from_ms < b.from_ms { .Less } else if a.from_ms > b.from_ms { .Greater } else { .Equal } })
     out
@@ -115,5 +123,9 @@ fn some_gif(says: str, from_ms: u64) -> garden.core.Gif { garden.core.Gif { file
 test "a GIF of the same part takes the place of the one before, and they are in order" {
     let all = with_gif(with_gif(with_gif([], some_gif("late", 5000)), some_gif("early", 0)), some_gif("early, better", 0))
     assert all.len() == 2 && all[0].says == "early, better" && all[1].says == "late"
+    // Cut a little earlier under other words, or elsewhere under the same: another try. What only touches it stays.
+    let again = with_gif(with_gif(all, some_gif("sooner", 4600)), some_gif("next", 5500))
+    assert again.len() == 3 && again[1].says == "sooner" && again[2].says == "next"
+    assert with_gif(again, some_gif("next", 9000)).len() == 3
     assert is_tall(["1206,2622"]) && !is_tall(["1280,900"]) && !is_tall([])
 }

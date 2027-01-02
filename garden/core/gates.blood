@@ -91,6 +91,7 @@ const KEPT: u64 = 14 * 86400
 /// file is missing, for it may come back; those that tickets rely on; and each branch's newest, because
 /// its ticket's gates may not have been checked since.
 pub fn kept_runs(tickets: Vec<Ticket>, known: Vec<Test>, runs: Vec<Recording>, now: str, releases: Vec<Release> = []) -> Vec<str> {
+    let runs = newest_first(runs)
     let keep = relied_on(known)
     // What a release was tested with stays with it: the last run of each test at its commit.
     for l in releases { let had: Vec<str> = []; for r in runs { if l.commit != "" && r.app == l.of && same(r.commit, l.commit) { for x in r.tests { if !among(had, x.test_id) { had.push(x.test_id.clone()); keep.push(r.id.clone()) } } } } }
@@ -343,8 +344,13 @@ test "runs that tickets or branches still need are kept" {
     t.head = "aaaaaaa1"
     let runs: Vec<Recording> = [run("r5", "ddd", "three", "2026-12-30T00:00:00Z", true), run("r4", "eee", "two", "2026-12-29T00:00:00Z", true), run("r3", "fff", "two", "2026-12-28T00:00:00Z", true), run("r2", "abc", "old", "2026-11-01T00:00:00Z", true), run("r1", "aaaaaaa1", "one", "2026-10-01T00:00:00Z", true)]
     tests[0].last = .Some(runs[0].outcome(runs[0].tests[0]))
-    let kept = kept_runs([t], tests, runs, "2026-12-30T01:00:00Z")
+    let kept = kept_runs([t.clone()], tests, runs, "2026-12-30T01:00:00Z")
     assert among(kept, "r5") && among(kept, "r4") && among(kept, "r1") && !among(kept, "r3") && !among(kept, "r2")
+    // Whichever was written last: a run is written again when a GIF is made of it.
+    let turned: Vec<Recording> = []
+    for i in 0..runs.len() { turned.push(runs[runs.len() - 1 - i].clone()) }
+    let same_ones = kept_runs([t], tests, turned, "2026-12-30T01:00:00Z")
+    assert same_ones.len() == kept.len() && !among(same_ones, "r3")
 }
 
 test "every ticket names the runs it needs, also one whose gates nobody checked" {
