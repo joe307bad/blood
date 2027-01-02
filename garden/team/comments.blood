@@ -2,7 +2,7 @@
 namespace garden.team
 
 @derive(Eq, Show, std.Json)
-pub struct Comment { pub id: u64 = 0, pub html_url: str = "", pub issue_url: str = "", pub body: str = "", pub updated_at: str = "" }
+pub struct Comment { pub id: u64 = 0, pub html_url: str = "", pub issue_url: str = "", pub body: str = "", pub updated_at: str = "", pub author_association: str = "" }
 @derive(std.Json)
 struct AllComments { all: Vec<Comment> = [] }
 @derive(std.Json)
@@ -60,12 +60,18 @@ pub fn comment_in(pr: str, id: str, token: str) -> Comment needs { std.sys.Net, 
     c
 }
 
-/// Garden's comment in `pr` that begins with `mark`, if there is one.
-pub fn own_comment(pr: str, mark: str, token: str) -> Option<Comment> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+fn may_write(c: Comment) -> bool { c.author_association == "OWNER" || c.author_association == "MEMBER" || c.author_association == "COLLABORATOR" }
+/// Garden's comment in `pr`, if there is one: the one at `posted`, or one that begins with one of `marks`. In a public
+/// repository anybody can write such a beginning, so then it has to be from somebody who may write in the repository.
+pub fn own_comment(pr: str, marks: Vec<str>, posted: str, token: str) -> Option<Comment> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     let (repo, n) = pull_of(pr) ?? fail github_no("$pr isn't a GitHub pull request's address")
+    if comment_number(pr, posted) is .Some(id) {
+        let there: Option<Comment> = try { .Some(comment_in(pr, id, token)?) } catch { _ => .None }
+        if there is .Some(c) { for m in marks { if c.body.starts_with(m) { return .Some(c.clone()) } } }
+    }
     for page in 1..21 {
         let all = (std.json.decode<AllComments>("{\"all\":${ask_github("/repos/$repo/issues/$n/comments?per_page=100&page=$page", false, token)?}}") catch { _ => fail github_no("GitHub's answer about the comments of $pr can't be read") }).all
-        for c in all { if c.body.starts_with(mark) { return .Some(c.clone()) } }
+        for c in all { if may_write(c) { for m in marks { if c.body.starts_with(m) { return .Some(c.clone()) } } } }
         if all.len() < 100 { return .None }
     }
     fail github_no("$pr has over 2,000 comments, so Garden can't tell whether its own is there")

@@ -41,11 +41,11 @@ class showing(asking):
         shutil.copy(self.db, self.db + '.first')
         self.first = self.head
 
-    def _tests(self, **pictures):
+    def _tests(self, names=None, **pictures):
         """A test for each use case, with its own picture, another one, or with None none."""
         with open(os.path.join(self.shop, 'tests', 'shop.robot'), 'w') as f:
             f.write('*** Test Cases ***\n')
-            for c, n in CASES.items():
+            for c, n in (names or CASES).items():
                 shot = pictures.get(c, self.pictures[c])
                 f.write('%s\n    [Tags]    case:shop/sell/%s    AC-1\n    Log    %s\n\n' % (n, c, '<img src="%s">    html=yes' % shot if shot else 'nothing to see'))
         self._git('add', '.'), self._git('commit', '-q', '--allow-empty', '-m', 'work')
@@ -190,6 +190,71 @@ class showing(asking):
         again = s.call('post_screenshots', ticket=TICKET)
         assert "Changed Garden's comment" in again and 'ghp' not in ' '.join(words_in(self._shown(self._ours()[0])[CASES['pay']][0]).split()), again
         servers.picture('What may be private', [('Asked', first), ('One is fine', second), ('The other is covered', said)], 'shots-private')
+
+    @keyword
+    def the_same_address_in_two_names_is_covered_in_both(self):
+        """Two tests are called after one address, which is also in a longer text of one of them."""
+        self._tests(names={'pay': 'Somebody pays at %s' % ADDRESS, 'list': 'A shelf at %s is listed by till@%s' % (ADDRESS, ADDRESS)})
+        s = self._ran(self._session())
+        first = s.call('post_screenshots', ticket=TICKET)
+        ids = re.findall(r'^  (\w+): ', first, re.M)
+        said = s.call('post_screenshots', ticket=TICKET, cover=ids)
+        assert 'Posted' in said, said
+        body = self._ours()[0]['body']
+        assert ADDRESS not in body and 'Somebody pays at' in body and 'is listed by' in body, body
+        servers.picture('An address in the names of two tests', [('Asked', first), ('The comment', body)], 'shots-names')
+
+    @keyword
+    def nothing_else_is_touched(self):
+        """A stranger wrote a comment that begins as Garden's does, and the project has a hook that refuses every push. Neither
+        gets in the way, and neither the comment nor the checkout changes."""
+        s = self._session()
+        code = self._ticket(TICKET)['id'].split('-')[0]
+        self.hub.comment(41, NUMBER, '<!-- garden: screenshots of %s -->\nLook here' % code)
+        self.hub.comments[41]['author_association'] = 'NONE'
+        stranger = dict(self.hub.comments[41])
+        hook = os.path.join(self.shop, '.git', 'hooks', 'pre-push')
+        os.makedirs(os.path.dirname(hook), exist_ok=True)
+        with open(hook, 'w') as f:
+            f.write('#!/bin/sh\ntouch "%s/hooked"\nexit 1\n' % self.work)
+        os.chmod(hook, 0o755)
+        look = lambda: (self._git('status', '--porcelain'), self._git('rev-parse', 'HEAD'), self._git('for-each-ref', 'refs/heads', 'refs/tags'), os.path.exists(os.path.join(self.shop, '.git', 'FETCH_HEAD')))
+        try:
+            self._ran(s)
+            before = look()
+            for _ in range(2):
+                said = s.call('post_screenshots', ticket=TICKET)
+                assert 'is green' in said, said
+            assert look() == before, (before, look())
+            assert self.hub.comments[41] == stranger and len(self.hub.comments) == 2 and not os.path.exists(os.path.join(self.work, 'hooked')), self.hub.comments
+            # A second address to push to is somebody else's repository, which nobody looked at.
+            self._git('remote', 'set-url', '--add', '--push', 'origin', os.path.join(self.work, 'mirror', 'other.git'))
+            wrote = len(self.hub.wrote)
+            try:
+                refused = s.call('post_screenshots', ticket=TICKET)
+            except AssertionError as e:
+                refused = str(e)
+            assert 'pushes to another place' in refused and len(self.hub.wrote) == wrote, refused
+        finally:
+            os.remove(hook)
+            subprocess.run(['git', 'config', '--unset-all', 'remote.origin.pushurl'], cwd=self.shop)
+        servers.picture('What else is there stays', [("A stranger's comment", stranger['body']), ('The agent hears', said), ('With another address to push to', refused)], 'shots-others')
+
+    @keyword
+    def an_older_garden_brings_no_old_pictures_back(self):
+        """It writes the ticket anew without what it doesn't know, as the database shows it after that."""
+        s = self._ran(self._session())
+        s.call('post_screenshots', ticket=TICKET)
+        self._tests(pay=self.pictures['list'])
+        time.sleep(1.1)
+        self._ran(s)
+        red = self._gate(s)
+        assert red[0] == 'not passed', red
+        link = self._ours()[0]['html_url']
+        self._write("UPDATE tickets SET ticket = json_set(ticket, '$.evidence', json(?)) WHERE id LIKE '%-card'", '[{"gate":"shots","address":"' + link + '","at":"2999-01-01T00:00:00Z"}]')
+        again = self._gate(s)
+        assert again == red, again
+        servers.picture('After an older Garden wrote the ticket', [('Before', ' '.join(red)), ('After', ' '.join(again))], 'shots-older')
 
     @keyword
     def a_private_repository_is_not_asked_about(self):

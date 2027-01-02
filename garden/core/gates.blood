@@ -191,7 +191,7 @@ pub fn standings(a: App, t: Ticket, tests: Vec<Test>) -> Vec<Standing> {
             "posted" => {
                 let left = unpassed(a, t, tests, head, true)
                 let (link, old): (str, str) = ("", "")
-                for e in t.evidence { if e.gate == g.id { link = e.address.clone(); old = e.out_of_date(t, tests) } }
+                for e in t.evidence { if e.gate == g.id { link = e.address.clone(); old = e.out_of_date(a, t, tests) } }
                 out.push(if t.cases.is_empty() { stand(g, false, "no use cases chosen") } else if t.pr == "" { stand(g, false, "no pull request yet") } else if !left.is_empty() { stand(g, false, joined(left, "; ")) } else if link == "" { stand(g, false, "no link to the screenshots in the pull request handed in") } else if old != "" { stand(g, false, old) } else { stand(g, true, link) })
             }
             "tests" => {

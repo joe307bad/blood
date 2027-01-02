@@ -177,7 +177,9 @@ pub fn Book.board(mut b: Book) -> garden.core.Board needs { std.sys.Fs, std.sys.
     for t in b.begun("required-")? { try { needs.push(std.json.decode<garden.core.Required>(t)?) } catch { std.json.Bad { .. } => {} } }
     for t in b.begun("github-")? { try { g.told.push(std.json.decode<garden.core.Told>(t)?) } catch { std.json.Bad { .. } => {} } }
     for t in b.begun("asked-")? { try { g.asked.push(std.json.decode<garden.core.Asked>(t)?) } catch { std.json.Bad { .. } => {} } }
-    g.measured_by(marks, needs)
+    let shots: Vec<garden.core.Choices> = []
+    for t in b.begun("shots-")? { try { shots.push(std.json.decode<garden.core.Choices>(t)?) } catch { std.json.Bad { .. } => {} } }
+    g.measured_by(marks, needs).shown_by(shots)
 }
 
 /// Every event that was kept, in the order they were written down: see garden/core/history.blood.
@@ -334,7 +336,17 @@ fn Book.keep_rows(mut b: Book, before: garden.core.Board, after: garden.core.Boa
     for x in after.told { if !before.told.any(|y: garden.core.Told| -> bool { y == x }) { b.put("recordings", x.id(), std.json.encode(x))? } }
     for x in after.asked { if !before.asked.any(|y: garden.core.Asked| -> bool { y == x }) { b.put("recordings", x.id(), std.json.encode(x))? } }
     for x in before.told { let still = false; for y in after.told { if y.github == x.github { still = true } }; if !still { b.gone("recordings", x.id())? } }
-    b.note(garden.core.happened(before, after, now()))?
+    let all = garden.core.happened(before, after, now())
+    b.note(all)?
+    // What was decided about its pictures goes along with a ticket that gets another code.
+    for e in all {
+        if e.event != "ticket-renamed" || garden.core.shots_row(e.was) == garden.core.shots_row(e.ticket) { continue }
+        let c = b.choices(e.was)?
+        if c == (garden.core.Choices { shots: e.was.clone() }) { continue }
+        c.shots = e.ticket.clone()
+        b.keep_choices(c)?
+        b.gone("recordings", garden.core.shots_row(e.was))?
+    }
     for a in before.attachments { let still = false; for x in after.attachments { if x.id() == a.id() { still = true } }; if !still { b.gone("tickets", a.id())? } }
     for a in before.apps { let still = false; for x in after.apps { if x.id == a.id { still = true } }; if !still { b.gone("apps", a.id)? } }
     for t in before.tickets { let still = false; for x in after.tickets { if x.id == t.id { still = true } }; if !still { b.gone("tickets", t.id)? } }
@@ -447,10 +459,10 @@ fn Book.note_turn(mut b: Book, all: Vec<garden.core.Event>) needs { std.sys.Fs, 
 /// What was decided about private things in a ticket's screenshots. It follows the ticket when that is renamed.
 pub fn Book.choices(mut b: Book, ticket: str) -> garden.core.Choices needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let none = garden.core.Choices { shots: ticket.clone() }
-    let text = b.text_of("SELECT recording FROM recordings WHERE id = ?", [bsqlite.OwnedVal.text("shots-${garden.core.ticket_code(ticket)}")])?
+    let text = b.text_of("SELECT recording FROM recordings WHERE id = ?", [bsqlite.OwnedVal.text(garden.core.shots_row(ticket))])?
     if text == "" { none } else { std.json.decode<garden.core.Choices>(text) catch { _ => none } }
 }
-pub fn Book.keep_choices(mut b: Book, c: garden.core.Choices) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.put("recordings", "shots-${garden.core.ticket_code(c.shots)}", std.json.encode(c))? }
+pub fn Book.keep_choices(mut b: Book, c: garden.core.Choices) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.put("recordings", garden.core.shots_row(c.shots), std.json.encode(c))? }
 
 /// Every machine's queue.
 pub fn Book.turns(mut b: Book) -> Vec<garden.core.Turn> needs { std.sys.Fs, std.sys.Clock } fails { Error } {

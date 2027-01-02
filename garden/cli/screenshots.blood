@@ -10,12 +10,45 @@ const PUBLIC_HOSTS: [str; 2] = ["github.com", "raw.githubusercontent.com"]
 /// GitHub takes no longer comment.
 const LONGEST_COMMENT: u64 = 65000
 
-/// A token that may write in the pull request: the one that Garden was given, or that of GitHub's own `gh`, which an agent
-/// would write the comment with. A pretended GitHub never gets the latter.
-fn writing_token() -> str needs { std.sys.Env, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
-    if token() != "" { return token() }
-    if garden.team.is_real_github() { let r = start("gh", ["auth", "token"]); if r.code == 0 && last_line(r.output) != "" { return last_line(r.output) } }
-    fail garden.core.Invalid { at: "GitHub", why: "Garden needs leave to write in the pull request: give it $$GITHUB_TOKEN, or sign in with `gh auth login`" }
+/// The tokens that GitHub may be asked with: the one that Garden was given, and that of GitHub's own `gh`, which an agent would
+/// write the comment with. The first may only read. `gh` may know other servers too, so it is asked for this one's, and a
+/// pretended GitHub never gets it.
+fn github_tokens() -> Vec<str> needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let out: Vec<str> = []
+    if token() != "" { out.push(token()) }
+    if garden.team.is_real_github() { let r = start("gh", ["auth", "token", "--hostname", "github.com"]); let own = last_line(r.output); if r.code == 0 && own != "" && own != token() { out.push(own) } }
+    out
+}
+fn no_token() -> garden.core.Invalid {
+    garden.core.Invalid { at: "GitHub", why: "Garden needs leave to write in the pull request: give it $$GITHUB_TOKEN, or sign in with `gh auth login`" }
+}
+/// What git complained of, without a token that an address may have in it.
+fn git_said(r: Ran) -> str { let out: Vec<str> = []; for w in words(last_line(if r.error.trim() == "" { r.output } else { r.error })) { out.push(bare(w.replace("'", ""))) }; garden.core.joined(out, " ") }
+
+/// Whether everything that is pushed to `remote` goes to `repo` at GitHub and nowhere else: a remote may have another address
+/// to push to, and a copy elsewhere the same name. On this machine itself something may stand between git and GitHub.
+fn pushes_to(project: str, remote: str, repo: str) -> bool needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let r = git(["remote", "get-url", "--push", "--all", remote.clone()], project)
+    let any = false
+    for l in r.output.split("\n") {
+        let at = l.trim()
+        if at == "" { continue }
+        if owned(at) != repo.lower() || garden.team.is_real_github() && !at_github(at) { return false }
+        any = true
+    }
+    r.code == 0 && any
+}
+fn at_github(address: str) -> bool {
+    let host = bare(address).lower()
+    if host.contains("://") { host = host.split("://")[1].clone() }
+    if host.contains("@") { host = host.split("@")[1].clone() }
+    host = host.split("/")[0].split(":")[0].clone()
+    // Somebody with two accounts calls one of them such as `github-work`, in their ssh settings.
+    host == "github.com" || host == "ssh.github.com" || host == "127.0.0.1" || host == "localhost" || !host.contains(".") && host.contains("github")
+}
+test "pictures are pushed to GitHub and to nothing that is called alike" {
+    for x in ["https://github.com/a/b.git", "https://x:secret@github.com/a/b", "git@github.com:a/b.git", "git@github-work:a/b", "ssh://git@ssh.github.com:443/a/b", "http://local_proxy@127.0.0.1:80/git/a/b"] { assert at_github(x) }
+    for x in ["https://gitlab.com/a/b", "git@gitlab.com:a/b", "https://github.com.example.org/a/b", "https://example.org/github.com/a/b", "/work/a/b"] { assert !at_github(x) }
 }
 fn not_so(at: str, why: str) -> garden.core.Invalid { garden.core.Invalid { at: at.clone(), why: why.clone() } }
 fn no_shots(e: garden.records.Error) -> garden.core.Invalid { garden.core.Invalid { at: "GitHub", why: e.why.clone() } }
@@ -26,39 +59,37 @@ fn push_pictures(project: str, remote: str, branch: str, files: Vec<(str, str)>)
     let list = ""
     for (name, path) in files {
         let r = git(["hash-object", "-w", "--no-filters", path.clone()], project)
-        if r.code != 0 { fail not_so(branch, "${last_line(r.output)}") }
+        if r.code != 0 { fail not_so(branch, git_said(r)) }
         list.push("100644 blob ${last_line(r.output)}\t$name\n")
     }
     let at = "${std.path.parent(files[0].1) ?? "."}/tree.txt"
     std.sys.Fs.write(at, std.bytes.of_str(list).view_of().to_vec()) catch { _ => fail not_so(branch, "there is no room on this machine") }
     let tree = run("git mktree < '${at.replace("'", "'\\''")}'", project)
-    if tree.code != 0 { fail not_so(branch, last_line(tree.output)) }
+    if tree.code != 0 { fail not_so(branch, git_said(tree)) }
     // Somebody else may add pictures at the same moment.
     for n in 0..3 {
         let there = last_line(git(["ls-remote", remote.clone(), "refs/heads/$branch"], project).output)
         let args: Vec<str> = ["-c", "user.name=Garden", "-c", "user.email=garden@localhost", "commit-tree", last_line(tree.output), "-m", "Pictures for a pull request"]
         if there.len() > 40 {
             let was = there[..40].clone()
-            if git(["fetch", "-q", "--no-tags", remote.clone(), was.clone()], project).code != 0 { fail not_so(branch, "the pictures that are there can't be fetched") }
+            if git(["fetch", "-q", "--no-tags", "--no-write-fetch-head", remote.clone(), was.clone()], project).code != 0 { fail not_so(branch, "the pictures that are there can't be fetched") }
             args.push("-p")
             args.push(was)
         }
         let c = git(args, project)
-        if c.code != 0 { fail not_so(branch, last_line(c.output)) }
+        if c.code != 0 { fail not_so(branch, git_said(c)) }
         let sha = last_line(c.output)
-        let sent = git(["push", "-q", remote.clone(), "$sha:refs/heads/$branch"], project)
+        // The project's own hooks are for its code: they may run all its tests, and refuse pictures.
+        let sent = git(["push", "-q", "--no-verify", remote.clone(), "$sha:refs/heads/$branch"], project)
         if sent.code == 0 { return sha }
-        if n == 2 { fail not_so(branch, "the pictures can't be pushed: ${last_line(sent.output)}") }
+        if n == 2 { fail not_so(branch, "the pictures can't be pushed: ${git_said(sent)}") }
     }
     ""
 }
 
 fn post_screenshots(argv: Vec<str>, x: PostShots) -> str needs { garden.team.Lens, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
-    // Results that come in from now on are newer than what is shown.
-    let began = now()
+    // Nobody is kept waiting meanwhile: pictures may have to come from the team's server.
     let (t, a, project, tests, files, entry, paths, names, choices) = {
-        let held = lock(argv)?
-        defer held.release()
         let book = open(argv)?
         defer book.close()
         let g = book.board() catch { e => fail sorry(e) }
@@ -66,9 +97,10 @@ fn post_screenshots(argv: Vec<str>, x: PostShots) -> str needs { garden.team.Len
         let a = g.apps[g.app(t.app) ?? fail garden.core.Invalid { at: t.app.clone(), why: "there is no such application" }].clone()
         if garden.team.pull_of(t.pr) is .None { fail garden.core.Invalid { at: t.id.clone(), why: if t.pr == "" { "has no pull request yet: open one, and give its address to save_ticket as `pr`" } else { "its pull request isn't on GitHub, so Garden can't write there: show the pictures in a comment of it, and hand in the address with add_evidence" } } }
         let tests = garden.core.own_tests(t, book.known_tests() catch { e => fail sorry(e) }, book.recordings() catch { e => fail sorry(e) })
-        for s in garden.core.standings(a, t, tests) { if s.gate == "passed" && !s.passed { fail garden.core.Invalid { at: t.id.clone(), why: "only the pictures of a run that passed are shown: ${s.why}" } } }
+        if gate_that(a, t, "posted") == "" { fail garden.core.Invalid { at: t.id.clone(), why: "no gate of it asks for screenshots in its pull request" } }
+        for s in garden.core.standings(a, t, tests) { if s.gate == gate_that(a, t, "scenario") && !s.passed { fail garden.core.Invalid { at: t.id.clone(), why: "only the pictures of a run that passed are shown: ${s.why}" } } }
         let (entry, files) = garden.core.screenshots(t, tests)?
-        if files.is_empty() { fail garden.core.Invalid { at: t.id.clone(), why: "none of its tests has a screenshot" } }
+        if files.is_empty() { fail garden.core.Invalid { at: t.id.clone(), why: "none of its tests has a screenshot that a comment can show: a PNG or a JPEG" } }
         let paths: Vec<(str, str)> = []
         for (name, f) in files { paths.push((name.clone(), garden.team.fetch_file(mut book, book_path(argv), f) catch { e => fail garden.core.Invalid { at: name.clone(), why: e.why.clone() } })) }
         let names: Vec<str> = []
@@ -76,8 +108,15 @@ fn post_screenshots(argv: Vec<str>, x: PostShots) -> str needs { garden.team.Len
         (t, a, places(a)?.project, tests, files, entry, paths, names, book.choices(t.id) catch { e => fail sorry(e) })
     }
     let (repo, number) = garden.team.pull_of(t.pr) ?? ("", "")
-    let may = writing_token()?
-    let private = garden.team.is_private_repo(repo, may) catch { e => fail no_shots(e) }
+    let tokens = github_tokens()
+    if tokens.is_empty() { fail no_token() }
+    // Whichever of them sees the repository.
+    let (may, private) = (tokens[0].clone(), false)
+    for i in 0..tokens.len() {
+        private = garden.team.is_private_repo(repo, tokens[i]) catch { e => { if i + 1 < tokens.len() { continue }; fail no_shots(e) } }
+        may = tokens[i].clone()
+        break
+    }
     // What may be private, in the pictures and in the tests' names.
     let p = garden.core.Preview { id: "screenshots", entry: entry.clone(), names }
     for (name, path) in paths { match garden.team.Lens.read(path, false) { .Some(all) => { for l in all { let r = l.clone(); r.file = name.clone(); p.readings.push(r) } }, .None => p.unread.push(name.clone()) } }
@@ -85,23 +124,31 @@ fn post_screenshots(argv: Vec<str>, x: PostShots) -> str needs { garden.team.Len
     for h in PUBLIC_HOSTS { known.push(h.clone()) }
     let marks = p.marks(known)
     let all = garden.core.doubts(marks, [], files, false)
+    let mine: Vec<garden.core.Choice> = []
     for (list, cover) in [(x.fine.clone(), false), (x.cover.clone(), true)] { for id in list {
         let d = all.find(|d: garden.core.Doubt| -> bool { d.id == id }) ?? fail garden.core.Invalid { at: id.clone(), why: "names nothing that is marked in these pictures: call post_screenshots without `fine` and `cover` to see what is" }
         if cover && d.marks.any(|m: garden.core.Mark| -> bool { m.kind == "unread" }) { fail garden.core.Invalid { at: id.clone(), why: "Garden couldn't read this picture, so it knows no place to cover: look at it, and say that it is `fine`, or take it out of the test" } }
-        let left: Vec<garden.core.Choice> = []
-        for c in choices.choices { if c.what != id { left.push(c.clone()) } }
-        left.push(garden.core.Choice { what: id.clone(), words: d.words.clone(), cover, by: "an agent", at: now() })
-        choices.choices = left
+        mine.push(garden.core.Choice { what: id.clone(), kind: d.marks[0].kind.clone(), cover, by: "an agent", at: now() })
     } }
     if !x.fine.is_empty() || !x.cover.is_empty() {
         let held = lock(argv)?
         defer held.release()
         let book = open(argv)?
         defer book.close()
+        // Another session may have decided something since.
+        choices = (book.choices(t.id) catch { e => fail sorry(e) }).with(mine)
         book.keep_choices(choices) catch { e => fail sorry(e) }
     }
     let open_ = garden.core.doubts(marks, choices.choices, files)
-    if !private && !open_.is_empty() {
+    // Where pictures can't be read, as on Linux, what was covered in those before would be seen in these.
+    let covers = choices.choices.any(|c: garden.core.Choice| -> bool { c.cover })
+    if private { open_ = open_.filter(|d: garden.core.Doubt| -> bool { covers && d.marks[0].kind == "unread" }) }
+    if private && !open_.is_empty() {
+        let out = "Nothing was posted. Something was covered in this ticket's pictures before, and these can't be read on this machine, so it might be seen in them. Call post_screenshots on a Mac, or look at each and give its id in `fine`:\n"
+        for d in open_ { out.push("  ${d.id}: ${d.places[0]}"); for (name, path) in paths { if name == d.marks[0].file { out.push(" ($path)") } }; out.push("\n") }
+        return out
+    }
+    if !open_.is_empty() {
         let out = "Nothing was posted. $repo is public, and ${open_.len()} thing${if open_.len() == 1 { "" } else { "s" }} in these screenshots may be private. Look at the pictures, then call post_screenshots again with each id in `fine`, if everybody may see it, or in `cover`. Ask a person if you aren't sure.\n"
         for d in open_ {
             out.push("  ${d.id}: ${d.words}, ${d.places[0]}${if d.places.len() > 1 { " and ${d.places.len() - 1} more place${if d.places.len() == 2 { "" } else { "s" }}" } else { "" }}")
@@ -124,27 +171,51 @@ fn post_screenshots(argv: Vec<str>, x: PostShots) -> str needs { garden.team.Len
         std.sys.Fs.write("$work/$name", bytes) catch { _ => fail garden.core.Invalid { at: work.clone(), why: "there is no room on this machine" } }
         ready.push((name.clone(), "$work/$name"))
     }
-    for d in hidden { for m in d.marks { if m.file == "" { entry = entry.hiding(m.text)? } } }
+    // Each only once, and the longest first: an address may be in another one.
+    let texts: Vec<str> = []
+    for d in hidden { for m in d.marks { if m.file == "" && !garden.core.among(texts, m.text) { texts.push(m.text.clone()) } } }
+    texts.sort_by(|a: str, b: str| -> Ordering { b.len().cmp(a.len()) })
+    for w in texts { if entry.tests.any(|s: garden.core.Shown| -> bool { s.name.contains(w) }) { entry = entry.hiding(w)? } }
     // One at a time on this machine, so that no two write a first comment.
     let one = std.sys.Fs.lock_path_within("${book_path(argv)}.shots.lock", std.time.seconds(120)) catch { _ => fail garden.core.Invalid { at: "garden", why: "another session is posting screenshots: try again in a minute" } }
     defer one.release()
     if project == "" { fail garden.core.Invalid { at: a.id.clone(), why: "the pictures are pushed from a checkout of $repo, and none is known here: call this from one" } }
     let remote = remote_of(project, "https://github.com/$repo")
     if remote == "" { fail garden.core.Invalid { at: project.clone(), why: "isn't a checkout of $repo, where the pull request is: call this from one" } }
+    if !pushes_to(project, remote, repo) { fail garden.core.Invalid { at: project.clone(), why: "pushes to another place than $repo at GitHub, and the pictures are only for there: see `git remote get-url --push --all $remote`" } }
     let sha = push_pictures(project, remote, "pictures-$number", ready)?
     if !(garden.team.has_commit(repo, sha, may) catch { e => fail no_shots(e) }) { fail garden.core.Invalid { at: "GitHub", why: "hasn't got the pictures: try again" } }
     let base = if private { "https://github.com/$repo/raw/$sha/" } else { "https://raw.githubusercontent.com/$repo/$sha/" }
-    let lacking = garden.core.without_picture(t, tests)
-    let body = garden.core.screenshots_comment(t, entry, base, lacking)
+    let shown = garden.core.with_picture(t, tests)
+    let body = garden.core.screenshots_comment(t, entry, base, garden.core.not_shown(a, t, shown))
     if body.len() > LONGEST_COMMENT { fail garden.core.Invalid { at: t.id.clone(), why: "has too many screenshots for one comment: ${paths.len()}" } }
-    let was = garden.team.own_comment(t.pr, garden.core.comment_mark(t.id), may) catch { e => fail no_shots(e) }
-    let c = garden.team.write_comment(t.pr, was, body, may) catch { e => fail no_shots(e) }
-    let said = keep_shots(argv, t.id, garden.core.Evidence { gate: "shots", address: c.html_url.clone(), at: began, commit: entry.commit.clone(), looked: true, lacking })?
+    let marks_: Vec<str> = [garden.core.comment_mark(t.id)]
+    if choices.mark != "" { marks_.push(choices.mark.clone()) }
+    let was = garden.team.own_comment(t.pr, marks_, choices.posted, may) catch { e => fail no_shots(e) }
+    let c = written(t.pr, was, body, may, tokens)?
+    let said = keep_shots(argv, t.id, garden.core.Evidence { gate: gate_that(a, t, "posted"), address: c.html_url.clone(), at: garden.core.newest_pictures(a, t, tests), commit: entry.commit.clone(), looked: true, shown }, marks_[0])?
     "${if was is .Some(_) { "Changed Garden's comment" } else { "Posted" }}: ${paths.len()} screenshot${if paths.len() == 1 { "" } else { "s" }} of ${entry.tests.len()} test${if entry.tests.len() == 1 { "" } else { "s" }}, ${c.html_url}\n$said"
 }
 
+/// The first gate of a ticket that `needs` this, or "": an application calls its gates as it likes.
+fn gate_that(a: garden.core.App, t: garden.core.Ticket, needs_: str) -> str {
+    for g in a.all_gates() { if g.needs == needs_ { return g.id.clone() } }
+    for g in t.gates { if g.needs == needs_ { return g.id.clone() } }
+    ""
+}
+
+/// Writes the comment with the first of the tokens that GitHub lets write: one that Garden was given may only read.
+fn written(pr: str, was: Option<garden.team.Comment>, body: str, first: str, others: Vec<str>) -> garden.team.Comment needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid } {
+    return garden.team.write_comment(pr, was, body, first) catch { e => {
+        // Only a refusal is sure to have written nothing.
+        if !e.why.contains("doesn't let this token write") { fail no_shots(e) }
+        for o in others { if o != first { return garden.team.write_comment(pr, was, body, o) catch { again => fail no_shots(again) } } }
+        fail garden.core.Invalid { at: "GitHub", why: "${e.why}: it needs leave to write in pull requests" }
+    } }
+}
+
 /// Hands in where the screenshots are, and says what the gate makes of it.
-fn keep_shots(argv: Vec<str>, id: str, e: garden.core.Evidence) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { garden.core.Invalid } {
+fn keep_shots(argv: Vec<str>, id: str, e: garden.core.Evidence, mark: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { garden.core.Invalid } {
     let held = lock(argv)?
     defer held.release()
     let book = open(argv)?
@@ -157,7 +228,7 @@ fn keep_shots(argv: Vec<str>, id: str, e: garden.core.Evidence) -> str needs { s
     one.agent = who_ran(.None, mut book)?
     one.kind = kind_here()
     let after = g.hand_in(id, one)?
-    let t = after.tickets[i]
+    let t = after.tickets[i].clone()
     let a = after.apps[after.app(t.app) ?? fail garden.core.Invalid { at: t.app.clone(), why: "there is no such application" }]
     let tests = garden.core.own_tests(t, book.known_tests() catch { err => fail sorry(err) }, book.recordings() catch { err => fail sorry(err) })
     let all = garden.core.standings(a, t, tests)
@@ -165,33 +236,47 @@ fn keep_shots(argv: Vec<str>, id: str, e: garden.core.Evidence) -> str needs { s
     for s in all { if s.gate == gate { said = if s.passed { "The gate ${s.name} is green." } else { "The gate ${s.name} isn't green: ${s.why}." } } }
     after.tickets[i].standings = all
     book.keep(g, after) catch { err => fail sorry(err) }
+    let c = book.choices(t.id) catch { err => fail sorry(err) }
+    c.seen = .Some(garden.core.ShotsSeen { gate, address: e.address.clone(), at: e.at.clone(), shown: e.shown.clone() })
+    c.posted = e.address.clone()
+    c.mark = mark.clone()
+    book.keep_choices(c) catch { err => fail sorry(err) }
     said
 }
 
 /// Looks at a comment that an agent wrote itself, before it counts as a ticket's screenshots.
 fn seen_by_hand(argv: Vec<str>, id: str, e: garden.core.Evidence) -> garden.core.Evidence needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
-    let (t, tests) = {
+    let (t, a, tests) = {
         let book = open(argv)?
         defer book.close()
         let g = book.board() catch { err => fail sorry(err) }
         let t = g.tickets[g.ticket(id) ?? fail garden.core.Invalid { at: id.clone(), why: "there is no such ticket" }].clone()
-        (t, garden.core.own_tests(t, book.known_tests() catch { err => fail sorry(err) }, book.recordings() catch { err => fail sorry(err) }))
+        let a = g.apps[g.app(t.app) ?? fail garden.core.Invalid { at: t.app.clone(), why: "there is no such application" }].clone()
+        (t, a, garden.core.own_tests(t, book.known_tests() catch { err => fail sorry(err) }, book.recordings() catch { err => fail sorry(err) }))
     }
     if t.pr == "" { fail garden.core.Invalid { at: t.id.clone(), why: "has no pull request yet, so no comment in it: give its address to save_ticket as `pr`" } }
     let out = e.clone()
     // Elsewhere than on GitHub Garden can't look. It can only tell that the address is one of the ticket's own pull request.
     if garden.team.pull_of(t.pr) is .None {
-        if !e.address.starts_with("${t.pr}#") && !e.address.starts_with("${t.pr}/") { fail garden.core.Invalid { at: e.address.clone(), why: "isn't a comment in the ticket's own pull request, ${t.pr}" } }
+        let pr = t.pr.clone()
+        while pr.ends_with("/") { pr = pr[..pr.len() - 1].clone() }
+        if !e.address.starts_with("$pr#") && !e.address.starts_with("$pr/") || e.address == "$pr/" { fail garden.core.Invalid { at: e.address.clone(), why: "isn't a comment in the ticket's own pull request, ${t.pr}" } }
         return out
     }
     let n = garden.team.comment_number(t.pr, e.address) ?? fail not_so(e.address, "isn't a comment in the ticket's own pull request, ${t.pr}. post_screenshots writes the comment for you")
-    let c = garden.team.comment_in(t.pr, n, token()) catch { err => fail not_so(e.address, "Garden has to look at it, and couldn't: ${err.why}. post_screenshots writes the comment for you") }
+    // A public repository shows it to anybody.
+    let tokens = github_tokens()
+    if tokens.is_empty() { tokens.push("") }
+    let found: Option<garden.team.Comment> = .None
+    let why = ""
+    for k in tokens { let there = garden.team.comment_in(t.pr, n, k) catch { err => { why = err.why.clone(); continue } }; found = .Some(there); break }
+    let c = found ?? fail not_so(e.address, "Garden has to look at it, and couldn't: $why. post_screenshots writes the comment for you")
     if !garden.core.has_picture(c.body) { fail not_so(e.address, "has no picture in it. post_screenshots writes the comment for you") }
-    let run = garden.core.newest_run(t, tests)
+    let run = garden.core.newest_pictures(a, t, tests)
     if run != "" && c.updated_at[..std.num.min(19, c.updated_at.len())] < run[..std.num.min(19, run.len())] { fail not_so(e.address, "was written before the newest results, which are from $run. post_screenshots writes the comment for you") }
     out.looked = true
     out.at = run.clone()
     if run == "" { out.at = now() }
-    out.lacking = garden.core.without_picture(t, tests)
+    out.shown = garden.core.with_picture(t, tests)
     out
 }

@@ -85,7 +85,7 @@ class GitHub:
         return 404, {}, ''
 
     def comment(self, id, n, body, at=None):
-        self.comments[id] = {'id': id, 'html_url': PR % n + '#issuecomment-%d' % id, 'issue_url': 'https://api.github.com/repos/%s/issues/%d' % (REPO, n), 'body': body, 'updated_at': at or time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+        self.comments[id] = {'id': id, 'html_url': PR % n + '#issuecomment-%d' % id, 'issue_url': 'https://api.github.com/repos/%s/issues/%d' % (REPO, n), 'author_association': 'OWNER', 'body': body, 'updated_at': at or time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
         return self.comments[id]
 
     def pull(self, n, **more):

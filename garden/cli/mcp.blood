@@ -1098,14 +1098,20 @@ fn hand_in(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.
     if x.number is .Some(v) { e.value = v }
     if x.picture != "" { let (f, _) = garden.team.keep_file(mut book, book_path(argv), x.picture, x.gate) catch { err => fail garden.core.Invalid { at: x.picture.clone(), why: err.why.clone() } }; e.file = .Some(f) }
     if x.link != "" { e.address = x.link.clone() }
-    if seen is .Some(s) { e.at = s.at.clone(); e.looked = s.looked; e.lacking = s.lacking.clone() }
+    if seen is .Some(s) { e.at = s.at.clone(); e.looked = s.looked; e.shown = s.shown.clone() }
     let after = if x.gate == "pr" && x.link != "" {
         let c = g.clone()
         c.tickets[i].pr = x.link.clone()
         c.check()?
         c
     } else { g.hand_in(x.ticket, e)? }
+    let (address, at_, shown, looked) = (e.address.clone(), e.at.clone(), e.shown.clone(), e.looked)
     book.keep(g, after) catch { err => fail sorry(err) }
+    if looked {
+        let c = book.choices(x.ticket) catch { err => fail sorry(err) }
+        c.seen = .Some(garden.core.ShotsSeen { gate: x.gate.clone(), address, at: at_, shown })
+        book.keep_choices(c) catch { err => fail sorry(err) }
+    }
     "Handed in for ${t.name}'s gate ${x.gate}."
 }
 
