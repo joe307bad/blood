@@ -134,6 +134,11 @@ A turn for a ticket runs only the tests that are left, where its commit is
     ${said}=    Check    check.sh    left
     Picture Of    A turn for a ticket runs only the tests that are left    guided-left    What the agent is told    ${said}
 
+A ticket needs only its own tests, and agents are told so
+    [Tags]    case:garden/guided/enough    AC-1    AC-3
+    ${said}=    Check    check.sh    enough
+    Picture Of    A ticket needs only its own tests, and agents are told so    guided-enough    What the agent is told    ${said}
+
 No result is filed under a commit that isn't there, or that isn't what ran
     [Tags]    case:garden/guided/commit    AC-4
     ${said}=    Check    check.sh    commit
