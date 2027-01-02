@@ -20,6 +20,7 @@ fn load() -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sys.Env, pl
     try {
         let m = garden.team.read(book_path())?
         m.release = garden.app.Release.read(std.sys.Fs.read_text("${plasma.phone.app_folder()}/records/release.txt") ?? "")
+        m.narrow = true
         return m
     } catch { _ => () }
     garden.app.Model.new(garden.core.Board {}, [])

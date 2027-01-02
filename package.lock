@@ -102,31 +102,31 @@ Lock {
       name: "plasma"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "f218ea913a91c8332e3c61ddd12b177f56c95c3e"
-      hash: "blake3:e753ee9674b8e7b626e8c3d0add06186bac2b52d124187e6ec07d7061f60ff81"
+      commit: "0c34a5d0508b3abcea5b712b74724a520df26995"
+      hash: "blake3:b9fb10e784523a476185d0ece11aace8a146676963079abb74463f659b7cf0d6"
       path: "core"
     }
     LockedDep {
       name: "plasma.mac"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "f218ea913a91c8332e3c61ddd12b177f56c95c3e"
-      hash: "blake3:862dc30e3cc8575aead9d438a12dddc36722218a9a250c2153bbaa9aedb82825"
+      commit: "0c34a5d0508b3abcea5b712b74724a520df26995"
+      hash: "blake3:5a7f0cff42180140a3c592e5083a5e5462909b4b0be7e8f3eca5172ee05e2bb5"
       path: "mac"
       deps: ["plasma"]
       allow_ffi: true
-      allow_callbacks: ["plasma_dragged", "plasma_draw", "plasma_dropped", "plasma_links", "plasma_list_cell", "plasma_list_count", "plasma_pasted", "plasma_point", "plasma_row_count", "plasma_row_view", "plasma_tool_item", "plasma_tool_names", "plasma_yes"]
+      allow_callbacks: ["plasma_dragged", "plasma_draw", "plasma_dropped", "plasma_idle", "plasma_ink", "plasma_links", "plasma_list_cell", "plasma_list_count", "plasma_pasted", "plasma_point", "plasma_row_count", "plasma_row_view", "plasma_tool_item", "plasma_tool_names", "plasma_yes"]
     }
     LockedDep {
       name: "plasma.phone"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "f218ea913a91c8332e3c61ddd12b177f56c95c3e"
-      hash: "blake3:e96fd3e6fde3b37276352bc77af12f28f4b2238a8a39beeaa3e0b782b2304063"
+      commit: "0c34a5d0508b3abcea5b712b74724a520df26995"
+      hash: "blake3:4e20f4e41d59f57b31662f4b6a6dfc5d150146cda2d7ffe006e869cd085d0a00"
       path: "phone"
       deps: ["plasma"]
       allow_ffi: true
-      allow_callbacks: ["plasma_phone_answer", "plasma_phone_awake", "plasma_phone_close", "plasma_phone_copied", "plasma_phone_documents", "plasma_phone_drag", "plasma_phone_draw", "plasma_phone_drop", "plasma_phone_list_cell", "plasma_phone_list_chosen", "plasma_phone_list_count", "plasma_phone_list_parts", "plasma_phone_list_search", "plasma_phone_list_title", "plasma_phone_photos", "plasma_phone_picked", "plasma_phone_ready", "plasma_phone_rest", "plasma_phone_row", "plasma_phone_rows", "plasma_phone_tab", "plasma_phone_yes"]
+      allow_callbacks: ["plasma_phone_answer", "plasma_phone_awake", "plasma_phone_close", "plasma_phone_copied", "plasma_phone_documents", "plasma_phone_drag", "plasma_phone_draw", "plasma_phone_drop", "plasma_phone_ink", "plasma_phone_list_cell", "plasma_phone_list_chosen", "plasma_phone_list_count", "plasma_phone_list_parts", "plasma_phone_list_search", "plasma_phone_list_title", "plasma_phone_photos", "plasma_phone_picked", "plasma_phone_ready", "plasma_phone_rest", "plasma_phone_row", "plasma_phone_rows", "plasma_phone_tab", "plasma_phone_yes"]
     }
     LockedDep {
       name: "schedule"
