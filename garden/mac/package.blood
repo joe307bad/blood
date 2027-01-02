@@ -12,7 +12,7 @@ Package {
         Dep { name: "garden.eyes", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "garden.records", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "garden.team", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
-        Dep { name: "plasma", source: .Git { url: "https://github.com/joe307bad/plasma.git", rev: "d933acc5460f933ba804aa08041276b11b2c8953", path: "core" } }
-        Dep { name: "plasma.mac", allow_ffi: true, source: .Git { url: "https://github.com/joe307bad/plasma.git", rev: "d933acc5460f933ba804aa08041276b11b2c8953", path: "mac" }, allow_callbacks: ["plasma_dragged", "plasma_draw", "plasma_dropped", "plasma_idle", "plasma_ink", "plasma_links", "plasma_list_cell", "plasma_list_count", "plasma_pasted", "plasma_point", "plasma_row_count", "plasma_row_view", "plasma_tint", "plasma_tool_item", "plasma_tool_names", "plasma_yes"] }
+        Dep { name: "plasma", source: .Git { url: "https://github.com/joe307bad/plasma.git", rev: "5481b6b6f7cc6bd970c50088a81c580ad43d2c34", path: "core" } }
+        Dep { name: "plasma.mac", allow_ffi: true, source: .Git { url: "https://github.com/joe307bad/plasma.git", rev: "5481b6b6f7cc6bd970c50088a81c580ad43d2c34", path: "mac" }, allow_callbacks: ["plasma_dragged", "plasma_draw", "plasma_dropped", "plasma_idle", "plasma_ink", "plasma_links", "plasma_list_cell", "plasma_list_count", "plasma_pasted", "plasma_point", "plasma_row_count", "plasma_row_view", "plasma_tint", "plasma_tool_item", "plasma_tool_names", "plasma_yes"] }
     ]
 }
