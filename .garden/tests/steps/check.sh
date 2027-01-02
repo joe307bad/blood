@@ -431,7 +431,7 @@ M
     git checkout -q -b other; session 3 "$old"; ask 3 'start_run {"app":"shop"}' > said; has "$(cat said)" "It is your turn"
     for i in 1 2 3; do git commit -q --allow-empty -m "$i"; ask 3 'start_run {"app":"shop"}' >/dev/null; ran FAIL "not here"; printf "$i" > shot.png; has "$(ask 3 'add_evidence {"app":"shop","output":"output.xml"}')" "1 failed"; done
     has "$(garden tickets)" "go): 4 of 4 gates"; told "After Garden 0.0.7 handed in three runs of another branch, and threw two of them away" "$(garden tickets)"
-    [ "$(sqlite3 garden.db 'select count(*) from recordings')" = 2 ] || fail "0.0.7 threw nothing away, so this proves nothing: $(sqlite3 garden.db 'select count(*) from recordings')"
+    [ "$(sqlite3 garden.db "select count(*) from recordings where id not like '%-%'")" = 2 ] || fail "0.0.7 threw nothing away, so this proves nothing: $(sqlite3 garden.db 'select id from recordings')"
     for f in $pictures; do [ -f "$work/files/$f" ] || fail "picture $f was thrown away"; done ;;
   reconnect) # A session older than the installed Garden says so, and so does every newer one, and it throws nothing away.
     shop; mkdir app; cp "$(command -v garden)" app/garden; session 3 ./app/garden
