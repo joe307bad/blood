@@ -15,6 +15,7 @@ VIEW, TICKET = pages.VIEW, pages.TICKET
 DAY = datetime.timedelta(days=1)
 LIMIT = pages.LIMIT
 YEARS = 5000
+VIEW_FILE = '%s.view.json'  # garden/team/team.blood
 # Everything on a page from its top to its end: what VoiceOver says for a view, or the text it reads there. A Mac's page
 # and an iPhone's have only what is in sight or near it, so the page is scrolled as well.
 WALK = (dots.NEW % 'theQueue' + dots.NEW % 'w' + '(void)[theQueue addObject:%s]; '
@@ -177,6 +178,9 @@ class monitoring:
     def _shop(self, kind, **more):
         d = self._device(kind)
         d.stop()
+        # The page keeps the application and the time that were chosen last: each test begins with all of them, for 30 days.
+        if os.path.exists(VIEW_FILE % d.db):
+            os.remove(VIEW_FILE % d.db)
         shop = Shop(datetime.datetime.now(datetime.timezone.utc), **more)
         shop.keep(d.db)
         return d, shop
