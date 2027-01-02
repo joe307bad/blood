@@ -142,8 +142,8 @@ class asking:
         finally:
             c.close()
 
-    def _write(self, sql, *values):
-        c = sqlite3.connect(self.db, timeout=20)
+    def _write(self, sql, *values, db=None):
+        c = sqlite3.connect(db or self.db, timeout=20)
         try:
             c.execute(sql, values), c.commit()
         finally:
@@ -166,14 +166,14 @@ class asking:
         servers.until('GitHub to be asked', lambda: self._rounds() > n, 60)
         time.sleep(1.5)
 
-    def _long_ago(self):
-        rows = self._read("SELECT id, recording FROM recordings WHERE id LIKE 'asked-%'")
+    def _long_ago(self, db=None):
+        rows = self._read("SELECT id, recording FROM recordings WHERE id LIKE 'asked-%'", db)
         for id, text in rows:
             a = json.loads(text)
             for k in ('at', 'tried', 'looked'):
                 if a.get(k):
                     a[k] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - 1000))
-            self._write('UPDATE recordings SET recording = ? WHERE id = ?', json.dumps(a), id)
+            self._write('UPDATE recordings SET recording = ? WHERE id = ?', json.dumps(a), id, db=db)
 
     def _first_time(self):
         servers.until('GitHub to be asked', lambda: self._rounds() > 0, 60)
@@ -427,7 +427,7 @@ class asking:
 
     @keyword
     def two_computers_share_it(self):
-        """In one team, on a server of its own. Both find out the same merge, each from GitHub."""
+        """In one team, on a server of its own. Both find out the same merge at the same time."""
         self.keycloak = servers.Keycloak(self.work)
         self.keycloak.ready(), self.keycloak.person('ann', 'home')
         self.server = servers.Server(os.path.join(self.work, 'server'), self.keycloak.issuer, None, '--listen', '127.0.0.1', '--plain').start()
@@ -435,15 +435,22 @@ class asking:
         self.one.env['GARDEN_DB'] = self.one.db = self.db
         self.one.login(self.server.url, 'ann'), self.two.login(self.server.url, 'ann')
         assert 'The pay' in self.two.garden('tickets')
-        # Both are without the server for a while, and each asks GitHub.
+        # Without the team's server nothing is noted of what GitHub says: a ticket here may be older than the one there.
         self.server.stop()
         self.hub.pull(1, merged_at='2027-01-01T09:00:00Z', merge_commit_sha='c' * 40)
         for m in (self.one, self.two):
             s = Session(m.shop, m.db, m.name)
             self.sessions.append(s)
-            servers.until('the merge on ' + m.name, lambda: [e for e in self._events(m.db) if e['event'] == 'merged'], 60)
-            self._close(s)
+        servers.until('the ticket to say why', lambda: "the team's server can't be reached" in self._said('pay'), 60)
+        assert not [e for m in (self.one, self.two) for e in self._events(m.db) if e['event'] == 'merged']
         self.server.start()
+        # Both ask at the same moment, as neither knows of the other's last time.
+        for m in (self.one, self.two):
+            self._long_ago(m.db)
+        for m in (self.one, self.two):
+            servers.until('the merge on ' + m.name, lambda: [e for e in self._events(m.db) if e['event'] == 'merged'], 60)
+        for s in list(self.sessions):
+            self._close(s)
         for m in (self.one, self.two, self.one):
             m.garden('sync')
         ids = [sorted(i for (i,) in self._read("SELECT id FROM recordings WHERE id LIKE 'event-%'", m.db)) for m in (self.one, self.two)]
