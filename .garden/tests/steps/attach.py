@@ -187,7 +187,7 @@ class attach:
     @keyword
     def files_chosen_together_stay_in_order(self, kind):
         """Five pictures are chosen at once. Then the times are changed to ones as Garden kept them before, where the
-        zeros at the end are left out: as text, 54.30211Z comes after 54.302115Z. The end of the page has room for the
+        zeros at the end are left out: as text, 54.30211Z comes after 54.302115Z. Near the page's end there is room for the
         last two, and `show_ticket` has all five."""
         import AppKit
         names = ['window.png', 'apple.png', 'table.png', 'kettle.png', 'basket.png']  # not in the order of their letters
@@ -219,12 +219,12 @@ class attach:
         self._stand_in_order(d, m, kind, f'{kind}-older-in-order', names)
 
     def _stand_in_order(self, d, m, kind, picture, names):
-        """The page's end has the last two of these and `show_ticket` has all, one below the other as they are here."""
+        """The page near its end has the last two of these and `show_ticket` has all, one below the other as they are here."""
         on_page = self._says(d, kind, picture, 'Add a File', names[-1])
-        if kind == 'phone':  # the last but one is just above what shows
-            end = int([l for l in d.said() if l.startswith('scrolled ')][-1].split()[1])
-            d.start('track/' + TICKET, f'2500 {SCROLL[kind]} {end - 150}')
-            on_page = self._says(d, kind, picture, *names[-2:])
+        # The last but one is just above what shows: what is under the files takes more room than it did.
+        end = int([l for l in d.said() if l.startswith('scrolled ')][-1].split()[1])
+        d.start('track/' + TICKET, f"2500 {SCROLL[kind]} {end - {'mac': 200, 'phone': 280}[kind]}")
+        on_page = self._says(d, kind, picture, *names[-2:])
         for where, text, those in ((picture, on_page, names[-2:]), ('show_ticket', m.agent(('show_ticket', {'ticket': TICKET})), names)):
             assert sorted(those, key=text.find) == those and all(n in text for n in those), f'{where} has them as {sorted(those, key=text.find)}: {text}'
 
