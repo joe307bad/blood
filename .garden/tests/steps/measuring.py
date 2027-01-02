@@ -199,6 +199,21 @@ class measuring(posting):
         self._bring_back(d)
 
     @keyword
+    def the_page_is_shown(self, kind, name, *words):
+        d = self._shop_on(kind)
+        d.start(PAGE)
+        self._shot(d, name, *words)
+        d.stop()
+
+    @keyword
+    def the_page_goes_down_to(self, kind, name, *words):
+        """A picture of the results below the range: the page goes down in steps until it says all of this."""
+        d = self._shop_on(kind)
+        d.start(PAGE, ', '.join('%d %s %d' % (d.least + 1900, 'scroll' if kind == 'phone' else '0', y) for y in range(300, 1801, 300)))
+        self._shot(d, name, *words)
+        d.stop()
+
+    @keyword
     def the_page_is_pictured(self, kind, name, *words):
         """What people see, and what VoiceOver says of everything on the page. Gives the latter."""
         d = self._shop_on(kind)

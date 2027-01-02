@@ -58,8 +58,11 @@ A full run leaves benchmarks out, and they can run by themselves
     ${said}    ${ran}=    The Shop Is Measured    joes-mac    80
     Should Be Equal    ${ran}    ${{['Somebody pays']}}
     Should Contain    ${said}    leaves out 1
+    # What ran has passed, and nothing was measured.
+    The Page Is Shown    mac    benchmark-mac-left-out    Somebody pays    Nothing measured yet
     ${said}    ${ran}=    The Shop Is Measured    joes-mac    80    benchmarks=only
     Should Be Equal    ${ran}    ${{['Paying is quick']}}
+    The Page Is Shown    mac    benchmark-mac-alone    Somebody pays    80 ms    The newest, in range
 
 Every number is kept with its commit, its machine and its time
     [Tags]    case:garden/benchmarks/kept    AC-5
@@ -70,6 +73,7 @@ Every number is kept with its commit, its machine and its time
     ${second}=    A Commit    The second
     The Shop Is Measured    joes-box    120    benchmarks=only
     Show Says    80.5 ms    ${first}    joes-mac    120 ms    ${second}    joes-box    The second
+    The Page Goes Down To    mac    benchmark-mac-kept    80.5 ms, in range    ${first}    The first    On joes-mac
 
 A limit is set beside the chart, and either one may be left out
     [Documentation]    The scale goes from 0 to 300: the highest number, 240, and a quarter more. Each step is 3.
