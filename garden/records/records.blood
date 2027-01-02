@@ -116,8 +116,19 @@ fn Book.begin(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     }
 }
 
+/// Whether everything that opening it sets up is there: one question, in place of a statement for each. These are the tables
+/// above, and Sync's with its index.
+const ALL_OF_IT: str = "'apps', 'tickets', 'tests', 'recordings', 'turns', 'machines', 'logins', 'deleted', 'place', 'moving', 'device', 'trusted', 'team', 'login', 'ps_buckets', 'ps_oplog', 'ps_oplog_row', 'ps_changed', 'ps_crud', 'ps_meta'"
+const HOW_MANY: i64 = 20
+fn is_set_up(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } fails { Error } {
+    let r = db.query("SELECT count(*) FROM sqlite_master WHERE name IN ($ALL_OF_IT)") catch { e => fail from_db(e) }
+    if r.len() > 0 { if r.cell(0, 0) is .Some(.Int(n)) { return n == HOW_MANY } }
+    false
+}
 fn open_once(path: str, aside: bool) -> Book needs { std.sys.Fs } fails { Error } {
     let db = bsqlite.Database.open_rw(path) catch { e => fail from_db(e) }
+    let ready = is_set_up(mut db) catch { e => { bsqlite.Database.close(move db); fail e } }
+    if ready { return Book { db, at: path.clone(), aside } }
     for i in 0..OURS.len() {
         let _ = db.exec("CREATE TABLE IF NOT EXISTS ${OURS[i]} (id TEXT PRIMARY KEY, at TEXT NOT NULL, ${COLUMN[i]} TEXT NOT NULL)") catch { e => { bsqlite.Database.close(move db); fail from_db(e) } }
     }
@@ -574,5 +585,21 @@ test "a save of several things is kept whole or not at all, and the next one wor
         let other = Book.open_to_read(path)?
         defer other.close()
         assert b.board()? == g && other.board()? == g
+    }
+}
+
+test "what says that a database is set up knows everything that is, and one from an older Garden gets what it lacks" {
+    provide { std.sys.Host } {
+        let path = "/tmp/garden-set-up-${std.sys.Clock.wall().ns}.db"
+        defer { for f in [path.clone(), "$path-journal", "$path-wal"] { std.sys.Fs.remove(f) ?? () } }
+        let b = Book.open(path)?
+        defer b.close()
+        // A new table, here or in Sync, has to be in the list too, or nobody who has a database already would get it.
+        assert b.text_of("SELECT group_concat(name) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT IN ($ALL_OF_IT)", [])? == ""
+        assert b.text_of("SELECT 'n' || count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'", [])? == "n$HOW_MANY"
+        let _ = b.change("DROP TABLE ps_meta", [], "", "", false)?
+        let c = Book.open(path)?
+        defer c.close()
+        assert c.has_table("ps_meta")? && c.board()? == garden.core.Board {}
     }
 }
