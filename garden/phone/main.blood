@@ -77,7 +77,8 @@ fn same(before: garden.app.Model, after: garden.app.Model, at: str) -> bool {
     let (a, b) = (before.clone(), after.clone())
     a.go(at)
     b.go(at)
-    a.now = b.now.clone()
+    // The Monitor page counts up to this very moment.
+    if !garden.app.is_monitor(at) { a.now = b.now.clone() }
     a.toast = .None
     b.toast = .None
     garden.app.draw(a) == garden.app.draw(b)

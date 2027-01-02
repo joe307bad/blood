@@ -118,8 +118,7 @@ pub fn turned(was: Option<Turn>, now: Option<Turn>, at: str) -> Vec<Event> {
     let began = if was is .Some(x) { x.started != "" } else { false }
     // An agent that keeps its turn and goes on to another ticket: for that one it begins, and for the other it is over.
     if was is .Some(x) { if now is .Some(_) { if x.ticket != t.ticket {
-        if began { let o = e.of("run-ended"); o.ticket = x.ticket.clone(); o.commit = x.commit.clone(); out.push(o); out.push(e.of("run-began")) }
-        return out
+        if began { let o = e.of("run-ended"); o.ticket = x.ticket.clone(); o.commit = x.commit.clone(); out.push(o); out.push(e.of("run-began")); return out }
     } } }
     if t.started != "" && !began { let x = e.of("run-began"); x.at = t.started.clone(); out.push(x) }
     if now is .None { out.push(e.of("run-ended")) }
@@ -140,8 +139,19 @@ pub fn worked(g: Board, machine: str, was: Vec<Working>, now: Vec<Working>, at: 
     out
 }
 
+/// The first id of a ticket that is called `id` now, from the events that say it was renamed.
+pub fn first_id(renames: Vec<Event>, id: str) -> str {
+    let at = id.clone()
+    for _ in 0..renames.len() {
+        let before = ""
+        for e in renames { if e.ticket == at && e.was != "" && e.was != at { before = e.was.clone() } }
+        if before == "" { break }
+        at = before
+    }
+    at
+}
 /// What each ticket that was renamed is called now, by every id that it had.
-fn names_now(all: Vec<Event>) -> Map<str, str> {
+pub fn names_now(all: Vec<Event>) -> Map<str, str> {
     let steps: Vec<(str, str, str)> = []
     for e in all { if e.event == "ticket-renamed" && e.was != "" { steps.push((e.at.clone(), e.was.clone(), e.ticket.clone())) } }
     steps.sort_by(|a: (str, str, str), b: (str, str, str)| -> Ordering { a.0.cmp(b.0) })
@@ -268,6 +278,10 @@ test "two computers never take each other's event, and a turn that goes on to an
     let u = t.clone()
     u.ticket = "b"
     u.commit = "bbb"
+    // One that waited for the one, and begins for the other.
+    let waited = t.clone()
+    waited.started = ""
+    assert kinds(turned(.Some(waited), .Some(u.clone()), "3")) == "run-began"
     let on = turned(.Some(t), .Some(u.clone()), "3")
     assert kinds(on) == "run-ended run-began" && on[0].ticket == "a" && on[0].commit == "aaa" && on[1].ticket == "b" && on[1].at == "3" && turned(.Some(u.clone()), .Some(u.clone()), "4").is_empty()
 }

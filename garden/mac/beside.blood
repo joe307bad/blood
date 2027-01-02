@@ -13,6 +13,8 @@ const FETCHED: u32 = 1000
 const READ: u32 = 1001
 /// What was asked of the posts' site, on its own thread.
 const POSTED: u32 = 1002
+/// GitHub told something new. Like a look at the server it leaves an editor alone, and it says nothing about the server.
+const HEARD: u32 = 1003
 
 /// Does one job after the other, until no more can come.
 fn work(path: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>) needs { garden.team.Lens, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, plasma.mac.Waker } {
@@ -61,7 +63,7 @@ fn ask_github(path: str, asked: std.sync.Channel<bool>, news: std.sync.Channel<N
         let _ = asked.recv() catch { _ => return }
         if last != 0 && std.sys.Clock.now() - last < garden.core.LOOK_EVERY * 1_000_000_000 { continue }
         last = std.sys.Clock.now()
-        if garden.team.ask_github_for_all(path, garden.team.device_name(), "") catch { _ => false } { tell(news, News { kind: garden.app.TICK, done: garden.team.Done { changed: true, reached: true }, model: .Some(load(path)) }) }
+        if garden.team.ask_github_for_all(path, garden.team.device_name(), "") catch { _ => false } { tell(news, News { kind: HEARD, done: garden.team.Done { changed: true, reached: true }, model: .Some(load(path)) }) }
     }
 }
 
