@@ -557,6 +557,15 @@ T
     out=$(agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"run"}'); has "$out" "NOT RECORDED: run/three/output.xml"; told "Three parts, of which one was stopped" "$(answer "$out")"
     [ "$(echo "$out" | grep -o "Recorded 1 tests" | wc -l | tr -d ' ')" = 2 ] || fail "two parts were to be recorded"
     mkdir empty; has "$(agent 'add_evidence {"app":"shop","output":"empty"}')" "has no output.xml" ;;
+  notes) # What a release says is what somebody wrote for that version, or else its commits. tools/release.sh puts the same on GitHub.
+    git tag v0.0.1; git commit -q --allow-empty -m "Pays by card"; git commit -q --allow-empty -m "Refunds"; mkdir -p garden/notes; printf '### New\n\n- **You can pay by card.**\n' > garden/notes/0.0.2.md
+    sh "$root/garden/notes.sh" 0.0.2 out/written.txt; sh "$root/garden/notes.sh" 0.0.3 out/commits.txt
+    [ "$(sed 3d out/written.txt)" = "$(printf '0.0.2\n0.0.1\n### New\n\n- **You can pay by card.**')" ] || fail "not what was written: $(cat out/written.txt)"
+    [ "$(sed 3d out/commits.txt)" = "$(printf '0.0.3\n0.0.1\n- Refunds\n- Pays by card')" ] || fail "not the commits: $(cat out/commits.txt)"
+    # Version, the one before and the day aren't for GitHub. This is the very command of tools/release.sh.
+    github=$(grep -o "sed 1,3d target/release.txt" "$root/tools/release.sh") || fail "tools/release.sh takes its text from elsewhere"; grep -q 'sh garden/notes.sh "$APP_VERSION" target/release.txt' "$root/tools/release.sh" || fail "tools/release.sh doesn't make that text"
+    mkdir -p target; cp out/written.txt target/release.txt; [ "$($github)" = "$(cat garden/notes/0.0.2.md)" ] || fail "GitHub gets something else: $($github)"
+    told "Written for 0.0.2" "$(cat out/written.txt)"; told "On GitHub" "$($github)"; told "Nobody wrote anything for 0.0.3" "$(cat out/commits.txt)" ;;
   number) # A benchmark is a gate with a number and a limit.
     shop; agent 'save_ticket {"id":"go","gates":[{"id":"fast","name":"Pays in under 10 ms","needs":"number","unit":"ms","under":10}]}' >/dev/null
     agent 'add_evidence {"ticket":"go","gate":"fast","number":25}' >/dev/null; has "$(agent 'check_gates {"ticket":"go"}')" "not passed: Pays in under 10 ms"

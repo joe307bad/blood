@@ -120,6 +120,11 @@ Settings opens on an iPhone, and each row of its list opens that page
     A Row Opens    settings    3    iphone-settings-diagnostics    1 thing is missing    A licence    Not Checked Yet
     A Row Opens    settings    4    iphone-settings-about    Version    Built by hand    New Since
 
+What a release says on the About page and on GitHub is what somebody wrote for it, or else its commits
+    [Tags]    case:garden/apps/settings
+    ${said}=    Check    check.sh    notes
+    Picture Of    ${TEST NAME}    release-notes    What both say    ${said}
+
 Applications on an iPhone still open from their own list
     [Tags]    case:garden/apps/settings    case:garden/apps/screens
     A Row Opens    apps    1    iphone-app    Shop    Diagnostics: workbench
