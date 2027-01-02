@@ -121,7 +121,7 @@ class showing(asking):
         assert gate[0] == 'not passed' and 'newer screenshots' in gate[1], gate
         said = s.call('post_screenshots', ticket=TICKET)
         assert "Changed Garden's comment" in said and self._gate(s) == ('passed', address), said
-        # A ticket that got another name still has the same comment.
+        # Another session, later, finds the same comment.
         self._close(s)
         s = self._session()
         s.call('post_screenshots', ticket=TICKET)
