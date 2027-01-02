@@ -35,9 +35,11 @@ fn monitor_page(m: Model, day: str, mut s: plasma.Screen) {
     let apps = track_apps(m)
     if day == UNCLEAR {
         let f = flow_of(m, 1)
-        s.subtitle = count(f.unclear.len(), "ticket", "tickets")
+        let app = flow_app(m)
+        s.subtitle = "${count(f.unclear.len(), "ticket", "tickets")}${if app == "" { "" } else { ", in ${app_name(m, app)}" }}"
+        if f.unclear.is_empty() { s.body.push(plasma.note("It is known of every merged ticket when that was.")); return }
         s.body.push(plasma.note("Somebody marked these as merged, and GitHub didn't say when that was. They are counted on no day."))
-        if !f.unclear.is_empty() { s.body.push(.Group { title: "Merged", items: [ticket_row(m, i, "") for i in f.unclear] }) }
+        s.body.push(.Group { title: "Merged", items: [ticket_row(m, i, "") for i in f.unclear] })
         return
     }
     if day != "" { day_page(m, garden.core.day_named(day) ?? 0, mut s); return }
@@ -136,9 +138,10 @@ fn day_page(m: Model, day: u64, mut s: plasma.Screen) {
     if day > today { s.body.push(plasma.note("This day is yet to come.")); return }
     let f = flow_of(m, today - day + 1)
     let d = f.days[0]
+    // No numbers then: a zero would say that nothing came in.
+    if !d.known { s.body.push(plasma.note("Nothing was kept on this day, so nobody knows.")); return }
     let app = flow_app(m)
     s.subtitle = "${came_in(d.came())}, ${d.merged.len()} merged${if app == "" { "" } else { ", in ${app_name(m, app)}" }}${if day == today { ", so far" } else { "" }}"
-    if !d.known { s.body.push(plasma.note("Nothing was kept on this day, so nobody knows.")); return }
     if d.came() == 0 && d.merged.is_empty() { s.body.push(plasma.note("No ticket came in, and none was merged.")); return }
     if !d.merged.is_empty() { s.body.push(.Group { title: "Merged", items: [ticket_row(m, i, m.board.tickets[i].merged) for i in d.merged] }) }
     if d.came() > 0 {
@@ -200,7 +203,9 @@ test "a day on Monitor lists what came in and what was merged then, and each lea
     }
     assert shown_at(m, "track.monitor/2027-01-01").contains("Friday, January 1") && shown_at(m, "track.monitor/2027-01-01").contains("Pay") && !shown_at(m, "track.monitor/2027-01-01").contains("Hand")
     assert shown_at(m, "track.monitor/2027-01-02").contains("Home") && shown_at(m, "track.monitor/2027-01-02").contains("so far") && shown_at(m, "track.monitor/2026-12-30").contains("No ticket came in, and none was merged.")
-    assert shown_at(m, "track.monitor/2026-12-01").contains("nobody knows") && shown_at(m, "track.monitor/2028-01-01").contains("yet to come") && shown_at(m, "track.monitor/unknown").contains("Hand")
+    assert !shown_at(m, "track.monitor/2026-12-01").contains("came in") && shown_at(m, "track.monitor/2026-12-01").contains("nobody knows") && shown_at(m, "track.monitor/2028-01-01").contains("yet to come") && shown_at(m, "track.monitor/unknown").contains("Hand")
+    on(mut m, plasma.Msg { kind: FLOW_APP, arg: 2 })
+    assert shown_at(m, "track.monitor/unknown").contains("0 tickets, in Site") && shown_at(m, "track.monitor/unknown").contains("known of every merged ticket")
     // Two hours west of Greenwich, what came in at 03:00 came in at 01:00; four hours west, the day before.
     m.zone = [garden.core.Shift { from: 0, ahead: -14400 }]
     assert shown_at(m, "track.monitor/2027-01-01").contains("Home") && shown_at(m, "track.monitor/2027-01-01").contains("23:00")

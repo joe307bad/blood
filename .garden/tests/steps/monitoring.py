@@ -263,7 +263,7 @@ class monitoring:
         d.start('track.monitor/unknown')
         self._look(d, 'monitor-%s-unknown' % kind, 'Marked by hand, the first', 'Marked by hand, the second', 'counted on no day', never=('Work 0',))
         d.start('track.monitor/' + (shop.day(shop.now) - 40 * DAY).isoformat())
-        self._look(d, 'monitor-%s-before' % kind, 'Nothing was kept on this day')
+        self._look(d, 'monitor-%s-before' % kind, 'Nothing was kept on this day', never=('came in',))
         d.start('track.monitor/' + shop.quiet.isoformat())
         self._look(d, 'monitor-%s-quiet' % kind, 'No ticket came in, and none was merged')
         with sqlite3.connect(d.db) as c:
@@ -279,7 +279,7 @@ class monitoring:
         d.wait_for(1)
         self._look(d, 'monitor-%s-from-track' % kind, 'Monitor', 'Last 24 Hours')
         d.start('track')
-        self._look(d, 'monitor-%s-track' % kind, 'Monitor', 'What came in and was merged')
+        self._look(d, 'monitor-%s-track' % kind, 'Monitor', 'What came in and was merged', 'Work 0')
         d.stop()
 
     # --- how quick it is
