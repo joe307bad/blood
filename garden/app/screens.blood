@@ -16,6 +16,10 @@ pub struct Model {
     priv stands: Option<Vec<Vec<garden.core.Standing>>> = .None
     /// The files of the page that is showing which this device doesn't have yet: they are being fetched.
     pub missing: Vec<str> = []
+    /// The attachment that is showing, by its id, over its ticket's page; and those that the server doesn't have yet,
+    /// by their files' names, with how many of how many parts it has.
+    pub unfit: str = "",
+    pub attached: str = "", pub sending: Vec<(str, u64, u64)> = []
     /// Whether the last look at the team and at the database is still under way.
     pub looking: bool = false
     /// Whether the server is being asked to change an organization or a team.
@@ -215,6 +219,7 @@ pub fn Model.stay(mut m: Model, old: Model) {
     m.past = old.past.clone()
     m.future = old.future.clone()
     m.toast = old.toast.clone()
+    m.unfit = old.unfit.clone()
     m.tracked = old.tracked.clone()
     m.release = old.release.clone()
     m.missing = old.missing.clone()
@@ -248,7 +253,7 @@ pub fn Model.team_open(m: Model) -> bool { m.view == SETTINGS && m.settings == T
 /// The path of what is showing, to find it again after a refresh or by name.
 pub fn Model.path(m: Model) -> str {
     if m.view == SETTINGS { return "${SETTINGS_PAGES[m.settings].1}${if m.settings == TEAMS_PAGE { m.sub } else { "" }}" }
-    if m.view == TRACK { return if m.ticket is .Some(i) { "track/${m.board.tickets[i].id}" } else { "track" } }
+    if m.view == TRACK { return if attached_now(m) is .Some(_) { "track/${m.attached}" } else if m.ticket is .Some(i) { "track/${m.board.tickets[i].id}" } else { "track" } }
     if m.view == QUEUES { return "queues" }
     if m.spots.is_empty() { return "apps" }
     let at = m.spots[m.showing]
@@ -258,7 +263,12 @@ pub fn Model.path(m: Model) -> str {
 pub fn Model.go(mut m: Model, path: str) {
     if path == "track" || path.starts_with("track/") {
         turn(mut m, TRACK)
-        if path.len() > 6 { m.ticket = m.board.ticket(path[6..]) }
+        if path.len() > 6 {
+            let at = path[6..].clone()
+            let cut = at.find("/") ?? at.len()
+            m.ticket = m.board.ticket(at[..cut])
+            if m.board.attachment(at) is .Some(n) { m.attached = m.board.attachments[n].id() }
+        }
         return
     }
     if path == "settings" { turn(mut m, SETTINGS); return }
@@ -293,10 +303,11 @@ fn place(mut m: Model, i: u64) {
     m.showing = i
     if at.scenario is .Some(_) { m.scenario = at.scenario } else if at.app != was { m.scenario = .None }
 }
-fn turn(mut m: Model, view: u64) { m.view = view; m.ticket = .None; m.all = false; m.editing = false }
+fn turn(mut m: Model, view: u64) { m.view = view; m.ticket = .None; m.attached = ""; m.unfit = ""; m.all = false; m.editing = false }
 
 /// The message that leads to what is showing.
 pub fn Model.here(m: Model) -> plasma.Msg {
+    if attached_now(m) is .Some(n) { return plasma.Msg { kind: ATTACHED, arg: n } }
     if m.ticket is .Some(i) { return plasma.Msg { kind: TICKET, arg: i } }
     if m.view == SETTINGS && m.settings == TEAMS_PAGE { return to_page(m.sub) }
     if m.view == SETTINGS { return plasma.Msg { kind: SETTING, arg: m.settings } }
@@ -310,6 +321,7 @@ pub fn Model.everywhere(m: Model) -> Vec<plasma.Msg> {
     for i in 0..SETTINGS_PAGES.len() { out.push(plasma.Msg { kind: SETTING, arg: i }) }
     for x in team_pages(m) { out.push(to_page(x)) }
     for i in 0..m.board.tickets.len() { out.push(plasma.Msg { kind: TICKET, arg: i }) }
+    if m.board.attachments.len() > 0 { out.push(plasma.Msg { kind: ATTACHED, arg: 0 }) }
     // One ticket's editors.
     if m.board.tickets.len() > 0 { out.push(plasma.Msg { kind: EDIT, arg: 0 }); out.push(plasma.Msg { kind: EDIT_PLAN, arg: 0 }) }
     // One use case's every part: they are drawn alike for the others.
@@ -1300,7 +1312,7 @@ fn draw_view(m: Model) -> plasma.Screen {
     if m.view == SETTINGS { let s = screen(m, if m.settings == TEAMS_PAGE { teams_title(m) } else { SETTINGS_PAGES[m.settings].0.clone() }); settings_page(m, mut s); return s }
     if m.view == TRACK {
         let s = screen(m, if m.ticket is .Some(i) { m.board.tickets[i].name } else { "Track" })
-        if m.ticket is .Some(i) { ticket_page(m, i, mut s) } else { track_page(m, mut s) }
+        if attached_now(m) is .Some(n) { attachment_page(m, n, mut s) } else if m.ticket is .Some(i) { ticket_page(m, i, mut s) } else { track_page(m, mut s) }
         return s
     }
     if m.view == QUEUES { let s = screen(m, "Queues"); queues(m, mut s); return s }
@@ -1328,6 +1340,7 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
         SHOW => if msg.arg < m.spots.len() { turn(mut m, APPS); place(mut m, msg.arg) }
         VIEW => if msg.arg < VIEWS { turn(mut m, msg.arg) }
         TICKET => if msg.arg < m.board.tickets.len() { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }
+        ATTACHED => if msg.arg < m.board.attachments.len() { let id = m.board.attachments[msg.arg].id(); m.go("track/$id") }
         SETTING => if msg.arg < SETTINGS_PAGES.len() { turn(mut m, SETTINGS); m.settings = msg.arg; m.sub = "" }
         PLACE => for x in team_pages(m) { if mark_of(x) == msg.arg { turn(mut m, SETTINGS); m.settings = TEAMS_PAGE; m.sub = x.clone(); break } }
         REFRESH => m.syncing()
@@ -1402,8 +1415,10 @@ fn reason(why: str) -> str {
 pub fn Model.files_shown(m: Model) -> Vec<garden.core.File> {
     let out: Vec<garden.core.File> = []
     if m.team_open() { return out }
+    if attached_now(m) is .Some(n) { return [m.board.attachments[n].file.clone()] }
     if m.ticket is .Some(i) {
         let t = m.board.tickets[i]
+        for a in m.board.attached(i) { if !a.file.is_video() { out.push(a.file.clone()) } }
         for f in t.plan.mockups { if f.name != "" { out.push(f.clone()) } }
         for text in [t.plan.text.clone(), t.plan.ac_text()] { for a in plasma.pictures_in(text) { if out.len() < MOST_PICTURES { out.push(web_picture(a)) } } }
         return out

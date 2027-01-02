@@ -39,6 +39,7 @@ pub fn main() {
         if argv.len() == 2 && argv[0] == "--show" { first.go(argv[1]) }
         // A look at the server may take long: neither what somebody asked for nor a picture waits for it.
         let (looks, asks, files) = (std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0), std.sync.Channel.new<Vec<garden.core.File>>(0))
+        let sends = std.sync.Channel.new<bool>(0)
         let news = std.sync.Channel.new<News>(0)
         fetch(mut first, path, files)
         // Only these threads ask servers anything, so only they need to know which certificates count.
@@ -48,11 +49,21 @@ pub fn main() {
             let looks_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { work(path, looks, news) } }
             let asks_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { work(path, asks, news) } }
             let files_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { fetch_all(path, files, news) } }
+            let sends_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { send_files(path, sends, news) } }
+            // What was attached while the server was away.
+            let _ = sends.try_send(true)
             plasma.mac.run<garden.app.Model>(garden.app.NAME, first, |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
                 match msg.kind {
                     // Kept with every change, before anything else is done.
                     garden.app.DRAFT => if msg.arg / 2 < m.board.tickets.len() { if type_on(mut m, path, msg.arg / 2, msg.arg % 2 == 1, plasma.mac.typed()) { plasma.mac.autosaved() } }
-                    garden.app.NEWS => loop { hear(mut m, path, news.try_recv() catch { _ => break }); if !m.editing { fetch(mut m, path, files) } }
+                    garden.app.NEWS => {
+                        loop { hear(mut m, path, news.try_recv() catch { _ => break }); if !m.editing { fetch(mut m, path, files) } }
+                        if garden.team.files_wait(path) { let _ = sends.try_send(true) }
+                    }
+                    garden.app.ATTACH => if m.takes_files() is .Some(id) { give(asks, id, plasma.mac.choose_files(garden.app.FILE_KINDS)) }
+                    garden.app.GIVEN => { let all = plasma.mac.given_files(); if m.takes_files() is .Some(id) { give(asks, id, all) } }
+                    garden.app.SAVE_NOTE => if msg.arg < m.board.attachments.len() { let _ = asks.try_send(Job { kind: msg.kind, what: "${m.board.attachments[msg.arg].id()}\n${plasma.mac.typed()}" }) }
+                    garden.app.DETACH => if msg.arg < m.board.attachments.len() { let _ = asks.try_send(Job { kind: msg.kind, what: m.board.attachments[msg.arg].id() }) }
                     garden.app.TICK => {
                         // While agents are at work, the queues are worth asking about often; otherwise news can wait,
                         // and a server that didn't answer gets a minute's peace. It goes on while somebody writes, so
@@ -101,14 +112,19 @@ pub fn main() {
                         if msg.kind == garden.app.CANCEL { let _ = asks.try_send(Job { kind: READ, what: "" }) }
                     }
                 }
-            }, .Some(plasma.Msg { kind: garden.app.LINK }), .None, .Some(plasma.Msg { kind: garden.app.NEWS }))
+            }, .Some(plasma.Msg { kind: garden.app.LINK }), .None, .Some(plasma.Msg { kind: garden.app.NEWS }), .Some(plasma.Msg { kind: garden.app.GIVEN }))
             // The window is closed: nobody waits for a slow server now.
-            std.sync.Channel.close(looks); std.sync.Channel.close(asks); std.sync.Channel.close(files)
+            std.sync.Channel.close(looks); std.sync.Channel.close(asks); std.sync.Channel.close(files); std.sync.Channel.close(sends)
             std.tasks.scope_token().cancel()
-            std.tasks.Task.join_ok(move looks_done); std.tasks.Task.join_ok(move asks_done); std.tasks.Task.join_ok(move files_done)
+            std.tasks.Task.join_ok(move looks_done); std.tasks.Task.join_ok(move asks_done); std.tasks.Task.join_ok(move files_done); std.tasks.Task.join_ok(move sends_done)
         }
-        std.sync.Channel.release(move looks); std.sync.Channel.release(move asks); std.sync.Channel.release(move files); std.sync.Channel.release(move news)
+        std.sync.Channel.release(move looks); std.sync.Channel.release(move asks); std.sync.Channel.release(move files); std.sync.Channel.release(move sends); std.sync.Channel.release(move news)
     }
+}
+
+/// Has files put on ticket `id`, beside the window: a recording takes a while to copy.
+fn give(asks: std.sync.Channel<Job>, id: str, paths: Vec<str>) needs { std.tasks.Tasks } {
+    if !paths.is_empty() { let _ = asks.try_send(Job { kind: garden.app.GIVEN, what: "$id\n${std.text.join(paths, "\n")}" }) }
 }
 
 /// Asks for the pictures and videos of the page that is showing, the first time it opens.
@@ -123,7 +139,7 @@ fn fetch(mut m: garden.app.Model, path: str, files: std.sync.Channel<Vec<garden.
 /// Puts in place what was done beside the window.
 fn hear(mut m: garden.app.Model, path: str, move n: News) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, plasma.mac.Kit } {
     // Only which files are there has changed: `fetch` looks.
-    if n.kind == FETCHED { return }
+    if n.kind == FETCHED { m.sending = garden.team.on_their_way(path, m.board); return }
     let News { kind, done, model } = n
     let looked = kind == garden.app.TICK
     if looked { m.looking = false }
@@ -154,6 +170,7 @@ fn hear(mut m: garden.app.Model, path: str, move n: News) needs { std.sys.Fs, st
         m.keep_writing(old.drafts, garden.team.drafts(path))
         // Whoever has left Teams meanwhile isn't taken back.
         m.go(if done.go != "" && in_teams { done.go } else { at })
+        if m.path() == at { m.unfit = old.unfit.clone() }
         if m.path() != at { m.past.push(at) } else if in_teams { m.team.typed = typed; if !deed { m.team.refused = old.team.refused.clone() } }
         m.rest_until = rest
         // The application's own page keeps the scenario that was chosen, if it is still there.
@@ -162,6 +179,10 @@ fn hear(mut m: garden.app.Model, path: str, move n: News) needs { std.sys.Fs, st
         m.planning = old.planning
         if kind == garden.app.LINK && m.team.offer != "" { m.go("team") }
     }
+    // A file can still have been on its way to the server when it was asked for: `fetch` asks once more.
+    if looked { m.missing = [] }
+    // Those that did work are on the page too.
+    if kind == garden.app.GIVEN || kind == garden.app.SAVE_NOTE || kind == garden.app.DETACH { m.not_attached(done.why) }
     if kind == garden.app.SYNC || looked && m.team.hub != "" { m.synced(kind == garden.app.SYNC, was_ok, done.reached && done.why == "", done.why, done.sent, done.received) }
 }
 

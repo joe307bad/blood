@@ -38,6 +38,19 @@ fn fetch_all(path: str, jobs: std.sync.Channel<Vec<garden.core.File>>, news: std
     }
 }
 
+/// Sends files that wait for the server, part by part, whenever it is asked to look: a recording can take minutes, and
+/// nothing waits for this thread. The page hears of each part.
+fn send_files(path: str, asked: std.sync.Channel<bool>, news: std.sync.Channel<News>) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, std.tasks.Tasks, plasma.mac.Waker } {
+    loop {
+        let _ = asked.recv() catch { _ => return }
+        loop {
+            let how = garden.team.go_on(path)
+            if how.news { tell(news, News { kind: FETCHED }) }
+            if !how.more { break }
+        }
+    }
+}
+
 /// Puts a page's files on `left`, its first one last.
 fn turned(files: Vec<garden.core.File>, mut left: Vec<garden.core.File>) { for i in 0..files.len() { left.push(files[files.len() - 1 - i].clone()) } }
 

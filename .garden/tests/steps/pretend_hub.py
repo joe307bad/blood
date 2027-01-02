@@ -18,6 +18,7 @@ class Hub:
         self.lock, self.asked = threading.Lock(), []
         self.away = False  # then it hangs up on everybody
         self.go = threading.Event()  # once set, nobody waits out a delay
+        self.parts = {}  # what was sent of files: name -> {part: bytes}
         hub = self
 
         class Answers(http.server.BaseHTTPRequestHandler):
@@ -47,12 +48,26 @@ class Hub:
                     return self.reply(json.dumps({'data': {'write_checkpoint': str(len(hub.ops))}}).encode())
                 if path == '/sync/stream':
                     return self.reply(hub.since(json.loads(sent)), 'application/x-ndjson')
-                if path.startswith('/files/') and self.command == 'GET':
-                    return self.file(path.split('/')[2:])
+                if path.startswith('/files/'):
+                    parts = path.split('/')[2:]
+                    if self.command == 'PUT':
+                        with hub.lock:
+                            hub.parts.setdefault(parts[0], {})[int(parts[1])] = sent
+                            hub.parts[parts[0]]['of'] = int(urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)['of'][0])
+                        return self.reply(b'{}')
+                    if self.command == 'DELETE':
+                        hub.parts.pop(parts[0], None)
+                        return self.reply(b'{}')
+                    return self.file(parts)
                 self.reply(b'{}', status=404)
-            do_GET = do_POST = do_PUT = answer
+            do_GET = do_POST = do_PUT = do_DELETE = answer
 
             def file(self, parts):
+                got = hub.parts.get(parts[0])
+                if got and len(got) == got['of'] + 1:
+                    if len(parts) < 2:
+                        return self.reply(json.dumps({'size': sum(len(b) for i, b in got.items() if i != 'of'), 'parts': got['of']}).encode())
+                    return self.reply(got.get(int(parts[1]), b''), 'application/octet-stream')
                 here = os.path.join(hub.files or '/nowhere', os.path.basename(parts[0]))
                 if len(parts) < 2 or parts[1] != '0' or not os.path.exists(here):
                     return self.reply(b'', status=404)

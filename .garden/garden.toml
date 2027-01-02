@@ -361,6 +361,31 @@ id = "pages"
 name = "The Teams page works on a Mac and an iPhone"
 
 [[scenario]]
+id = "attachments"
+name = "Screenshots and recordings on a ticket show what it is about"
+
+[[scenario.case]]
+id = "mac"
+name = "On a Mac, a person attaches files by choosing, dropping or pasting them"
+
+[[scenario.case]]
+id = "phone"
+name = "On an iPhone, a person attaches files from Photos or Files"
+
+[[scenario.case]]
+id = "shown"
+name = "A picture opens large, a recording plays, and each has a note, apart from the evidence"
+
+[[scenario.case]]
+id = "agents"
+name = "An agent attaches files, and gets the pictures of what others attached"
+
+[[scenario.case]]
+id = "team"
+name = "Attachments reach the ticket's team, and only them, when they can"
+about = "They wait on the device without a network, and once removed they are gone everywhere."
+
+[[scenario]]
 id = "tests"
 name = "Its own tests are quick and to be trusted"
 

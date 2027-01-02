@@ -38,7 +38,11 @@ fn redraw(this: plasma.phone.Obj, at: str, toast: Option<plasma.Toast>, typed: s
     // A form keeps what was typed in it, also when something else draws it again.
     if typed == "" && m.teams_form() { m.team.typed = plasma.phone.typed(this) }
     // What was showing may be gone; then its last state stays until the person goes back.
-    if m.path() == at { plasma.phone.update(this, m.here(), garden.app.draw(m)); plasma.phone.keep(this, at) }
+    if m.path() != at { return }
+    plasma.phone.update(this, m.here(), garden.app.draw(m))
+    plasma.phone.keep(this, at)
+    // Somebody may have put a picture there meanwhile.
+    if garden.team.missing(book_path(), m.files_shown()).len() > 0 { plasma.phone.beside(this, plasma.Msg { kind: FETCH }, at) }
 }
 
 /// Draws the first screens of the other main views again; the one that is showing stays as it is.
@@ -177,6 +181,10 @@ fn go_in(this: plasma.phone.Obj, move read: garden.app.Model, m: plasma.Msg, ani
 /// was asked. Both only between `worked` and `went`.
 const FETCH: u32 = 101
 const WENT: u32 = 102
+/// Where files for a ticket are chosen from, and the next part of one that goes to the server.
+const PHOTOS: u32 = 103
+const FILES: u32 = 104
+const UPLOAD: u32 = 105
 
 /// How a job went, for the main thread, as lines of text: that is what crosses between threads.
 struct How { at: str, done: garden.team.Done, was_ok: bool = true, busy: bool = false, same: bool = false }
@@ -218,6 +226,8 @@ test "how a job went crosses between threads as it was" {
                 }
                 How { at: words, done: garden.team.Done { changed: got, reached: true } }
             }
+            UPLOAD => { let how = garden.team.go_on(book_path()); How { at: words, done: garden.team.Done { changed: how.news, reached: true }, busy: how.more } }
+            garden.app.GIVEN | garden.app.SAVE_NOTE | garden.app.DETACH => { let cut = words.find("\n") ?? words.len(); let what = words[std.num.min(words.len(), cut + 1)..].clone(); How { at: words[..cut].clone(), done: garden.team.act(book_path(), m.kind, what) } }
             garden.app.TAKE_OTHER => How { at: "track/${garden.app.edited(words).0}", done: garden.team.save(book_path(), m.kind, words) }
             garden.app.SAVE | garden.app.SAVE_PLAN => How { at: words, done: garden.team.save(book_path(), m.kind, "") }
             garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.MOVE | garden.app.TRUST | garden.app.OUT | garden.app.PAGE => How { at: words, done: garden.team.act(book_path(), m.kind, words) }
@@ -244,6 +254,20 @@ fn went(this: plasma.phone.Obj, kind: u32, h: How) needs { std.sys.Fs, std.sys.C
     let at = place_in(this, after)
     match kind {
         FETCH => { if done.changed && at == h.at && !writing(this) { redraw(this, at, toast) }; return }
+        UPLOAD => {
+            // A note that is being written stays.
+            if done.changed && at.starts_with("track/") && !writing(this) { redraw(this, at, toast) }
+            if h.busy { send_files(this) }
+            return
+        }
+        garden.app.GIVEN | garden.app.SAVE_NOTE | garden.app.DETACH => {
+            if !writing(this) { redraw(this, at, toast) }
+            if done.why != "" { plasma.phone.say(this, "Not Attached", done.why) }
+            send_files(this)
+            // The others hear of it now.
+            plasma.phone.beside(this, plasma.Msg { kind: garden.app.TICK }, at)
+            return
+        }
         garden.app.SAVE | garden.app.SAVE_PLAN | garden.app.TAKE_OTHER => { saved(this, h, at, toast); return }
         garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.MOVE | garden.app.TRUST | garden.app.OUT => {
             if done.page != "" { plasma.phone.browse(done.page) }
@@ -262,6 +286,8 @@ fn went(this: plasma.phone.Obj, kind: u32, h: How) needs { std.sys.Fs, std.sys.C
         // Drawing again would take away what somebody is writing.
         if writing(this) { return }
     }
+    // A picture can still have been on its way to the server when it was asked for.
+    if looks && done.reached { let here = after.clone(); here.go(at); if garden.team.missing(book_path(), here.files_shown()).len() > 0 { plasma.phone.beside(this, plasma.Msg { kind: FETCH }, at) } }
     // How it went, said the same way as on a Mac.
     after.toast = toast.clone()
     if kind == garden.app.SYNC || looks && after.team.hub != "" { after.synced(kind == garden.app.SYNC, h.was_ok, done.reached && done.why == "", done.why, done.sent, done.received) }
@@ -273,8 +299,12 @@ fn went(this: plasma.phone.Obj, kind: u32, h: How) needs { std.sys.Fs, std.sys.C
         if done.changed { renew(this, after, at) }
         return
     }
+    if garden.team.files_wait(book_path()) { send_files(this) }
     if done.changed || told || !done.reached || silent || h.busy && done.why != "" { redraw(this, at, after.toast, "", if h.busy { done.why } else { "" }) }
 }
+
+/// Has the next part of a file that waits go to the server.
+fn send_files(this: plasma.phone.Obj) needs { plasma.phone.Kit } { plasma.phone.beside(this, plasma.Msg { kind: UPLOAD }, "") }
 
 /// After a ticket's texts were saved: the page shows what else came, unless somebody writes on it again.
 fn saved(this: plasma.phone.Obj, h: How, at: str, toast: Option<plasma.Toast>) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, plasma.phone.Kit } {
@@ -418,6 +448,19 @@ fn writing(this: plasma.phone.Obj) -> bool needs { std.sys.Fs, std.sys.Clock, st
                 plasma.phone.home(this)
                 if done.go != "settings/teams" { go(this, plasma.Msg { kind: garden.app.SETTING, arg: garden.app.TEAMS }, false) }
                 go(this, next.here(), false)
+            }
+            // Which place first, as Apple's own apps ask; then the system shows what is there.
+            garden.app.ATTACH => plasma.phone.ask_which(this, "Add a File", [("Photos", plasma.Msg { kind: PHOTOS }), ("Files", plasma.Msg { kind: FILES })])
+            PHOTOS | FILES => plasma.phone.choose_files(this, plasma.Msg { kind: garden.app.GIVEN }, m.kind == PHOTOS, garden.app.FILE_KINDS)
+            garden.app.GIVEN | garden.app.SAVE_NOTE | garden.app.DETACH => {
+                let at = place(this)
+                let model = load()
+                model.go(at)
+                let id = model.takes_files() ?? return
+                // By its path, as numbers change when others attach something meanwhile.
+                let one = if m.kind == garden.app.GIVEN { id } else { at["track/".len()..].clone() }
+                let words = if m.kind == garden.app.GIVEN { plasma.phone.words_with(control) } else { plasma.phone.typed(this) }
+                plasma.phone.beside(this, m, "$at\n$one${if m.kind == garden.app.DETACH { "" } else { "\n$words" }}")
             }
             AUDIT => audit(this, m.arg)
             // A main view is a tab, not a page over this one.

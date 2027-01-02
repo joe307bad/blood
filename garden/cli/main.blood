@@ -152,7 +152,7 @@ fn share(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
             let book = garden.records.Book.open(book_path(argv))?
             defer book.close()
             let n = garden.team.meet(mut book, 10000, if watch { 5000 } else { 0 })?
-            if n.joined && n.trouble == "" { files = garden.team.send_waiting(mut book, book_path(argv)) }
+            if n.joined && n.trouble == "" { files = garden.team.send_waiting(mut book, book_path(argv)); garden.team.tidy_attachments(mut book, book_path(argv)) }
             n
         } catch { e => garden.team.News { joined: true, trouble: e.why } }
         if !news.joined { return complain("this machine isn't signed in: garden login ADDRESS") }

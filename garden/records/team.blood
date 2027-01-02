@@ -182,7 +182,7 @@ pub fn Book.waiting_rows(mut b: Book) -> Vec<(str, str)> needs { std.sys.Fs, std
         let (kind, row) = (if r.cell(i, 0) is .Some(.Text(t)) { std.text.from_utf8_lossy(t) } else { "" }, if r.cell(i, 1) is .Some(.Text(t)) { std.text.from_utf8_lossy(t) } else { "" })
         match kind {
             "apps" => out.push(("application", row))
-            "tickets" => out.push(("ticket", row))
+            "tickets" => out.push((if row.contains("/") { "attachment" } else { "ticket" }, row))
             "tests" | "recordings" => out.push(("test results", ""))
             "turns" | "machines" => out.push(("this machine's queue", ""))
             _ => ()
