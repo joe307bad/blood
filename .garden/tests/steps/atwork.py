@@ -146,11 +146,29 @@ class atwork:
     def the_agent_ends_its_turn(self):
         self.agent.call('end_run')
 
+    def _end_recordings(self):
+        """A run that is killed leaves the recording of its window going, for hours, and every picture on this Mac waits for it."""
+        def going():
+            listed = subprocess.run(['ps', '-axo', 'pid=,command='], capture_output=True, text=True).stdout.splitlines()
+            found = [x.split(None, 1) for x in listed]
+            return [int(x[0]) for x in found if x[1].startswith('screencapture -v ') and any(out + '/' in x[1] for _, out in self.runs)]
+        for how, seconds in ((signal.SIGINT, 8), (signal.SIGKILL, 4)):
+            for pid in going():
+                try:
+                    os.kill(pid, how)
+                except ProcessLookupError:
+                    pass
+            until = time.time() + seconds
+            while going() and time.time() < until:
+                time.sleep(0.2)
+        assert not going(), 'a recording of a killed run is still going'
+
     @keyword
     def everybody_goes_home(self):
         for p, _ in self.runs:
             if p.poll() is None:
                 p.kill(), p.wait()
+        self._end_recordings()
         # A run that is killed can't close the window that its test opened.
         if os.path.exists(self._go('window')):
             with open(self._go('window')) as f:
