@@ -255,7 +255,8 @@ class screen:
         support = os.path.join(self.home, 'Library', 'Application Support')
         os.makedirs(support, exist_ok=True)
         own = os.path.join(support, 'garden.db')
-        for old in (own, own + '-wal', own + '-shm'):
+        # And without what the app kept beside another one: which tickets were shown, and their gates.
+        for old in (own, own + '-wal', own + '-shm', own + '.view.json', own + '.gates.json'):
             if os.path.exists(old):
                 os.remove(old)
         shutil.copyfile(database, own)
