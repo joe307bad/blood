@@ -300,8 +300,13 @@ fn describe_ticket(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec
     if !t.plan.criteria.is_empty() { out.push("acceptance criteria:\n") }
     for c in t.plan.criteria {
         out.push("  ${c.id}: ${c.text}\n")
-        for x in garden.core.proving(t, c, tests) { out.push("    “${x.name}” in ${x.file}: ${if x.last is .Some(o) { outcome_text(o) } else { "never ran" }}\n") }
+        let mine = garden.core.proof(t, c, tests)
+        if t.decided_by(c) is .Some(d) { out.push("    decided by ${d.by}, not by a test, ${d.at}\n") } else if mine.is_empty() { out.push("    ${if t.cases.is_empty() { "the ticket has no use cases, so nothing proves it yet" } else { "no test of the ticket's use cases proves it yet" }}\n") }
+        for x in mine { out.push("    “${x.name}” in ${x.file}: ${if x.last is .Some(o) { outcome_text(o) } else { "never ran" }}\n") }
     }
+    let recast = g.recast_of(i)
+    if !recast.is_empty() { out.push("changed or gone since:\n") }
+    for e in recast { out.push("  ${e.recast_text(e.at)}\n") }
     if !t.cases.is_empty() { out.push("use cases: ${garden.core.joined(t.cases, ", ")}\n") }
     for (path, b, must) in t.benchmarks(a) {
         let last: str = ""

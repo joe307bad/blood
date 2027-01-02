@@ -70,6 +70,9 @@ pub struct Ticket {
     pub main: str = "", pub behind: bool = false
     /// Those of its use cases that are benchmarks it can't do without.
     pub required: Vec<str> = []
+    /// Whether each of its criteria needs a passed test, as for every ticket since Garden asks for that, and those of which a
+    /// person said that no test can prove them: see garden/core/proof.blood.
+    pub each: bool = false, pub decided: Vec<Decided> = []
 }
 
 /// The same for an id that somebody wrote down earlier: after a rename its words are others, and its code is the same.
@@ -240,7 +243,7 @@ test "words that a ticket has don't change it under another name or application,
 /// `at` is the time now, which a new ticket keeps as when it was added; `code` goes before its id.
 pub fn Board.save_ticket(g: Board, x: TicketChange, mockups: Option<Vec<File>>, at: str = "", code: str = "") -> Board fails { Invalid } {
     let out = g.clone()
-    let i = match out.ticket(x.id) { .Some(i) => i, .None => { out.tickets.push(Ticket { id: coded(code, x.id), created: at.clone() }); out.tickets.len() - 1 } }
+    let i = match out.ticket(x.id) { .Some(i) => i, .None => { out.tickets.push(Ticket { id: coded(code, x.id), created: at.clone(), each: true }); out.tickets.len() - 1 } }
     if x.name is .Some(v) { out.tickets[i].name = v.clone() }
     if x.app is .Some(v) { out.tickets[i].app = v.clone() }
     if x.goal is .Some(v) { out.tickets[i].plan.goal = v.clone() }

@@ -185,6 +185,7 @@ pub fn standings(a: App, t: Ticket, tests: Vec<Test>) -> Vec<Standing> {
             "cases" => out.push(if t.cases.is_empty() { stand(g, false, "no use cases chosen") } else { stand(g, true, "${t.cases.len()} use case${if t.cases.len() == 1 { "" } else { "s" }}") })
             "scenario" => {
                 let left = unpassed(a, t, tests, head, false)
+                for x in lacking_proof(t, tests, head) { left.push(x.clone()) }
                 let (must, all_) = (t.waited_for(a).len(), t.cases.len())
                 out.push(if t.cases.is_empty() { stand(g, false, "no use cases chosen") } else if left.is_empty() { stand(g, true, if must == 0 { "only optional benchmarks to run" } else { "$must of $must passed at ${short(head)}${if must < all_ { ", and ${all_ - must} optional benchmark${if all_ - must == 1 { "" } else { "s" }} besides" } else { "" }}" }) } else { stand(g, false, joined(left, "; ")) })
             }

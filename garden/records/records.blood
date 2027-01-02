@@ -177,6 +177,7 @@ pub fn Book.board(mut b: Book) -> garden.core.Board needs { std.sys.Fs, std.sys.
     for t in b.begun("required-")? { try { needs.push(std.json.decode<garden.core.Required>(t)?) } catch { std.json.Bad { .. } => {} } }
     for t in b.begun("github-")? { try { g.told.push(std.json.decode<garden.core.Told>(t)?) } catch { std.json.Bad { .. } => {} } }
     for t in b.begun("asked-")? { try { g.asked.push(std.json.decode<garden.core.Asked>(t)?) } catch { std.json.Bad { .. } => {} } }
+    for k in ["criterion-changed-", "criterion-removed-", "test-gone-"] { for t in b.begun("event-$k")? { try { g.recast.push(std.json.decode<garden.core.Event>(t)?) } catch { std.json.Bad { .. } => {} } } }
     g.measured_by(marks, needs)
 }
 

@@ -392,6 +392,7 @@ fn begins(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option
         garden.app.SAVE | garden.app.SAVE_PLAN => { save_typed(mut b, path, kind, what)?; .None }
         garden.app.TAKE_OTHER => { let (id, plan) = garden.app.edited(what); take_other(mut b, path, id, plan)?; .None }
         garden.app.MERGE => to_merge(mut b, what)?
+        garden.app.DECIDE => to_decide(mut b, what)?
         garden.app.GIVEN => attach(mut b, path, what)?
         garden.app.SAVE_NOTE | garden.app.DETACH => to_attachment(mut b, path, kind, what)?
         _ => .None
@@ -446,6 +447,22 @@ fn to_leave(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Opti
         remove_drafts(path)
     }
     wipe(path)
+    .Some(Done { changed: true, reached: true })
+}
+
+/// `what` is `Model.deciding`'s. The gates are worked out again at once, from what is known here.
+fn to_decide(mut b: garden.records.Book, what: str) -> Option<Done> needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+    let bad = garden.core.Invalid { at: "ticket", why: "none was chosen" }
+    let at = what.find("\n") ?? fail bad
+    let rest = what[at + 1..].clone()
+    let end = rest.find("\n") ?? fail bad
+    let before = b.board()?
+    let after = before.decide(what[..at].clone(), rest[end + 1..].clone(), rest[..end] != "", "a person", std.time.format_rfc3339(std.sys.Clock.wall()))?
+    let i = after.ticket(what[..at].clone()) ?? fail bad
+    if after.app(after.tickets[i].app) is .Some(a) { after.tickets[i].standings = garden.core.standings(after.apps[a], after.tickets[i], garden.core.own_tests(after.tickets[i], b.known_tests()?, b.recordings()?)) }
+    let green = garden.core.all_passed(after.tickets[i].standings)
+    after.tickets[i].green = if !green { "" } else if after.tickets[i].green == "" { std.time.format_rfc3339(std.sys.Clock.wall()) } else { after.tickets[i].green.clone() }
+    b.keep(before, after)?
     .Some(Done { changed: true, reached: true })
 }
 

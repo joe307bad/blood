@@ -4,7 +4,7 @@
 namespace garden.core
 
 /// Every kind of event, and what it means.
-pub const EVENTS: [(str, str); 17] = [
+pub const EVENTS: [(str, str); 22] = [
     ("ticket-created", "The ticket was added."), ("ticket-renamed", "The ticket got another id: `was` is the one before. All later events have the new one.")
     ("ticket-removed", "The ticket was taken out. It counts as come in, and as neither merged nor open.")
     ("work-began", "An agent said that it works on the step `gate` of the ticket."), ("work-ended", "It no longer does: it went on to another step, stopped, or is gone.")
@@ -13,6 +13,9 @@ pub const EVENTS: [(str, str); 17] = [
     ("run-waited", "An agent asked for its turn to run tests, on `machine`. A run may be for no ticket: then `ticket` is empty."), ("run-began", "Its turn began."), ("run-ended", "Its turn ended, or its agent was gone.")
     ("pull-request", "The ticket got the pull request `pr`."), ("new-commit", "Garden saw `commit` as the newest of the ticket's pull request or branch.")
     ("merged", "The ticket was merged, as `commit`. Without one somebody said so by hand, and `at` is when they did."), ("not-merged", "Somebody took back that it is merged.")
+    ("criterion-changed", "The acceptance criterion `gate` got other words: `was` is what it said before."), ("criterion-removed", "The acceptance criterion `gate` was taken out: `was` is what it said.")
+    ("criterion-decided", "A person said that no test can prove the criterion `gate`, which says `was`."), ("criterion-undecided", "A person took that back.")
+    ("test-gone", "`commit` doesn't have the ticket's test `was` any more, which the commit before had.")
     ("merged-elsewhere", "Its pull request was merged into the branch `was`, which isn't the main one.")
 ]
 
@@ -26,7 +29,7 @@ pub struct Event {
 /// What each of its fields means, for whoever reads the history elsewhere.
 pub const FIELDS: [(str, str); 13] = [
     ("event", "what happened"), ("at", "when, in UTC"), ("ticket", "the ticket's id then"), ("app", "its application's id then"), ("gate", "the gate's id"), ("commit", "the commit it is about"), ("pr", "the pull request's address")
-    ("by", "who or what did it: an agent's name, `an agent`, `a person` or `GitHub`"), ("machine", "the computer it happened on"), ("turn", "the turn of a run: its three events have the same"), ("was", "the ticket's id before, or the branch it was merged into")
+    ("by", "who or what did it: an agent's name, `an agent`, `a person` or `GitHub`"), ("machine", "the computer it happened on"), ("turn", "the turn of a run: its three events have the same"), ("was", "the ticket's id before, the words of a criterion or the name of a test, or the branch it was merged into")
     ("noted", "when Garden wrote it down; empty for what is only known from the ticket itself, from before there was a history"), ("nth", "which one of its kind for this ticket, gate and commit, from 1; 0 where it can happen only once")
 ]
 
@@ -41,17 +44,18 @@ pub fn Event.id(e: Event) -> str {
         "new-commit" => e.commit.clone()
         "merged" => if e.commit != "" { e.commit.clone() } else { "${e.about()}-${e.nth}" }
         "merged-elsewhere" => e.commit.clone()
-        _ => "${e.gate}-${e.about()}-${e.nth}"
+        _ => if e.is_about_words() { "${e.gate}-${short_sum(e.was)}-${e.about()}-${e.nth}" } else { "${e.gate}-${e.about()}-${e.nth}" }
     }
     "event-${e.event}-${if e.ticket == "" { "none" } else { e.ticket.clone() }}-$more"
 }
 /// Whether the same can happen to a ticket again and again, with nothing else to tell one time from another.
-pub fn Event.is_counted(e: Event) -> bool { among(["gate-passed", "gate-failed", "ticket-green", "ticket-not-green", "not-merged"], e.event) || e.event == "merged" && e.commit == "" }
+pub fn Event.is_counted(e: Event) -> bool { among(["gate-passed", "gate-failed", "ticket-green", "ticket-not-green", "not-merged", "criterion-changed", "criterion-removed", "criterion-decided", "criterion-undecided", "test-gone"], e.event) || e.event == "merged" && e.commit == "" }
 /// What tells such an event from another computer's that is about something else: its commit, or else its time. Two that find
 /// the same out about one commit mean the same event.
 fn Event.about(e: Event) -> str { if e.commit == "" { short_sum(e.at) } else { e.commit.clone() } }
 /// What the ids of all events of one kind, gate and commit begin with, when they are counted.
-pub fn Event.counted(e: Event) -> str { "event-${e.event}-${e.ticket}-${if e.event == "merged" { "" } else { "${e.gate}-" }}${e.about()}-" }
+pub fn Event.counted(e: Event) -> str { if e.is_about_words() { "event-${e.event}-${e.ticket}-${e.gate}-${short_sum(e.was)}-${e.about()}-" } else { "event-${e.event}-${e.ticket}-${if e.event == "merged" { "" } else { "${e.gate}-" }}${e.about()}-" } }
+fn Event.is_about_words(e: Event) -> bool { e.event.starts_with("criterion-") || e.event == "test-gone" }
 fn short_sum(text: str) -> str { std.enc.hex_32(one_sum(text))[..16].clone() }
 
 fn standing_of(all: Vec<Standing>, gate: str) -> bool { for s in all { if s.gate == gate { return s.passed } }; false }
@@ -85,6 +89,11 @@ pub fn happened(before: Board, after: Board, now: str) -> Vec<Event> {
             let e = one.of(if s.passed { "gate-passed" } else { "gate-failed" })
             e.gate = s.gate.clone()
             out.push(e)
+        }
+        if at < before.tickets.len() {
+            for (event, id, text) in recast(was.plan.criteria, t.plan.criteria) { let e = one.of(event); e.gate = id.clone(); e.was = text.clone(); e.commit = ""; out.push(e) }
+            for c in t.plan.criteria { let (had, has) = (was.decided_by(c) is .Some(_), t.decided_by(c) is .Some(_)); if had != has { let e = one.of(if has { "criterion-decided" } else { "criterion-undecided" }); e.gate = c.id.clone(); e.was = c.text.clone(); e.commit = ""; out.push(e) } }
+            for name in vanished(was, t) { let e = one.of("test-gone"); e.was = name.clone(); out.push(e) }
         }
         let (green, was_green) = (all_passed(t.standings), all_passed(was.standings))
         if green != was_green { out.push(one.of(if green { "ticket-green" } else { "ticket-not-green" })) }

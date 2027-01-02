@@ -204,6 +204,30 @@ fn history(m: Model, t: garden.core.Ticket, good: bool) -> str {
     "${all[..1].upper()}${all[1..]}"
 }
 
+/// What its criteria still lack, which ones a person decides, and what was changed or taken away since the ticket was written.
+fn proof(m: Model, i: u64, mut body: Vec<plasma.View>) {
+    let t = m.board.tickets[i]
+    let (known, open): (Vec<garden.core.Test>, Vec<garden.core.Criterion>) = (own_here(m, t), [])
+    for c in garden.core.unproven(t, known) { open.push(c.clone()) }
+    let items: Vec<plasma.View> = []
+    if t.cases.is_empty() && !open.is_empty() { items.push(plasma.note("The ticket has no use cases yet, so nothing proves its criteria.")) }
+    for n in 0..t.plan.criteria.len() {
+        let c = t.plan.criteria[n]
+        let at = i * 1000 + n * 2
+        if t.decided_by(c) is .Some(d) {
+            items.push(.Row { space: .Snug, items: [.Image { symbol: .People, color: .Accent, spoken: .Says { text: "Decided by a person" } }, .Column { space: .Tight, items: [plasma.text("${c.id}: ${c.text}", .Body), plasma.note("Decided by ${d.by}, not by a test, ${moment(d.at)}")] }] })
+            items.push(.Press { button: plasma.Button.new("${c.id} Needs a Test", plasma.Msg { kind: DECIDE, arg: at }) })
+        } else if open.any(|x: garden.core.Criterion| -> bool { x.id == c.id }) {
+            items.push(.Row { space: .Snug, items: [.Image { symbol: .Circle, color: .Secondary, spoken: .Says { text: "Not proven" } }, .Column { space: .Tight, items: [plasma.text("${c.id}: ${c.text}", .Body), plasma.note(if t.cases.is_empty() { "Nothing proves it yet" } else { "No test of its use cases proves it yet" })] }] })
+            if !t.cases.is_empty() { items.push(.Press { button: plasma.Button.new("No Test Can Prove ${c.id}", plasma.Msg { kind: DECIDE, arg: at + 1 }) }) }
+        }
+    }
+    if !items.is_empty() { body.push(.Group { title: "Without a Test", items }) }
+    let past: Vec<plasma.View> = []
+    for e in m.board.recast_of(i) { past.push(.Row { space: .Snug, items: [.Image { symbol: .Warning, color: .Caution, spoken: .Decorative }, plasma.text(e.recast_text(moment(e.at)), .Body)] }) }
+    if !past.is_empty() { body.push(.Group { title: "Changed or Gone", items: past }) }
+}
+
 fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     let t = m.board.tickets[i]
     let all = standing_of(m, i)
@@ -234,6 +258,7 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     s.body.push(.Column { space: .Snug, items: top })
     // What is being written comes first: nobody should have to look for it.
     if m.editing && !m.planning { writing(m, i, false, mut s.body); writing(m, i, true, mut s.body) } else { writing(m, i, true, mut s.body); writing(m, i, false, mut s.body) }
+    if !m.editing { proof(m, i, mut s.body) }
     for x in m.turns { run_here(m, t, x, mut s.body) }
     if all.len() > 0 {
         let items: Vec<plasma.View> = []
@@ -374,4 +399,29 @@ test "pictures in a ticket's text are fetched from the web, once each" {
     let found: u64 = 0
     for f in m.files_shown() { if f.name.starts_with("web-") { found += 1; assert f.address == "https://a.b/cat.png" && f.name.len() == 36 } }
     assert found == 1 && shown_text(m).contains(web_picture("https://a.b/cat.png").name)
+}
+
+test "a ticket's page says which criteria nothing proves, which a person decides, and what was changed or is gone" {
+    let g = garden.core.Board { apps: [garden.core.App { id: "shop", name: "Shop", scenarios: [garden.core.Scenario { id: "buy", name: "Buy", cases: [garden.core.Case { id: "pay", name: "Pay" }] }] }] }
+    g = g.save_ticket(garden.core.TicketChange { id: "card", name: .Some("Card"), app: .Some("shop"), criteria: .Some(["It pays", "It looks good"]) }, .None, "2027-01-01T00:00:00Z", "abcd2")?
+    // Every ticket has an AC-1, and another ticket's test for it is no proof of this one.
+    let tests: Vec<garden.core.Test> = [garden.core.Test { id: "x", app: "shop", name: "Somebody pays", file: "a.robot", tags: ["AC-1", "case:shop/buy/pay"] }]
+    let m = Model.new(g.clone(), tests.clone())
+    m.ticket = .Some(0)
+    let said = shown_text(m)
+    assert said.contains("The ticket has no use cases yet, so nothing proves its criteria.") && !said.contains("Somebody pays") && !said.contains("No Test Can Prove") && plasma.audit(draw(m)) == []
+    g = g.save_ticket(garden.core.TicketChange { id: "card", cases: .Some(["shop/buy/pay"]) }, .None)?
+    m = Model.new(g.clone(), tests.clone())
+    m.ticket = .Some(0)
+    said = shown_text(m)
+    assert said.contains("No Test Can Prove AC-2") && !said.contains("No Test Can Prove AC-1") && plasma.audit(draw(m)) == []
+    let what = m.deciding(3) ?? ""
+    assert what == "abcd2-card\ndecided\nIt looks good" && m.deciding(4) is .None && m.deciding(1000) is .None
+    g = g.decide("card", "It looks good", true, "a person", "2027-01-02T10:00:00Z")?
+    g.recast = [garden.core.Event { event: "criterion-changed", at: "2027-01-02T09:00:00Z", ticket: "abcd2-card", gate: "AC-1", was: "It pays at once", by: "an agent" }, garden.core.Event { event: "test-gone", at: "2027-01-02T08:00:00Z", ticket: "abcd2-card", was: "Somebody waves", commit: "abcdef1234" }]
+    m = Model.new(g, tests)
+    m.ticket = .Some(0)
+    said = shown_text(m)
+    assert said.contains("Decided by a person, not by a test, 2027-01-02 10:00 UTC") && said.contains("AC-2 Needs a Test") && said.contains("AC-1 was changed by an agent, 2027-01-02 09:00 UTC. Before: It pays at once") && said.contains("is gone since abcdef1")
+    assert plasma.audit(draw(m)) == []
 }

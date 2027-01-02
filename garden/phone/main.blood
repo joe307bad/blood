@@ -423,8 +423,8 @@ fn writing(this: plasma.phone.Obj) -> bool needs { std.sys.Fs, std.sys.Clock, st
                 plasma.phone.update(this, model.here(), garden.app.draw(model))
                 plasma.phone.beside(this, m, at)
             }
-            garden.app.MERGE => {
-                let done = garden.team.act(book_path(), m.kind, load().marking(m.arg) ?? return)
+            garden.app.MERGE | garden.app.DECIDE => {
+                let done = garden.team.act(book_path(), m.kind, (if m.kind == garden.app.MERGE { load().marking(m.arg) } else { load().deciding(m.arg) }) ?? return)
                 if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
                 redraw(this, place(this), plasma.phone.showing_toast(this))
                 // Drawn first; then the server hears of it.
