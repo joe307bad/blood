@@ -248,7 +248,8 @@ class origins:
             box = {(dx, dy): rows[int(y) + dy][(int(x) + dx) * 4:(int(x) + dx) * 4 + 3] for dx in range(-half, half + 1) for dy in range(-half, half + 1)}
             first = first or box
             moved |= {k for k in box if sum(abs(a - b) for a, b in zip(box[k], first[k])) > 60}
-        form = form_of(moved, size, scale)
+        # The dot's middle is seldom that of a pixel, and a Mac's picture may have only one for each point.
+        form = form_of({(int(x) + .5 - x + dx, int(y) + .5 - y + dy) for dx, dy in moved}, size, scale)
         if want == 'still':
             assert not moved, '%d pixels around the dot of “%s” change' % (len(moved), TICKETS[ticket])
             # All around, in every picture.
@@ -328,7 +329,7 @@ class origins:
 
 
 def form_of(moved, size, scale):
-    """`round` if what moves reaches equally far from the dot's middle in every direction. A square goes on into its corners."""
+    """From the middles of the pixels that change, in pixels from the dot's: `round` if what moves reaches equally far from the dot's middle in every direction. A square goes on into its corners."""
     far = {}
     for dx, dy in moved:
         r = math.hypot(dx, dy) / scale
