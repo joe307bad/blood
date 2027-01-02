@@ -23,7 +23,7 @@ git init -q -b main .; git config user.email test@example.com; git config user.n
 mkdir tests; cat > tests/shop.robot <<'R'
 *** Test Cases ***
 It pays
-    [Tags]    case:shop/buy/pay    AC-1
+    [Tags]    case:shop/buy/pa    AC-1y    AC-1
     Log    paid
 R
 git add .; git commit -qm one
@@ -36,6 +36,7 @@ ran() { cat > output.xml <<X
 <test id="s1-s1-t1" name="It pays" line="2">
 <kw name="Log"><msg time="2024" level="INFO" html="true">&lt;img src="shot.png"&gt;</msg><status status="PASS" start="2024" elapsed="0.010"/></kw>
 <tag>case:shop/buy/pay</tag>
+<tag>AC-1</tag>
 <tag>AC-1</tag>
 <status status="$1" start="2024" elapsed="0.020">$2</status>
 </test>
@@ -170,7 +171,7 @@ case $1 in
     out=$(garden tickets); for i in 1 2 3; do has "$out" "T$i ("; has "$out" "-t$i)"; done ;;
   live) # While Robot runs, everybody can see which step it is at, as the test's file has it.
     command -v robot >/dev/null || { echo "live: skipped, it needs Robot Framework"; exit 0; }
-    printf '*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay\n    Log    before\n    FOR    ${i}    IN    1    2\n        Sleep    2s\n    END\n    Log    after\nIt refunds\n    Fail    no money\n' > tests/shop.robot
+    printf '*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay    AC-1\n    Log    before\n    FOR    ${i}    IN    1    2\n        Sleep    2s\n    END\n    Log    after\nIt refunds\n    Fail    no money\n' > tests/shop.robot
     shop; mkfifo ask; garden mcp < ask > said & exec 3> ask; { hello; call 1 'start_run {"app":"shop","agent":"Tester"}'; } >&3
     n=0; until grep -q 'robot --listener' said; do n=$((n+1)); [ $n -lt 50 ] || fail "no turn: $(cat said)"; sleep 0.2; done
     run=$(grep -o "cd '[^\\]*robot --listener [^\\]*" said | head -1); sh -c "$run" > robot.log 2>&1 & r=$!
@@ -253,8 +254,8 @@ int main(void) { @autoreleasepool { [NSApplication sharedApplication]; [NSApp se
   [w.contentView addSubview:t]; [w orderBack:nil]; [NSApp run]; } return 0; }
 M
       clang -fobjc-arc -framework Cocoa w.m -o w || fail "the test's own window didn't compile"
-      printf '*** Settings ***\nLibrary    Process\n*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay\n    Start Process    %s\n    Sleep    5s\n    [Teardown]    Terminate All Processes\n' "$look" > tests/shop.robot
-    else printf '*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay\n    Sleep    3s\n' > tests/shop.robot; fi
+      printf '*** Settings ***\nLibrary    Process\n*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay    AC-1\n    Start Process    %s\n    Sleep    5s\n    [Teardown]    Terminate All Processes\n' "$look" > tests/shop.robot
+    else printf '*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay    AC-1\n    Sleep    3s\n' > tests/shop.robot; fi
     robots="$work/robot"; mkdir -p "$robots/__pycache__"
     # Left by versions that no session uses any more; one was used yesterday.
     for x in 111111111111 222222222222; do echo "# $x" > "$robots/garden_listener_$x.py"; echo x > "$robots/__pycache__/garden_listener_$x.cpython-313.pyc"; done
@@ -310,7 +311,7 @@ M
       'save_ticket {"id":"refunds","name":"It refunds","app":"shop","criteria":["Money comes back"],"cases":["shop/buy/pay","shop/buy/refund"],"branch":"refunds"}' \
       'save_ticket {"id":"faster","name":"It is faster","app":"shop","criteria":["Paying is quick"],"cases":["shop/buy/pay"],"branch":"faster"}' >/dev/null
     git worktree add -q -b refunds "$work/one"; git worktree add -q -b faster "$work/two"
-    printf 'It refunds\n    [Tags]    case:shop/buy/refund\n    Log    refunded\n' >> "$work/one/tests/shop.robot"
+    printf 'It refunds\n    [Tags]    case:shop/buy/refund    AC-1\n    Log    refunded\n' >> "$work/one/tests/shop.robot"
     ( cd "$work/one"; git commit -qam refunds ); ( cd "$work/two"; echo quick > quick; git add quick; git commit -qm faster )
     # hand FOLDER TICKET PAYS [REFUNDS]: a run there, as Robot would write it, each with a picture of its own.
     hand() { cd "$work/$1"; date +%s%N > shot.png; echo "$1 $3" >> shot.png
@@ -400,7 +401,7 @@ M
     has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"; same "a repository that got another name" ;;
   languages) # A Robot file in any language is read whole, and its results are recorded, in one session that goes on.
     command -v robot >/dev/null || { echo "languages: skipped, it needs Robot Framework"; exit 0; }
-    printf '*** Test Cases ***\nالدفع يعمل مرتين\n    [Tags]    case:shop/buy/pay    AC-1    دفع    café\n    Log    تم الدفع    \n    Log\tété 支払い\nL’été est payé\n    [Tags]    case:shop/buy/pay\n    Fail    pas d’argent à la caisse\n' > "tests/متجر.robot"
+    printf '*** Test Cases ***\nالدفع يعمل مرتين\n    [Tags]    case:shop/buy/pa    AC-1y    AC-1    دفع    café\n    Log    تم الدفع    \n    Log\tété 支払い\nL’été est payé\n    [Tags]    case:shop/buy/pay    AC-1\n    Fail    pas d’argent à la caisse\n' > "tests/متجر.robot"
     git rm -q --cached tests/shop.robot; rm tests/shop.robot; git add .; git commit -qm "Im Büro"; shop; session 3
     said=$(ask 3 'start_run {"app":"shop","agent":"Zoë"}'); has "$said" "It is your turn"
     sh -c "$(echo "$said" | grep -o "cd '.*robot --listener .*" | head -1)" > robot.log 2>&1 || true
@@ -517,7 +518,7 @@ T
     agent 'save_ticket {"id":"go","pr":"https://example.org/pull/1"}' >/dev/null; next "show the screenshots" "It has a pull request"
     agent 'add_evidence {"ticket":"go","gate":"shots","link":"https://example.org/pull/1#c"}' >/dev/null; next "nothing for an agent: a person reviews" "The screenshots are there" ;;
   left) # A turn names the ticket's tests that haven't passed at its commit, and the folder that has it.
-    shop; printf 'It refunds [all]?\n    [Tags]    case:shop/buy/pay\n    Log    refunded\nIt ships\n    Log    shipped\n' >> tests/shop.robot; git commit -qam more
+    shop; printf 'It refunds [all]?\n    [Tags]    case:shop/buy/pay    AC-1\n    Log    refunded\nIt ships\n    Log    shipped\n' >> tests/shop.robot; git commit -qam more
     out=$(agent 'start_run {"app":"shop","ticket":"go"}'); has "$out" "3 tests in"; has "$out" "2 of the 2 tests of"; has "$out" "“It pays” in shop.robot"; has "$out" "“It refunds [all]?”"; hasnt "$out" "“It ships”"; has "$out" "--argumentfile"
     agent 'end_run {}' >/dev/null; ran PASS ""; out=$(agent 'start_run {"app":"shop","ticket":"go"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'start_run {"app":"shop","ticket":"go"}')
     has "$out" "1 of the 2 tests of"; told "One of its two tests has passed" "$(answer "$(agent 'start_run {"app":"shop","ticket":"go"}')" "Run them")"
@@ -593,7 +594,7 @@ T
     told "second asks for a turn that first has" "$waits"; told "first asks again: start_run" "$one"; told "first hands in its results: add_evidence" "$two" ;;
   unused) # A turn without test activity for 10 minutes passes to an agent that asks, and its holder hears it.
     command -v robot >/dev/null || { echo "unused: skipped, it needs Robot Framework"; exit 0; }
-    printf '*** Settings ***\nLibrary    OperatingSystem\nSuite Setup    Create File    %s/ran\n*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay\n    Create File    %s/ran\n' "$work" "$work" > tests/shop.robot
+    printf '*** Settings ***\nLibrary    OperatingSystem\nSuite Setup    Create File    %s/ran\n*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay    AC-1\n    Create File    %s/ran\n' "$work" "$work" > tests/shop.robot
     git commit -qam two; old=$(git rev-parse --short=7 HEAD); shop; session 3; session 4
     first='start_run {"app":"shop","agent":"first"}'; second='start_run {"app":"shop","branch":"two","agent":"second"}'
     given=$(ask 3 "$first"); has "$given" "It is your turn"; turn=$(echo "$given" | grep -o "GARDEN_TURN=[^ ]*" | cut -d= -f2 | tr -d "'")

@@ -32,15 +32,15 @@ An old comment with screenshots counts for newer pictures
     [Tags]    case:garden/left-out/green    AC-2    AC-3    AC-5
     Shown    old-pictures
 
-A criterion without a test keeps no gate closed
+A criterion without a test keeps a new ticket's gate closed
     [Tags]    case:garden/left-out/green    AC-2    AC-3
     Shown    untested-criterion
 
-A failing test that is deleted is forgotten
+A failing test that is deleted is named on the ticket
     [Tags]    case:garden/left-out/green    AC-2    AC-3
     Shown    deleted-test
 
-A criterion that is taken out leaves no trace on the ticket
+A criterion that is taken out stays on the ticket, as gone
     [Tags]    case:garden/left-out/green    AC-2    AC-3
     Shown    criteria-gone
 

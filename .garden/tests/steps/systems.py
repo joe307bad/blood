@@ -36,7 +36,7 @@ Library    OperatingSystem
 
 *** Test Cases ***
 A card payment goes through on {system}
-    [Tags]    case:shop/pay/card
+    [Tags]    case:shop/pay/card    AC-1
     ${{till}}=    Get File    ${{CURDIR}}/../till.txt
     Log    <img src="%{{TILL_PICTURE}}" width="600">    html=yes
     Should Contain    ${{till}}    card

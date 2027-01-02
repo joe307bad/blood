@@ -65,8 +65,8 @@ class posting:
         subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-loop', '1', '-t', '2', '-i', first, '-loop', '1', '-t', '2', '-i', second, '-filter_complex', '[0:v]%s[a];[1:v]%s[b];[a][b]concat=n=2:v=1' % (scale, scale),
                         '-metadata', 'comment=recorded-on-joes-secret-mac', '-r', '10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', film], check=True)
         with open(os.path.join(self.shop, 'tests', 'shop.robot'), 'w') as f:
-            f.write('*** Test Cases ***\nA card is taken\n    [Tags]    case:shop/sell/pay\n    Log    <img src="%s">    html=yes\n'
-                    'The shelf is listed\n    [Tags]    case:shop/sell/list\n    Log    <img src="%s">    html=yes\n' % (till, shelf))
+            f.write('*** Test Cases ***\nA card is taken\n    [Tags]    case:shop/sell/pay    AC-1\n    Log    <img src="%s">    html=yes\n'
+                    'The shelf is listed\n    [Tags]    case:shop/sell/list    AC-1\n    Log    <img src="%s">    html=yes\n' % (till, shelf))
         self._git('init', '-q', '.'), self._git('add', '.'), self._git('commit', '-qm', 'one')
         a = Session(self.shop, self.db, 'joes-secret-mac')
         a.call('save_app', id='shop', name='The Shop', tests={'folder': 'tests'})

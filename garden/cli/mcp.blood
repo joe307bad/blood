@@ -1191,6 +1191,8 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
     if !green { after.tickets[i].green = "" } else if t.green == "" || !garden.core.all_passed(t.standings) { after.tickets[i].green = after.tickets[i].checked.clone() }
     after = after.relying(known, runs)
     book.keep(g, after) catch { e => fail sorry(e) }
+    // What this very check found gone is told too.
+    after.recast = (book.board() catch { e => fail sorry(e) }).recast
     "${describe_ticket(after, known, runs, i, book.machines() catch { e => fail sorry(e) }, book.turns() catch { e => fail sorry(e) }, now())}${note}"
 }
 

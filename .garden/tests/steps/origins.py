@@ -78,8 +78,8 @@ class origins:
         tests = '*** Test Cases ***\n'
         for where, ran in (('home', HOME), ('cloud', CLOUD)):
             for t, good in ran.items():
-                tests += '%s %s\n    [Tags]    case:shop/sell/%s\n    %s\n' % (t, where, t, 'Log    fine' if good else 'Fail    the till is shut')
-        tests += 'new never\n    [Tags]    case:shop/sell/new\n    Log    fine\nslow cloud\n    [Tags]    case:shop/sell/new\n    Sleep    60s\n'
+                tests += '%s %s\n    [Tags]    case:shop/sell/%s    AC-1\n    %s\n' % (t, where, t, 'Log    fine' if good else 'Fail    the till is shut')
+        tests += 'new never\n    [Tags]    case:shop/sell/new    AC-1\n    Log    fine\nslow cloud\n    [Tags]    case:shop/sell/new    AC-1\n    Sleep    60s\n'
         with open(os.path.join(self.folder, 'tests', 'shop.robot'), 'w') as f:
             f.write(tests)
         self._git('init', '-q', '-b', 'main', '.'), self._git('add', '.'), self._git('commit', '-qm', 'one'), self._git('branch', 'late')

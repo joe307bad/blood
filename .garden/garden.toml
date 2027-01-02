@@ -343,6 +343,35 @@ id = "shared"
 name = "The history reaches the team, counts nothing twice, and an older Garden keeps it"
 
 [[scenario]]
+id = "proof"
+name = "Every criterion is proven, or says that it is not"
+about = "A ticket has to show what proves each of its criteria, and what was changed on the way."
+
+[[scenario.case]]
+id = "own"
+name = "Under each criterion are only tests of the ticket's own use cases"
+
+[[scenario.case]]
+id = "same"
+name = "No gate of a ticket from before changes, and it says which criteria have no test"
+
+[[scenario.case]]
+id = "each"
+name = "A new ticket is done only when each criterion has a passed test of its own"
+
+[[scenario.case]]
+id = "person"
+name = "A person says that no test can prove a criterion, or that one has to"
+
+[[scenario.case]]
+id = "kept"
+name = "A criterion that is changed or taken out stays visible, with when and by whom"
+
+[[scenario.case]]
+id = "gone"
+name = "A test that is gone since the last check is named"
+
+[[scenario]]
 id = "monitor"
 name = "People see how work flows"
 about = "How many tickets come in and how many are merged, on a Mac and on an iPhone."

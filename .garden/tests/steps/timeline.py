@@ -96,11 +96,11 @@ class timeline:
         film = os.path.join(work, 'film.mov')
         subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=980x660:rate=60:duration=3', '-metadata', 'author=somebody-private', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', film], check=True)
         with open(os.path.join(self.shop, 'tests', 'shop.robot'), 'w') as f:
-            f.write(('*** Test Cases ***\nA card payment goes through\n    [Tags]    case:shop/sell/pay\n    Log    <img src="%s">    html=yes\n'
-                     'The receipt <b>is</b> printed\n    [Tags]    case:shop/sell/pay\n    Log    <img src="%s">    html=yes\n'
-                     'The shelf is listed\n    [Tags]    case:shop/sell/list\n    Log    <img src="%s">    html=yes\n'
-                     'A refund is refused without its receipt\n    [Tags]    case:shop/sell/list\n    Fail    nothing is at /Users/somebody/keys\n'
-                     'It rings\n    [Tags]    case:shop/sell/ring\n    Log    never ran\n') % (pay, secret, list_))
+            f.write(('*** Test Cases ***\nA card payment goes through\n    [Tags]    case:shop/sell/pay    AC-1\n    Log    <img src="%s">    html=yes\n'
+                     'The receipt <b>is</b> printed\n    [Tags]    case:shop/sell/pay    AC-1\n    Log    <img src="%s">    html=yes\n'
+                     'The shelf is listed\n    [Tags]    case:shop/sell/list    AC-1\n    Log    <img src="%s">    html=yes\n'
+                     'A refund is refused without its receipt\n    [Tags]    case:shop/sell/list    AC-1\n    Fail    nothing is at /Users/somebody/keys\n'
+                     'It rings\n    [Tags]    case:shop/sell/ring    AC-1\n    Log    never ran\n') % (pay, secret, list_))
         self._git('init', '-q', '-b', 'private-branch', '.'), self._git('add', '.'), self._git('commit', '-qm', 'one')
         agent = Session(self.shop, os.path.join(work, 'data', 'garden.db'), 'joes-secret-mac')
         self.env = agent.env

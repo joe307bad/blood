@@ -463,7 +463,7 @@ class teamwork:
         shot = picture('A till, while the server is off', [('It takes', 'cards')], 'till', ann.home)
         os.makedirs(os.path.join(ann.shop, 'tests'))
         with open(os.path.join(ann.shop, 'tests', 'till.robot'), 'w') as f:
-            f.write('*** Test Cases ***\nA card is taken\n    [Tags]    case:till/pay/card\n    Log    <img src="%s">    html=yes\n' % shot)
+            f.write('*** Test Cases ***\nA card is taken\n    [Tags]    case:till/pay/card    AC-1\n    Log    <img src="%s">    html=yes\n' % shot)
         subprocess.run([sys.executable, '-m', 'robot', '--outputdir', ann.home, 'tests'], cwd=ann.shop, env=ann.env, check=True, capture_output=True)
         result = ann.agent(('save_app', {'id': 'till', 'name': 'Till', 'tests': {'folder': 'tests'}}), ('add_evidence', {'app': 'till', 'output': os.path.join(ann.home, 'output.xml')}))
         says(result, '1 screenshots', "Pictures aren't at the server yet")

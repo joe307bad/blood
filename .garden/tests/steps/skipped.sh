@@ -17,7 +17,7 @@ run() { echo "$1" | grep "robot --listener" > run.sh; sh run.sh > ran.txt 2>&1 |
 # Waits until `garden status` says something: until_status WORDS
 until_status() { n=0; until garden status | grep -q "$1"; do n=$((n+1)); [ $n -lt 300 ] || fail "status never says \"$1\": $(garden status; cat ran.txt 2>/dev/null)"; sleep 0.1; done; }
 # A test that takes long enough to be seen.
-slow() { printf '*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay\n    Sleep    %s\n' "$1" > tests/shop.robot; git commit -qam slow; }
+slow() { printf '*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay    AC-1\n    Sleep    %s\n' "$1" > tests/shop.robot; git commit -qam slow; }
 
 case "$1" in
   no-run) # Tests ran in a turn, and nobody handed them in.
@@ -53,17 +53,18 @@ case "$1" in
   any-number) # A number is taken as it is, and stays when there is a newer commit.
     shop; agent 'save_ticket {"id":"go","gates":[{"id":"launch","name":"Launch","needs":"number","unit":"ms","under":300}]}' 'add_evidence {"ticket":"go","gate":"launch","number":1}' >/dev/null; stands "Launch"; old=$(git rev-parse --short=7 HEAD)
     git commit -q --allow-empty -m "newer"; agent 'check_gates {"ticket":"go"}' >/dev/null; stands "Launch"; has "$(gate Launch)" "at $old"; told "A number nobody measured, and a newer commit since" "$(gate Launch)" ;;
-  untested-criterion) # A criterion without a test doesn't keep the usual gates closed.
+  untested-criterion) # A new ticket's criterion without a test keeps Scenario passed closed, and the gate names it.
     shop; agent 'save_ticket {"id":"go","criteria":["People can pay","People get their money back"]}' >/dev/null; green; agent 'check_gates {"ticket":"go"}' >/dev/null; out=$(garden ticket go || true)
-    has "$(garden tickets)" "go): 4 of 4"; has "$out" "AC-2: People get their money back"; told "No test proves AC-2" "$(garden tickets | grep go)
+    has "$(garden tickets)" "go): 3 of 4"; open_ "Scenario passed"; has "$(gate "Scenario passed")" "no test of its use cases is tagged AC-2"; has "$out" "AC-2: People get their money back"; told "No test proves AC-2" "$(gate "Scenario passed")
 $(echo "$out" | sed -n '/acceptance criteria/,$p' | head -5)" ;;
-  deleted-test) # A test that fails is taken out, and the rest passes.
-    printf 'It pays back\n    [Tags]    case:shop/buy/pay\n    Fail    not yet\n' >> tests/shop.robot; git commit -qam "both"; shop; session 3
+  deleted-test) # A test that fails is taken out, and the rest passes. The gate turns green, and the ticket says which test is gone.
+    printf 'It pays back\n    [Tags]    case:shop/buy/pay    AC-1\n    Fail    not yet\n' >> tests/shop.robot; git commit -qam "both"; shop; session 3
     out=$(ask 3 'start_run {"app":"shop","ticket":"go"}'); run "$out"; folder=$(grep -o "^Output: .*" ran.txt | sed 's/^Output: *//'); for c in "add_evidence {\"app\":\"shop\",\"output\":\"$folder\"}" 'end_run {}' 'check_gates {"ticket":"go"}'; do ask 3 "$c" >/dev/null; done
     has "$(gate "Scenario passed")" "“It pays back” failed: not yet"; told "With a test that failed" "$(gate "Scenario passed")"
     git checkout -q HEAD~1 -- tests/shop.robot; git commit -qm "without it"; out=$(ask 3 'start_run {"app":"shop","ticket":"go"}'); run "$out"; folder=$(grep -o "^Output: .*" ran.txt | sed 's/^Output: *//')
     for c in "add_evidence {\"app\":\"shop\",\"output\":\"$folder\"}" 'end_run {}' 'check_gates {"ticket":"go"}'; do ask 3 "$c" >/dev/null; done
-    stands "Scenario passed"; hasnt "$(garden ticket go || true)" "pays back"; told "After that test was deleted" "$(gate "Scenario passed")" ;;
+    stands "Scenario passed"; has "$(garden ticket go || true)" "“It pays back” is gone since"; told "After that test was deleted" "$(gate "Scenario passed")
+$(garden ticket go | grep "is gone since")" ;;
   no-start-work) # An agent works on a ticket and doesn't say so. Nobody sees it until a test that the ticket needs runs.
     slow 4s; shop; session 3; ask 3 'show_ticket {"ticket":"go"}' >/dev/null; ask 3 'save_ticket {"id":"go","criteria":["People can pay","They get a receipt"]}' >/dev/null
     hasnt "$(garden tickets)" "in progress"; told "While it writes the criteria" "$(garden tickets | grep go)"
@@ -104,10 +105,10 @@ $(echo "$out" | sed -n '/acceptance criteria/,$p' | head -5)" ;;
   turn-gone) # Robot runs with Garden's listener after the turn has ended: no test runs.
     shop; session 3; out=$(ask 3 'start_run {"app":"shop","agent":"Claude"}'); ask 3 'end_run {}' >/dev/null
     run "$out"; has "$(cat ran.txt)" "call start_run again"; told "robot, after end_run" "$(grep -o "This run's turn.*" ran.txt | head -1)" ;;
-  criteria-gone) # A criterion is taken out after everything passed. Who takes it out is told what it was, and nobody else.
-    shop; agent 'save_ticket {"id":"go","criteria":["People can pay","People get their money back"]}' >/dev/null; green; agent 'check_gates {"ticket":"go"}' >/dev/null; has "$(garden tickets)" "go): 4 of 4"
-    out=$(agent 'save_ticket {"id":"go","criteria":["People can pay"]}'); has "$out" "People get their money back"; has "$(garden tickets)" "go): 4 of 4"; hasnt "$(garden ticket go || true)" "money back"
-    told "The agent that took AC-2 out" "$(said "$out")"; told "What people see" "$(gate "AC written")" ;;
+  criteria-gone) # A criterion is taken out. Who takes it out is told what it was, and the ticket keeps showing it.
+    shop; agent 'save_ticket {"id":"go","criteria":["People can pay","People get their money back"]}' >/dev/null; green; agent 'check_gates {"ticket":"go"}' >/dev/null; has "$(garden tickets)" "go): 3 of 4"
+    out=$(agent 'save_ticket {"id":"go","criteria":["People can pay"]}' 'check_gates {"ticket":"go"}'); has "$out" "People get their money back"; has "$(garden tickets)" "go): 4 of 4"; has "$(garden ticket go || true)" "AC-2 was taken out"
+    told "The agent that took AC-2 out" "$(said "$out")"; told "What people see" "$(garden ticket go | grep "was taken out")" ;;
   wrong-pr) # Any address is taken for the pull request. When it can't be read, what was known before counts.
     shop; green; out=$(agent 'check_gates {"ticket":"go"}'); has "$(garden tickets)" "go): 4 of 4"; has "$out" "GitHub didn't say"; hasnt "$(garden ticket go || true)" "GitHub didn't say"
     told "A pull request that isn't there: only the agent is told" "$(echo "$out" | grep -o "GitHub didn.t say[^\"]*")"; told "What people see" "$(garden tickets | grep go)" ;;
