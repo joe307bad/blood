@@ -89,10 +89,11 @@ fn book_path(argv: Vec<str>) -> str needs { std.sys.Env } {
     let given = option(argv, "--db", std.os.env("GARDEN_DB") ?? "")
     if given != "" { forward(given) } else { "${home()}/.garden/garden.db" }
 }
-fn open(argv: Vec<str>) -> garden.records.Book needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
+/// `aside` is for who only reads: see `garden.records.Book`.
+fn open(argv: Vec<str>, aside: bool = true) -> garden.records.Book needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
     let path = book_path(argv)
     std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".") ?? ()
-    garden.records.Book.open(path) catch { e => fail garden.core.Invalid { at: path, why: e.why.clone() } }
+    garden.records.Book.open(path, aside) catch { e => fail garden.core.Invalid { at: path, why: e.why.clone() } }
 }
 fn sorry(e: garden.records.Error) -> garden.core.Invalid { garden.core.Invalid { at: "garden", why: e.why.clone() } }
 
@@ -100,7 +101,7 @@ fn sorry(e: garden.records.Error) -> garden.core.Invalid { garden.core.Invalid {
 /// so nothing may be left waiting on it without saying so.
 fn tell(argv: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     try {
-        let book = garden.records.Book.open(book_path(argv))?
+        let book = garden.records.Book.open(book_path(argv), false)?
         defer book.close()
         let news = garden.team.meet(mut book, 10000, 0)?
         if !news.joined { return "Nobody is signed in on this machine, so this is only here." }
@@ -310,15 +311,17 @@ fn describe_ticket(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec
 }
 
 /// One tool call: what to say, or why not. Bad arguments are answers too, so an agent can correct itself.
-fn answer(argv: Vec<str>, mut given: Vec<Given>, call: mcp.Tool.Call, me: Begun) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid, std.json.Bad } {
+fn answer(argv: Vec<str>, mut given: Vec<Given>, mut at: Here, call: mcp.Tool.Call, me: Begun) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid, std.json.Bad } {
     let ask_for = gate(argv, 20)
     // Nobody has to sign in for this one: the same call works later.
     if was_busy(ask_for) { fail garden.core.Invalid { at: "garden", why: ask_for } }
     if ask_for != "" { return ask_for }
     // What somebody has just written in a plan's file counts before anything else is done.
-    // Where that is, git has to say, and starting it takes long on a busy computer: once is enough.
-    let at = if call.name == "show_ticket" || call.name == "save_ticket" { here() } else { Here { top: "", origin: "" } }
-    if at.top != "" { let _ = try plans_once(argv, at) }
+    // Where that is, git has to say, and starting it takes long on a busy computer. A session stays in its folder, so once
+    // is enough, unless there was no repository yet.
+    let plans = call.name == "show_ticket" || call.name == "save_ticket"
+    if plans && at.top == "" { at = here() }
+    if plans && at.top != "" { let _ = try plans_once(argv, at, call.name == "show_ticket") }
     if read(argv, call)? is .Some(said) { return if call.name == "status" { "$said${asked_to_review(argv)}" } else { said } }
     let said = match call.name {
         "save_app" | "save_scenario" | "save_ticket" | "rename" | "remove" => change(argv, call)?
@@ -337,7 +340,7 @@ fn answer(argv: Vec<str>, mut given: Vec<Given>, call: mcp.Tool.Call, me: Begun)
         "add_attachment" => add_attachment(argv, call.decode<Attach>()?)?
         _ => fail garden.core.Invalid { at: call.name.clone(), why: "there is no such tool" }
     }
-    if call.name == "save_ticket" && at.top != "" { let _ = try plans_once(argv, at) }
+    if call.name == "save_ticket" && at.top != "" { let _ = try plans_once(argv, at, false) }
     "$said\n${tell(argv)}"
 }
 
@@ -387,7 +390,7 @@ fn read(argv: Vec<str>, call: mcp.Tool.Call) -> Option<str> needs { std.sys.Env,
 fn change(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid, std.json.Bad } {
     let held = lock(argv)?
     defer held.release()
-    let book = open(argv)?
+    let book = open(argv, false)?
     defer book.close()
     let g = book.board() catch { e => fail sorry(e) }
     let (said, now): (str, garden.core.Board) = match call.name {
@@ -446,7 +449,7 @@ fn sync_app(argv: Vec<str>, x: Sync) -> str needs { std.sys.Env, std.sys.Fs, std
     let p = garden.core.Project.parse(text)?
     let held = lock(argv)?
     defer held.release()
-    let book = open(argv)?
+    let book = open(argv, false)?
     defer book.close()
     let g = book.board() catch { e => fail sorry(e) }
     let after = g.synced(p, garden.core.Source { repo: x.repo.clone(), file: x.file.clone(), commit: c.sha.clone(), message: c.message.clone(), at: now() }, now())?
@@ -542,7 +545,7 @@ fn used(argv: Vec<str>, mut given: Vec<Given>, x: Hand) -> str needs { std.sys.E
     let machine = machine_name()
     let held = lock(argv)?
     defer held.release()
-    let book = open(argv)?
+    let book = open(argv, false)?
     defer book.close()
     let app = about_app(mut book, x) catch { e => fail sorry(e) }
     let mine_now = mine(mut book, machine, app) catch { e => fail sorry(e) }
@@ -556,7 +559,7 @@ fn used(argv: Vec<str>, mut given: Vec<Given>, x: Hand) -> str needs { std.sys.E
 
 fn others_wait(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     try {
-        let book = open(argv)?
+        let book = open(argv, false)?
         defer book.close()
         let t = mine(mut book, machine_name(), about_app(mut book, x)?)? ?? return ""
         if t.started == "" { "" } else { waiting_text(t, book.turns()?, now()) }
@@ -589,7 +592,7 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
     let seen: Option<garden.core.Release> = if x.release == "" { .None } else { .Some(release_looked(argv, before.id, x.release, x.commit)?) }
     let held = lock(argv)?
     defer held.release()
-    let book = open(argv)?
+    let book = open(argv, false)?
     defer book.close()
     let g = book.board() catch { e => fail sorry(e) }
     let a = g.apps[g.app(x.app) ?? fail garden.core.Invalid { at: x.app.clone(), why: "there is no such application" }]
@@ -724,7 +727,7 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
 
 fn end_run(argv: Vec<str>, mut given: Vec<Given>, app: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
     let machine = machine_name()
-    let book = open(argv)?
+    let book = open(argv, false)?
     defer book.close()
     let left: Vec<garden.core.File> = []
     let had: Vec<str> = []
@@ -801,7 +804,7 @@ fn minded(t: garden.core.Turn, beat: bool) -> garden.core.Turn needs { std.sys.P
 /// Beside a Garden MCP: says that its turns are held, and ends the runs in them whose process is gone. Answers whether
 /// anything changed.
 fn mind_turns(argv: Vec<str>, pid: u64, beat: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
-    let book = open(argv)?
+    let book = open(argv, false)?
     defer book.close()
     let machine = machine_name()
     let any = false
@@ -815,7 +818,7 @@ fn mind_turns(argv: Vec<str>, pid: u64, beat: bool) -> bool needs { std.sys.Env,
 }
 /// Ends the turns of a Garden MCP that was cut off: it can't do that itself.
 fn end_turns_of(argv: Vec<str>, pid: u64) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid, garden.records.Error } {
-    let book = open(argv)?
+    let book = open(argv, false)?
     defer book.close()
     let left: Vec<garden.core.File> = []
     let any = false
@@ -846,7 +849,7 @@ fn known_machine(mut book: garden.records.Book) -> garden.core.Machine needs { s
 fn start_work(argv: Vec<str>, x: StartWork) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
     let held = lock(argv)?
     defer held.release()
-    let book = open(argv)?
+    let book = open(argv, false)?
     defer book.close()
     let g = book.board() catch { e => fail sorry(e) }
     let (ticket, gate) = g.step(x.ticket, x.gate)?
@@ -869,7 +872,7 @@ fn stop_work(argv: Vec<str>, pid: u64, agent: str = "") -> bool needs { std.sys.
 fn still_work(argv: Vec<str>, pid: u64) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } { let at = now(); change_work(argv, |m: garden.core.Machine| -> garden.core.Machine { m.beat(pid, at.clone()) })? }
 
 fn change_work(argv: Vec<str>, how: garden.core.Machine -> garden.core.Machine) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
-    let book = open(argv)?
+    let book = open(argv, false)?
     defer book.close()
     // Mostly there is nothing to do, and then nobody has to wait for the lock.
     let was = known_machine(mut book)?
@@ -922,7 +925,7 @@ fn add_evidence(argv: Vec<str>, had: Vec<Given>, x: Hand, me: Begun) -> str need
     let extra = try { std.json.decode<garden.core.Extra>(std.sys.Fs.read_text("$dir/garden.json")?)? } catch { _ => garden.core.Extra {} }
     let held = lock(argv)?
     defer held.release()
-    let book = open(argv)?
+    let book = open(argv, false)?
     defer book.close()
     let g = book.board() catch { e => fail sorry(e) }
     let turn = mine(mut book, machine, x.app) catch { e => fail sorry(e) }
@@ -1017,14 +1020,22 @@ test "a test is the same one, whichever machine it ran on" {
 
 /// Writes into each ticket which runs it needs, see `garden.core.Board.relying`.
 fn note_needed(argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+    // Every session does this when it starts, and mostly there is nothing to write: only then does it stand in line.
+    if !needs_noting(argv)? { return }
     let held = lock(argv)?
     defer held.release()
-    let book = open(argv)?
+    let book = open(argv, false)?
     defer book.close()
     let g = book.board()?
     let known = book.known_tests()?
     let runs = book.recordings()?
     book.keep(g, g.relying(known, runs))?
+}
+fn needs_noting(argv: Vec<str>) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+    let book = open(argv)?
+    defer book.close()
+    let g = book.board()?
+    g.relying(book.known_tests()?, book.recordings()?) != g
 }
 
 /// Keeps the runs that are still needed, see `garden.core.kept_runs`, and lets the rest go,
@@ -1059,7 +1070,7 @@ fn hand_in(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.
     if x.ticket == "" || x.gate == "" { fail garden.core.Invalid { at: "arguments", why: "a number, a picture or a link is for a ticket's `gate`: give `ticket` and `gate`" } }
     let held = lock(argv)?
     defer held.release()
-    let book = open(argv)?
+    let book = open(argv, false)?
     defer book.close()
     let g = book.board() catch { e => fail sorry(e) }
     let i = g.ticket(x.ticket) ?? fail garden.core.Invalid { at: x.ticket.clone(), why: "there is no such ticket" }
@@ -1111,7 +1122,7 @@ fn merged_into(commit: str, app: garden.core.App, runs: Vec<garden.core.Recordin
 fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
     let held = lock(argv)?
     defer held.release()
-    let book = open(argv)?
+    let book = open(argv, false)?
     defer book.close()
     let g = book.board() catch { e => fail sorry(e) }
     let i = g.ticket(id) ?? fail garden.core.Invalid { at: id.clone(), why: "there is no such ticket" }
@@ -1194,8 +1205,17 @@ fn go_on(argv: Vec<str>, mut book: garden.records.Book, url: str) -> bool needs 
 /// many seconds it waits for somebody who has the link already.
 fn gate(argv: Vec<str>, wait: u64) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     let typed = wanted(argv)
+    // Mostly there is nothing to ask, and one line says so. Setting up the database for that would take as long as a save.
+    let nothing = try {
+        let book = garden.records.Book.open_to_read(book_path(argv), false)?
+        defer book.close()
+        let t = book.team()?
+        let ended = if t is .Some(j) { garden.team.needs_login(j.trouble) } else { false }
+        !ended && (typed == "" || (if t is .Some(j) { j.team.url == garden.team.server_url(typed)? } else { false }))
+    } catch { garden.records.Error { why } => { if was_busy(why) { return "Garden can't go on: $why" }; false }, garden.core.Invalid { .. } => false }
+    if nothing { return "" }
     try {
-        let book = open(argv)?
+        let book = open(argv, false)?
         defer book.close()
         let now_t = book.team()?
         // One that no server was named for goes on with what it has.
@@ -1257,6 +1277,7 @@ fn serve(argv: Vec<str>) -> u8 needs { garden.team.Lens, std.sys.Net, std.sys.Dn
         .Some(std.sys.spawn_stdin(cmd)?)
     } catch { _ => .None }
     let given: Vec<Given> = []
+    let at = Here { top: "", origin: "" }
     let me = begun()
     // What an older session left out is noted again, before that session throws it away.
     try { note_needed(argv)? } catch { garden.core.Invalid { .. } => (), garden.records.Error { .. } => () }
@@ -1268,7 +1289,7 @@ fn serve(argv: Vec<str>) -> u8 needs { garden.team.Lens, std.sys.Net, std.sys.Dn
         while runner.next(mut session)? is .Some(event) {
             match move event {
                 .CallTool(call) => {
-                    let out = try { if is_about_posts(call.name) { let ask_for = gate(argv, 20); if ask_for != "" { mcp.Tool.Result.text(ask_for) } else { posts_call(argv, call)? } } else if call.name == "show_attachment" { show_attachment(argv, call.decode<ShowAttachment>()?)? } else { mcp.Tool.Result.text("${answer(argv, mut given, call, me)?}${if me.replaced() { "\nGarden was updated since this session began, and the session still runs the older one: tell the person to $RECONNECT." } else { "" }}") } } catch {
+                    let out = try { if is_about_posts(call.name) { let ask_for = gate(argv, 20); if ask_for != "" { mcp.Tool.Result.text(ask_for) } else { posts_call(argv, call)? } } else if call.name == "show_attachment" { show_attachment(argv, call.decode<ShowAttachment>()?)? } else { mcp.Tool.Result.text("${answer(argv, mut given, mut at, call, me)?}${if me.replaced() { "\nGarden was updated since this session began, and the session still runs the older one: tell the person to $RECONNECT." } else { "" }}") } } catch {
                         garden.core.Invalid { at, why } => mcp.Tool.Result.error(refused(argv, call, "$at: $why"))
                         std.json.Bad { at, field, expected, .. } => mcp.Tool.Result.error("the arguments don't fit: expected $expected${if field is .Some(f) { " for `$f`" } else { "" }} at byte $at")
                     }
