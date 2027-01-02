@@ -65,7 +65,7 @@ GROUPS = [
 # keeps several processors busy while it starts.
 IPHONES = 4
 PHONES, MACHINES = threading.Semaphore(IPHONES), threading.Semaphore(2)
-PHONE_TESTS = r'^(apps|editor|filter|viewer|iphone|team|attachments|where|working|posts|benchmarks|releases)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches|^site .*phone'
+PHONE_TESTS = r'^(apps|editor|filter|viewer|gifs|iphone|team|attachments|where|working|posts|benchmarks|releases)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches|^site .*phone'
 # Those that need Garden for Linux.
 LINUX_TESTS = r'^(server|systems) |deployed again'
 NEEDS = [(PHONES, PHONE_TESTS),
