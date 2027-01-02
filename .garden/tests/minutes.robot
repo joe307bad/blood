@@ -25,9 +25,7 @@ A run says how long it waited, built, set things up and tested, and so does its 
 
 On a Mac, a ticket's page says last where the minutes of its last run went
     [Tags]    case:garden/guided/minutes    AC-7
-    ${app}=    Start Process    ${OPEN}/Contents/MacOS/Garden    --show    track/quick    env:GARDEN_DB=${WORK}/garden.db
-    Mac Window Should Say    ${app.pid}    minutes-mac    Last run took    until the tests started    of setup    of tests
-    [Teardown]    Close Mac App    ${app.pid}
+    Mac Scrolls    ${OPEN}    ${WORK}/garden.db    track/quick    minutes-mac    ${{['Last run took', 'until the tests started', 'of setup', 'of tests']}}    2000 scroll 3000
 
 On an iPhone, a ticket's page says last where the minutes of its last run went
     [Tags]    case:garden/guided/minutes    AC-7
