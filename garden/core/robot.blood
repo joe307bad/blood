@@ -92,7 +92,9 @@ fn cases_in(tags: Vec<str>) -> Vec<str> { let out: Vec<str> = []; for g in tags 
 
 /// One run of `robot`, as it is shown: every test in it with its pictures and video.
 @derive(Eq, Show, std.Json)
-pub struct Recording { pub id: str, pub app: str, pub ticket: str = "", pub commit: str = "", pub message: str = "", pub branch: str = "", pub machine: str = "", pub at: str = "", pub tests: Vec<Ran> = [], pub agent: str = "", pub kind: str = "" }
+pub struct Recording { pub id: str, pub app: str, pub ticket: str = "", pub commit: str = "", pub message: str = "", pub branch: str = "", pub machine: str = "", pub at: str = "", pub tests: Vec<Ran> = [], pub agent: str = "", pub kind: str = ""
+    /// Where its minutes went. Runs from before this was kept have none.
+    pub spent: Option<Spent> = .None }
 
 /// One test in a run.
 @derive(Eq, Show, std.Json)
@@ -186,7 +188,7 @@ pub fn tests_in(app: str, file: str, text: str) -> Vec<Test> {
 
 /// What the listener adds beside output.xml, in garden.json: a video and pictures for each test.
 @derive(std.Json)
-pub struct Extra { pub tests: Vec<ExtraTest> = [], pub seen: Option<Watched> = .None }
+pub struct Extra { pub tests: Vec<ExtraTest> = [], pub seen: Option<Watched> = .None, pub took: Option<Took> = .None }
 /// What Garden's listener saw of the folder that a run's tests are in: `commits` are those it was at, from the run's start to
 /// its end, and `changed` the files that weren't as they were committed. `blind`: git didn't answer.
 @derive(Eq, Show, std.Json)
