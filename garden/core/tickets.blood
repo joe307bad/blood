@@ -280,6 +280,7 @@ pub fn Board.rename_ticket(g: Board, id: str, name: str, now: str, code: str = "
         let was = out.tickets[i].id.clone()
         out.tickets[i].id = coded(if had == "" { code.clone() } else { had }, now)
         out.move_attachments(was, out.tickets[i].id.clone())
+        for x in mut out.told { if x.github == was { x.github = out.tickets[i].id.clone() } }
     }
     out.check()?
     out
@@ -289,6 +290,8 @@ pub fn Board.mark_merged(g: Board, id: str, at: str) -> Board fails { Invalid } 
     let out = g.clone()
     let i = out.ticket(id) ?? fail bad(id, "there is no such ticket")
     if at == "" || out.tickets[i].merged == "" { out.tickets[i].merged = at.clone() }
+    // A merge that GitHub told of and a person took back isn't marked again by itself.
+    for x in mut out.told { if x.github == out.tickets[i].id { x.back = if at == "" { x.merge.clone() } else { "" } } }
     out
 }
 /// The main branch's newest commit, if ticket `i` doesn't have it, or "". Whichever ticket of the application was
@@ -310,6 +313,8 @@ pub fn Board.remove_ticket(g: Board, id: str) -> Board fails { Invalid } {
     let i = g.ticket(id) ?? fail bad(id, "there is no such ticket")
     let _ = try out.tickets.remove(i)
     out.move_attachments(g.tickets[i].id, "")
+    out.told = []
+    for x in g.told { if x.github != g.tickets[i].id { out.told.push(x.clone()) } }
     out
 }
 

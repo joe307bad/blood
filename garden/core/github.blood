@@ -1,0 +1,167 @@
+/// What GitHub said of tickets' pull requests. Garden asks by itself, on one computer for all: see garden/team/asks.blood.
+/// These rows lie beside the recordings, each with a first key that no recording has, as an older Garden writes a ticket
+/// again without what it doesn't know.
+namespace garden.core
+
+/// What it last said of one ticket's pull request `pr`: its newest commit, and once it is merged when, as which commit and
+/// into which branch, and whether that is the main one (`home`). `back` is the merge that a person took back: it isn't
+/// marked again.
+@derive(Eq, Show, std.Json)
+pub struct Told { pub github: str, pub pr: str = "", pub head: str = "", pub merged: str = "", pub merge: str = "", pub into: str = "", pub home: bool = false, pub back: str = "" }
+pub fn Told.id(t: Told) -> str { "github-${t.github}" }
+
+/// When a repository was last asked about, and where its main branch was. `why` is what kept it from answering since, and
+/// `tag` GitHub's mark of that answer: with it, an answer that says nothing new costs nothing. `tried` is when a computer
+/// last began to ask, so that no other one does at the same time.
+@derive(Eq, Show, std.Json)
+pub struct Asked { pub asked: str, pub at: str = "", pub main: str = "", pub why: str = "", pub tag: str = "", pub tried: str = "", pub machine: str = "" }
+pub fn Asked.id(a: Asked) -> str { "asked-${a.asked}" }
+
+/// One pull request as GitHub lists it.
+@derive(Eq, Show)
+pub struct Pulled { pub pr: str, pub head: str, pub merged: str = "", pub merge: str = "", pub into: str = "", pub home: bool = false }
+
+/// How often GitHub is asked about one repository, in seconds. Without a token it answers 60 times an hour, and each look
+/// takes two.
+pub const ASK_EVERY: u64 = 240
+pub fn ask_every(repos: u64, token: bool) -> u64 { if token || repos < 3 { ASK_EVERY } else { ASK_EVERY * repos / 2 } }
+
+/// A pull request's repository, as in its address, or "". The same one may be written in large and small letters.
+fn repo_in(pr: str) -> str {
+    let start = "https://github.com/"
+    if !pr.starts_with(start) { return "" }
+    let rest = pr[start.len()..].clone()
+    rest[..rest.find("/pull/") ?? 0].lower()
+}
+/// Whether two addresses are of the same pull request.
+fn same_pull(a: str, b: str) -> bool { let r = repo_in(a); r != "" && r == repo_in(b) && number_in(a) == number_in(b) }
+fn number_in(pr: str) -> u64 { let i = (pr.find("/pull/") ?? return 0) + 6; let j = i; while j < pr.len() && pr.byte(j) >= 48 && pr.byte(j) <= 57 { j += 1 }; std.num.parse_u64(pr[i..j]) ?? 0 }
+
+pub fn Board.told_of(g: Board, id: str) -> Option<Told> { for x in g.told { if x.github == id { return .Some(x.clone()) } }; .None }
+
+/// Whether GitHub has to be asked about a ticket: it has a pull request, and isn't merged yet, or was marked by hand and
+/// GitHub never said when it was merged. What was merged is asked once.
+fn Board.open_question(g: Board, t: Ticket) -> bool {
+    if repo_in(t.pr) == "" || number_in(t.pr) == 0 { return false }
+    if g.told_of(t.id) is .Some(x) { if same_pull(x.pr, t.pr) { return x.merge == "" } }
+    true
+}
+/// The repositories to ask about now, and which pull requests of each. While no ticket is open there is none.
+pub fn Board.questions(g: Board) -> Vec<(str, Vec<str>)> {
+    let out: Vec<(str, Vec<str>)> = []
+    for t in g.tickets {
+        if !g.open_question(t) { continue }
+        let (repo, found) = (repo_in(t.pr), false)
+        for i in 0..out.len() { if out[i].0 == repo { out[i].1.push(t.pr.clone()); found = true } }
+        if !found { out.push((repo, [t.pr.clone()])) }
+    }
+    out
+}
+/// Of those, the ones that it is time for. Another computer that has just asked did it for all.
+pub fn Board.due(g: Board, every: u64, now: str) -> Vec<(str, Vec<str>)> {
+    let out: Vec<(str, Vec<str>)> = []
+    for q in g.questions() {
+        let wait = false
+        for a in g.asked { if a.asked == q.0 { let last = if a.tried > a.at { a.tried.clone() } else { a.at.clone() }; if last != "" && unix(now) < unix(last) + every { wait = true } } }
+        if !wait { out.push(q.clone()) }
+    }
+    out
+}
+
+/// Everything after GitHub answered about `repo`: a new commit has its gates worked out at it, what was merged into the main
+/// branch is marked with the time of that, and every open ticket knows where main is. `known` and `runs` are as in `own_tests`.
+pub fn Board.heard(g: Board, repo: str, seen: Vec<Pulled>, main: str, known: Vec<Test>, runs: Vec<Recording>, now: str) -> Board {
+    let out = g.clone()
+    for i in 0..g.tickets.len() {
+        let t = g.tickets[i]
+        if repo_in(t.pr) != repo { continue }
+        let was = Told { github: t.id.clone(), pr: t.pr.clone() }
+        if g.told_of(t.id) is .Some(x) { if same_pull(x.pr, t.pr) { was = x.clone() } }
+        for s in seen {
+            if !same_pull(s.pr, t.pr) { continue }
+            let x = Told { github: t.id.clone(), pr: t.pr.clone(), head: s.head.clone(), merged: s.merged.clone(), merge: s.merge.clone(), into: s.into.clone(), home: s.home, back: was.back.clone() }
+            out.tell(x)
+            if s.merge != "" && s.home && s.merge != was.back { out.tickets[i].merged = s.merged.clone() }
+            // A merged one is done: its tests may have passed on the main branch, and no run is asked for any more.
+            if s.merge == "" && t.merged == "" && s.head != "" && s.head != t.head { out.judge(i, s.head, known, runs, now) }
+        }
+        let u = out.tickets[i]
+        // One that was never beside main before is left to `check_gates`: only a comparison of commits tells.
+        if main != "" && u.merged == "" && t.main != "" && t.main != main && t.head == u.head { out.tickets[i].main = main.clone(); out.tickets[i].behind = true }
+    }
+    out
+}
+fn Board.tell(mut g: Board, x: Told) {
+    for i in 0..g.told.len() { if g.told[i].github == x.github { g.told[i] = x.clone(); return } }
+    g.told.push(x.clone())
+}
+/// Ticket `i` at the commit `head`.
+fn Board.judge(mut g: Board, i: u64, head: str, known: Vec<Test>, runs: Vec<Recording>, now: str) requires i < g.tickets.len() {
+    let n = g.app(g.tickets[i].app) ?? return
+    let a = g.apps[n].clone()
+    let t = g.tickets[i].clone()
+    t.head = head.clone()
+    t.standings = standings(a, t, own_tests(t, known, runs))
+    t.checked = now.clone()
+    // Whether main has more is known again once the commits were compared.
+    t.behind = false
+    t.main = ""
+    if !all_passed(t.standings) { t.green = "" } else if t.green == "" { t.green = now.clone() }
+    g.tickets[i] = t
+}
+
+/// What is there to say of GitHub on a ticket's page, or "": where it was merged to, and when GitHub was last asked.
+pub fn Board.github_text(g: Board, i: u64, now: str) -> str requires i < g.tickets.len() {
+    let (t, out): (Ticket, Vec<str>) = (g.tickets[i].clone(), [])
+    let repo = repo_in(t.pr)
+    if repo == "" { return "" }
+    if g.told_of(t.id) is .Some(x) { if same_pull(x.pr, t.pr) && x.merge != "" {
+        if !x.home { out.push("Its pull request was merged into ${x.into}, which isn't the main branch, so the ticket isn't merged.") }
+        if x.home && x.back == x.merge && t.merged == "" { out.push("GitHub says it is merged, and somebody took that back here.") }
+    } }
+    if !g.open_question(t) { return joined(out, " ") }
+    for a in g.asked { if a.asked == repo {
+        let last = if a.at == "" { "GitHub hasn't answered yet" } else { let n = since(a.at, now); if n < 60 { "GitHub was asked just now" } else { "GitHub was last asked ${span(n)} ago" } }
+        out.push(if a.why == "" { "$last." } else { "$last: ${a.why}." })
+    } }
+    joined(out, " ")
+}
+
+fn at(n: u64) -> str { "https://github.com/Shop/Till/pull/$n" }
+test "GitHub's answer marks merges with their time, judges new commits, and says where main is" {
+    let yes = Standing { gate: "criteria", name: "AC written", passed: true, why: "" }
+    let g = Board { apps: [App { id: "shop", name: "Shop" }] }
+    for (id, n) in [("new", 1), ("same", 2), ("done", 3), ("aside", 4), ("old", 5)] { g.tickets.push(Ticket { id: id.clone(), app: "shop", pr: at(n), head: "aaa", standings: [yes.clone()], green: "1", main: "m1" }) }
+    g.tickets[4].merged = "2027-01-01T20:00:00Z"
+    g.tickets.push(Ticket { id: "bare", app: "shop" })
+    assert g.questions() == [("shop/till", [at(1), at(2), at(3), at(4), at(5)])]
+    let seen = [Pulled { pr: at(1), head: "bbb" }, Pulled { pr: at(2), head: "aaa" }, Pulled { pr: at(3), head: "aaa", merged: "2027-01-01T09:00:00Z", merge: "ccc", into: "main", home: true }, Pulled { pr: at(4), head: "aaa", merged: "2027-01-01T09:00:00Z", merge: "ddd", into: "other" }, Pulled { pr: at(5), head: "zzz", merged: "2027-01-01T08:00:00Z", merge: "eee", into: "main", home: true }]
+    let h = g.heard("shop/till", seen, "m2", [], [], "2027-01-02T00:00:00Z")
+    // No results at the new commit: the green is gone. The same commit keeps it, and is behind.
+    assert h.tickets[0].head == "bbb" && h.tickets[0].green == "" && !all_passed(h.tickets[0].standings) && h.tickets[0].checked == "2027-01-02T00:00:00Z"
+    assert h.tickets[1].green == "1" && h.tickets[1].behind && h.tickets[1].main == "m2" && h.moved_text(1).contains("m2")
+    assert h.tickets[2].merged == "2027-01-01T09:00:00Z" && h.tickets[3].merged == "" && h.github_text(3, "").contains("merged into other, which isn't the main branch")
+    // One that was marked by hand gets its real time, once, and stays as it was otherwise.
+    assert h.tickets[4].merged == "2027-01-01T08:00:00Z" && h.tickets[4].head == "aaa"
+    assert h.questions() == [("shop/till", [at(1), at(2)])] && h.heard("shop/till", seen, "m2", [], [], "3") == h
+    // What a person took back isn't marked again; another merge is.
+    let back = h.clone()
+    back.tickets[2].merged = ""
+    back.told[2].back = "ccc"
+    assert back.heard("shop/till", seen, "m2", [], [], "3").tickets[2].merged == "" && back.github_text(2, "").contains("took that back")
+    // Without an answer nothing changes.
+    assert g.heard("shop/till", [], "", [], [], "3") == g && g.heard("other/one", seen, "m2", [], [], "3") == g
+}
+
+test "one computer asks for all, every few minutes, and not at all while nothing is open" {
+    let g = Board { tickets: [Ticket { id: "a", pr: "https://github.com/shop/till/pull/1" }] }
+    assert g.due(ASK_EVERY, "2027-01-02T10:00:00Z").len() == 1
+    g.asked = [Asked { asked: "shop/till", at: "2027-01-02T09:59:00Z" }]
+    assert g.due(ASK_EVERY, "2027-01-02T10:00:00Z").is_empty() && g.due(ASK_EVERY, "2027-01-02T10:03:30Z").len() == 1 && g.github_text(0, "2027-01-02T10:03:30Z") == "GitHub was last asked 4 minutes ago."
+    g.asked[0].tried = "2027-01-02T10:03:00Z"
+    g.asked[0].why = "it can't be reached"
+    assert g.due(ASK_EVERY, "2027-01-02T10:03:30Z").is_empty() && g.github_text(0, "2027-01-02T10:03:30Z").contains("4 minutes ago: it can't be reached")
+    g.told = [Told { github: "a", pr: "https://github.com/shop/till/pull/1", merged: "x", merge: "y", into: "main", home: true }]
+    assert g.questions().is_empty() && ask_every(2, false) == ASK_EVERY && ask_every(6, false) == ASK_EVERY * 3 && ask_every(6, true) == ASK_EVERY && ASK_EVERY < 300
+    assert !same_pull("https://github.com/a/b/pull/1", "https://github.com/a/b/pull/12") && same_pull("https://github.com/A/b/pull/1", "https://github.com/a/B/pull/1/files")
+}

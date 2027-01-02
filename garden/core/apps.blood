@@ -75,7 +75,7 @@ pub fn Path.text(p: Path) -> str { if p.scenario == "" { p.app.clone() } else if
 
 /// Everything a team keeps: its applications and its tickets, with what is attached to them.
 @derive(Eq, Show, std.Json)
-pub struct Board { pub apps: Vec<App> = [], pub tickets: Vec<Ticket> = [], pub attachments: Vec<Attachment> = [] }
+pub struct Board { pub apps: Vec<App> = [], pub tickets: Vec<Ticket> = [], pub attachments: Vec<Attachment> = [], pub told: Vec<Told> = [], pub asked: Vec<Asked> = [] }
 
 fn known(id: str, was: Vec<str>, asked: str) -> bool { id == asked || among(was, asked) }
 

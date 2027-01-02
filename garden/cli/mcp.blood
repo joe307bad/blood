@@ -92,7 +92,10 @@ fn book_path(argv: Vec<str>) -> str needs { std.sys.Env } {
 fn open(argv: Vec<str>) -> garden.records.Book needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
     let path = book_path(argv)
     std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".") ?? ()
-    garden.records.Book.open(path) catch { e => fail garden.core.Invalid { at: path, why: e.why.clone() } }
+    let b = garden.records.Book.open(path) catch { e => fail garden.core.Invalid { at: path, why: e.why.clone() } }
+    b.by = "an agent"
+    b.machine = machine_name()
+    b
 }
 fn sorry(e: garden.records.Error) -> garden.core.Invalid { garden.core.Invalid { at: "garden", why: e.why.clone() } }
 

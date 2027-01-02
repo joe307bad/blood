@@ -1,0 +1,293 @@
+/// What happened to each ticket and when, for studying what makes work faster or slower. It is only ever added to: each thing
+/// that happened is a row of its own beside the recordings, and its first key is one that no recording has, so a Garden from
+/// before there was a history passes over it, and so does its server, which keeps it like any other row.
+namespace garden.core
+
+/// Every kind of event, and what it means.
+pub const EVENTS: [(str, str); 17] = [
+    ("ticket-created", "The ticket was added."), ("ticket-renamed", "The ticket got another id: `was` is the one before. All later events have the new one.")
+    ("ticket-removed", "The ticket was taken out. It counts as come in, and as neither merged nor open.")
+    ("work-began", "An agent said that it works on the step `gate` of the ticket."), ("work-ended", "It no longer does: it went on to another step, stopped, or is gone.")
+    ("gate-passed", "The gate `gate` passed at `commit`, and hadn't before, or had failed since."), ("gate-failed", "The gate `gate` had passed, and at `commit` it doesn't.")
+    ("ticket-green", "Every gate passes at `commit`, and that wasn't so before."), ("ticket-not-green", "Every gate had passed, and at `commit` one doesn't.")
+    ("run-waited", "An agent asked for its turn to run tests, on `machine`. A run may be for no ticket: then `ticket` is empty."), ("run-began", "Its turn began."), ("run-ended", "Its turn ended, or its agent was gone.")
+    ("pull-request", "The ticket got the pull request `pr`."), ("new-commit", "Garden saw `commit` as the newest of the ticket's pull request or branch.")
+    ("merged", "The ticket was merged, as `commit`. Without one somebody said so by hand, and `at` is when they did."), ("not-merged", "Somebody took back that it is merged.")
+    ("merged-elsewhere", "Its pull request was merged into the branch `was`, which isn't the main one.")
+]
+
+/// One of them. `at` is when it happened and `noted` when Garden wrote it down: GitHub tells of a merge later. `by` is who or
+/// what did it: an agent's name, `an agent`, `a person` or `GitHub`. `nth` tells the same event of one ticket apart.
+@derive(Eq, Show, std.Json)
+pub struct Event {
+    pub event: str, pub at: str, pub ticket: str = "", pub app: str = "", pub gate: str = "", pub commit: str = "", pub pr: str = ""
+    pub by: str = "", pub machine: str = "", pub turn: str = "", pub was: str = "", pub noted: str = "", pub nth: u64 = 0
+}
+/// What each of its fields means, for whoever reads the history elsewhere.
+pub const FIELDS: [(str, str); 13] = [
+    ("event", "what happened"), ("at", "when, in UTC"), ("ticket", "the ticket's id then"), ("app", "its application's id then"), ("gate", "the gate's id"), ("commit", "the commit it is about"), ("pr", "the pull request's address")
+    ("by", "who or what did it: an agent's name, `an agent`, `a person` or `GitHub`"), ("machine", "the computer it happened on"), ("turn", "the turn of a run: its three events have the same"), ("was", "the ticket's id before, or the branch it was merged into")
+    ("noted", "when Garden wrote it down; empty for what is only known from the ticket itself, from before there was a history"), ("nth", "which one of its kind for this ticket and gate, from 1")
+]
+
+/// A row's id. Two machines that find the same out give it the same id, so it is there once. What can happen again is counted.
+pub fn Event.id(e: Event) -> str {
+    let more = match e.event {
+        "ticket-created" | "ticket-removed" => ""
+        "ticket-renamed" => e.was.clone()
+        "work-began" | "work-ended" => short_sum("${e.machine}\n${e.by}\n${e.gate}\n${e.turn}")
+        "run-waited" | "run-began" | "run-ended" => e.turn.clone()
+        "pull-request" => short_sum(e.pr)
+        "new-commit" => e.commit.clone()
+        "merged" => if e.commit != "" { e.commit.clone() } else { "${e.nth}" }
+        "merged-elsewhere" => e.commit.clone()
+        _ => "${e.gate}-${e.nth}"
+    }
+    "event-${if e.ticket == "" { "none" } else { e.ticket.clone() }}-${e.event}-$more"
+}
+/// Whether the same can happen to a ticket again and again, with nothing else to tell one time from another.
+pub fn Event.is_counted(e: Event) -> bool { among(["gate-passed", "gate-failed", "ticket-green", "ticket-not-green", "not-merged"], e.event) || e.event == "merged" && e.commit == "" }
+/// What the ids of all events of one kind and gate begin with, when they are counted.
+pub fn Event.counted(e: Event) -> str { "event-${e.ticket}-${e.event}-${if e.gate == "" { "" } else { "${e.gate}-" }}" }
+fn short_sum(text: str) -> str { std.enc.hex_32(one_sum(text))[..16].clone() }
+
+fn standing_of(all: Vec<Standing>, gate: str) -> bool { for s in all { if s.gate == gate { return s.passed } }; false }
+
+/// What happened between two looks at everything, as far as it is about tickets. Nothing is counted yet.
+pub fn happened(before: Board, after: Board, now: str) -> Vec<Event> {
+    let out: Vec<Event> = []
+    let (gone, new): (Vec<u64>, Vec<u64>) = ([], [])
+    let (old, there): (Map<str, u64>, Set<str>) = (Map.new(), Set.new())
+    for i in 0..before.tickets.len() { old.insert(before.tickets[i].id.clone(), i) }
+    for t in after.tickets { there.insert(t.id.clone()) }
+    for i in 0..before.tickets.len() { if !there.contains(before.tickets[i].id) { gone.push(i) } }
+    for i in 0..after.tickets.len() { if !old.contains(after.tickets[i].id) { new.push(i) } }
+    // One ticket gone and another one there, that came into being at the same moment: it has another id.
+    let renamed = gone.len() == 1 && new.len() == 1 && before.tickets[gone[0]].created == after.tickets[new[0]].created && before.tickets[gone[0]].plan == after.tickets[new[0]].plan
+    if renamed { let t = after.tickets[new[0]]; out.push(Event { event: "ticket-renamed", at: now.clone(), ticket: t.id.clone(), app: t.app.clone(), was: before.tickets[gone[0]].id.clone() }) } else {
+        for i in gone { let t = before.tickets[i]; out.push(Event { event: "ticket-removed", at: now.clone(), ticket: t.id.clone(), app: t.app.clone() }) }
+        for i in new { let t = after.tickets[i]; out.push(Event { event: "ticket-created", at: if t.created == "" { now.clone() } else { t.created.clone() }, ticket: t.id.clone(), app: t.app.clone() }) }
+    }
+    for t in after.tickets {
+        let at = old.get(t.id) ?? if renamed { gone[0] } else { before.tickets.len() }
+        // Most are as they were.
+        if at < before.tickets.len() && before.tickets[at] == t { continue }
+        let was = if at < before.tickets.len() { before.tickets[at].clone() } else { Ticket { id: t.id.clone() } }
+        let one = Event { event: "", at: now.clone(), ticket: t.id.clone(), app: t.app.clone(), pr: t.pr.clone(), commit: t.head.clone() }
+        if t.pr != "" && t.pr != was.pr { out.push(one.of("pull-request")) }
+        if t.head != "" && t.head != was.head { out.push(one.of("new-commit")) }
+        for s in t.standings {
+            let had = standing_of(was.standings, s.gate)
+            if s.passed == had { continue }
+            let e = one.of(if s.passed { "gate-passed" } else { "gate-failed" })
+            e.gate = s.gate.clone()
+            out.push(e)
+        }
+        let (green, was_green) = (all_passed(t.standings), all_passed(was.standings))
+        if green != was_green { out.push(one.of(if green { "ticket-green" } else { "ticket-not-green" })) }
+        if t.merged != was.merged {
+            let e = one.of(if t.merged == "" { "not-merged" } else { "merged" })
+            if t.merged != "" { e.at = t.merged.clone() }
+            e.commit = ""
+            // What GitHub said of it, if it was GitHub that said it.
+            if t.merged != "" { for x in after.told { if x.github == t.id && x.merged == t.merged { e.commit = x.merge.clone(); e.by = "GitHub" } } }
+            out.push(e)
+        }
+    }
+    for x in after.told {
+        let known = false
+        for y in before.told { if y.github == x.github && y.merge == x.merge { known = true } }
+        if known || x.merge == "" || x.home { continue }
+        let app: str = ""
+        for t in after.tickets { if t.id == x.github { app = t.app.clone() } }
+        out.push(Event { event: "merged-elsewhere", at: x.merged.clone(), ticket: x.github.clone(), app, pr: x.pr.clone(), commit: x.merge.clone(), was: x.into.clone(), by: "GitHub" })
+    }
+    out
+}
+fn Event.of(e: Event, event: str) -> Event { let x = e.clone(); x.event = event.clone(); x }
+
+/// What happened to a machine's turns when one is written as `now`, or ends.
+pub fn turned(was: Option<Turn>, now: Option<Turn>, at: str) -> Vec<Event> {
+    let out: Vec<Event> = []
+    let t = if now is .Some(t) { t.clone() } else if was is .Some(t) { t.clone() } else { return out }
+    let e = Event { event: "", at: at.clone(), ticket: t.ticket.clone(), app: t.app.clone(), commit: t.commit.clone(), by: t.agent.clone(), machine: t.machine.clone(), turn: t.id.clone() }
+    if was is .None { let x = e.of("run-waited"); x.at = t.asked.clone(); out.push(x) }
+    let began = if was is .Some(x) { x.started != "" } else { false }
+    if t.started != "" && !began { let x = e.of("run-began"); x.at = t.started.clone(); out.push(x) }
+    if now is .None { out.push(e.of("run-ended")) }
+    out
+}
+
+/// What a machine's agents began and stopped working on.
+pub fn worked(g: Board, machine: str, was: Vec<Working>, now: Vec<Working>, at: str) -> Vec<Event> {
+    let out: Vec<Event> = []
+    for (all, others, event) in [(was.clone(), now.clone(), "work-ended"), (now.clone(), was.clone(), "work-began")] {
+        for w in all {
+            if others.any(|x: Working| -> bool { x.ticket == w.ticket && x.gate == w.gate && x.agent == w.agent && x.pid == w.pid && x.since == w.since }) { continue }
+            let app: str = ""
+            for t in g.tickets { if t.id == w.ticket { app = t.app.clone() } }
+            out.push(Event { event: event.clone(), at: if event == "work-began" && w.since != "" { w.since.clone() } else { at.clone() }, ticket: w.ticket.clone(), app, gate: w.gate.clone(), by: w.agent.clone(), machine: machine.clone(), turn: "${w.pid}-${w.since}" })
+        }
+    }
+    out
+}
+
+/// The whole history, the first event first: what was kept, and of older tickets what they say themselves, which is when each
+/// was added and when it was merged. What nobody knows isn't in it.
+pub fn Board.history(g: Board, kept: Vec<Event>) -> Vec<Event> {
+    let out = kept.clone()
+    let (created, merged): (Set<str>, Set<str>) = (Set.new(), Set.new())
+    for e in kept { if e.event == "ticket-created" { created.insert(e.ticket.clone()) } else if e.event == "merged" { merged.insert(e.ticket.clone()) } else if e.event == "ticket-renamed" { if created.contains(e.was) { created.insert(e.ticket.clone()) } } }
+    for t in g.tickets {
+        if t.created != "" && !created.contains(t.id) { out.push(Event { event: "ticket-created", at: t.created.clone(), ticket: t.id.clone(), app: t.app.clone() }) }
+        if t.merged != "" && !merged.contains(t.id) { out.push(Event { event: "merged", at: t.merged.clone(), ticket: t.id.clone(), app: t.app.clone() }) }
+    }
+    out.sort_by(|a: Event, b: Event| -> Ordering { if a.at != b.at { a.at.cmp(b.at) } else { a.id().cmp(b.id()) } })
+    out
+}
+/// Since when it is kept: the first thing that Garden wrote down itself, or "".
+pub fn kept_since(all: Vec<Event>) -> str { let out: str = ""; for e in all { if e.noted != "" && (out == "" || e.noted < out) { out = e.noted.clone() } }; out }
+
+/// How one ticket went, worked out from the history alone. What didn't happen is "".
+@derive(Eq, Show, std.Json)
+pub struct Course { pub ticket: str, pub created: str = "", pub begun: str = "", pub green: str = "", pub merged: str = "", pub removed: str = "", pub turned_back: u64 = 0 }
+pub fn courses(all: Vec<Event>) -> Vec<Course> {
+    let out: Vec<Course> = []
+    let at: Map<str, u64> = Map.new()
+    for e in all {
+        if e.ticket == "" { continue }
+        let i = at.get(e.ticket) ?? if e.event == "ticket-renamed" && at.contains(e.was) { at.get(e.was) ?? 0 } else { out.push(Course { ticket: e.ticket.clone() }); out.len() - 1 }
+        at.insert(e.ticket.clone(), i)
+        out[i].ticket = e.ticket.clone()
+        match e.event {
+            "ticket-created" => out[i].created = e.at.clone()
+            "work-began" => if out[i].begun == "" { out[i].begun = e.at.clone() }
+            "ticket-green" => if out[i].green == "" { out[i].green = e.at.clone() }
+            "ticket-not-green" => out[i].turned_back += 1
+            // GitHub's time counts, and not when somebody said so by hand.
+            "merged" => if out[i].merged == "" || e.commit != "" { out[i].merged = e.at.clone() }
+            "not-merged" => out[i].merged = ""
+            "ticket-removed" => out[i].removed = e.at.clone()
+            _ => ()
+        }
+    }
+    out
+}
+
+/// A part of the history: what was asked for, and where to go on, or "" at its end. `from` is the id that came last before.
+@derive(Eq, Show, std.Json)
+pub struct Asking { pub since: str = "", pub until: str = "", pub app: str = "", pub ticket: str = "", pub event: str = "", pub from: str = "", pub most: u64 = 200 }
+pub fn Board.part(g: Board, all: Vec<Event>, x: Asking) -> (Vec<Event>, str) {
+    let out: Vec<Event> = []
+    let (going, last): (bool, str) = (x.from == "", "")
+    let app = if x.app == "" { "" } else if g.app(x.app) is .Some(i) { g.apps[i].id.clone() } else { x.app.clone() }
+    for e in all {
+        if !going { if e.id() == x.from { going = true }; continue }
+        if x.since != "" && e.at < x.since || x.until != "" && e.at >= x.until || x.event != "" && e.event != x.event || x.ticket != "" && e.ticket != x.ticket { continue }
+        // An application goes by its ids from before, too.
+        if app != "" && e.app != app { if g.app(e.app) is .Some(i) { if g.apps[i].id != app { continue } } else { continue } }
+        if out.len() >= x.most { return (out, last) }
+        last = e.id()
+        out.push(e.clone())
+    }
+    (out, "")
+}
+
+/// As a table for other programs, with the names of its fields above.
+pub fn csv(all: Vec<Event>) -> str {
+    let names: Vec<str> = []
+    for (name, _) in FIELDS { names.push(name.clone()) }
+    let out = "${joined(names, ",")}\r\n"
+    for e in all {
+        let row: Vec<str> = []
+        for x in [e.event.clone(), e.at.clone(), e.ticket.clone(), e.app.clone(), e.gate.clone(), e.commit.clone(), e.pr.clone(), e.by.clone(), e.machine.clone(), e.turn.clone(), e.was.clone(), e.noted.clone(), "${e.nth}"] { row.push(cell(x)) }
+        out.push("${joined(row, ",")}\r\n")
+    }
+    out
+}
+/// A table's program must take no text for a formula.
+fn cell(text: str) -> str {
+    let t = if text.starts_with("=") || text.starts_with("+") || text.starts_with("-") || text.starts_with("@") { "'$text" } else { text.clone() }
+    if t.contains(",") || t.contains("\"") || t.contains("\n") || t.contains("\r") { "\"${t.replace("\"", "\"\"")}\"" } else { t }
+}
+
+test "what happened to a ticket is told from how it was and how it is" {
+    let (g, now) = (Board { apps: [App { id: "shop", name: "Shop" }] }, "2027-01-02T10:00:00Z")
+    let one = g.clone()
+    one.tickets = [Ticket { id: "abcd2-pay", app: "shop", created: "2027-01-02T09:00:00Z", pr: "https://github.com/a/b/pull/1", head: "aaa", standings: [Standing { gate: "criteria", name: "", passed: true, why: "" }, Standing { gate: "passed", name: "", passed: false, why: "" }] }]
+    let first = happened(g, one, now)
+    assert kinds(first) == "ticket-created pull-request new-commit gate-passed" && first[0].at == "2027-01-02T09:00:00Z" && first[3].gate == "criteria" && first[3].commit == "aaa"
+    assert happened(one, one, now).is_empty()
+    let two = one.clone()
+    two.tickets[0].standings[1].passed = true
+    assert kinds(happened(one, two, now)) == "gate-passed ticket-green"
+    // A new commit takes the green away.
+    let three = two.clone()
+    three.tickets[0].head = "bbb"
+    three.tickets[0].standings[1].passed = false
+    assert kinds(happened(two, three, now)) == "new-commit gate-failed ticket-not-green"
+    // GitHub says when it was merged and as what; a person only that it is.
+    let four = three.clone()
+    four.tickets[0].merged = "2027-01-02T09:30:00Z"
+    let by_hand = happened(three, four, now)
+    assert kinds(by_hand) == "merged" && by_hand[0].commit == "" && by_hand[0].by == ""
+    four.told = [Told { github: "abcd2-pay", merged: "2027-01-02T09:30:00Z", merge: "ccc", into: "main", home: true }]
+    let said = happened(three, four, now)
+    assert kinds(said) == "merged" && said[0].commit == "ccc" && said[0].by == "GitHub" && said[0].at == "2027-01-02T09:30:00Z"
+    assert kinds(happened(four, three, now)) == "not-merged"
+    // Merged into another branch, it isn't merged.
+    let else_ = three.clone()
+    else_.told = [Told { github: "abcd2-pay", merged: "2027-01-02T09:30:00Z", merge: "ccc", into: "other" }]
+    let e = happened(three, else_, now)
+    assert kinds(e) == "merged-elsewhere" && e[0].was == "other" && e[0].app == "shop" && happened(else_, else_, now).is_empty()
+    // Another id is no other ticket.
+    let five = four.clone()
+    five.tickets[0].id = "abcd2-card"
+    five.told[0].github = "abcd2-card"
+    assert kinds(happened(four, five, now)) == "ticket-renamed"
+    assert kinds(happened(five, g, now)) == "ticket-removed"
+}
+fn kinds(all: Vec<Event>) -> str { let out: Vec<str> = []; for e in all { out.push(e.event.clone()) }; joined(out, " ") }
+
+test "the history alone says how long each ticket took, and how often it turned back" {
+    let all: Vec<Event> = []
+    for (event, at) in [("ticket-created", "01"), ("work-began", "02"), ("work-ended", "03"), ("ticket-green", "04"), ("ticket-not-green", "05"), ("work-began", "06"), ("ticket-green", "07"), ("merged", "09")] { all.push(Event { event: event.clone(), at: "2027-01-02T$at:00:00Z", ticket: "a-1" }) }
+    // By hand it was marked at nine, and GitHub says eight.
+    all.push(Event { event: "merged", at: "2027-01-02T08:00:00Z", ticket: "a-1", commit: "ccc" })
+    all.push(Event { event: "ticket-created", at: "2027-01-02T03:00:00Z", ticket: "b-1" })
+    all.push(Event { event: "ticket-renamed", at: "2027-01-02T04:00:00Z", ticket: "b-2", was: "b-1" })
+    all.push(Event { event: "ticket-removed", at: "2027-01-02T05:00:00Z", ticket: "b-2" })
+    for sorted in [Board {}.history(all.clone()), all.clone()] {
+        let c = courses(sorted)
+        assert c.len() == 2 && c[0] == Course { ticket: "a-1", created: "2027-01-02T01:00:00Z", begun: "2027-01-02T02:00:00Z", green: "2027-01-02T04:00:00Z", merged: "2027-01-02T08:00:00Z", turned_back: 1 }
+        assert c[1] == Course { ticket: "b-2", created: "2027-01-02T03:00:00Z", removed: "2027-01-02T05:00:00Z" }
+    }
+}
+
+test "old tickets say what they know themselves, and the history comes in parts" {
+    let g = Board { apps: [App { id: "shop", name: "Shop", was: ["store"] }, App { id: "till", name: "Till" }], tickets: [Ticket { id: "old-1", app: "shop", created: "2026-12-01T00:00:00Z", merged: "2026-12-05T00:00:00Z" }, Ticket { id: "new-1", app: "till", created: "2027-01-02T00:00:00Z" }, Ticket { id: "never", app: "shop" }] }
+    let all = g.history([Event { event: "ticket-created", at: "2027-01-02T00:00:00Z", ticket: "new-1", app: "till", noted: "2027-01-02T00:00:01Z" }, Event { event: "ticket-green", at: "2026-12-04T00:00:00Z", ticket: "old-1", app: "store", nth: 1, noted: "2027-01-02T00:00:02Z" }])
+    assert kinds(all) == "ticket-created ticket-green merged ticket-created" && all[0].noted == "" && kept_since(all) == "2027-01-02T00:00:01Z"
+    let (one, next) = g.part(all, Asking { app: "store", most: 2 })
+    assert kinds(one) == "ticket-created ticket-green" && next == one[1].id()
+    let (two, done) = g.part(all, Asking { app: "shop", most: 2, from: next })
+    assert kinds(two) == "merged" && done == ""
+    assert kinds(g.part(all, Asking { since: "2026-12-04T00:00:00Z", until: "2026-12-05T00:00:00Z" }).0) == "ticket-green" && g.part(all, Asking { event: "merged", app: "till" }).0.is_empty()
+    let text = csv([Event { event: "merged", at: "1", ticket: "a", by: "=1+1, \"x\"" }])
+    assert text.starts_with("event,at,ticket,app,") && text.contains(",\"'=1+1, \"\"x\"\"\",")
+}
+
+test "a turn waits, begins and ends, and work goes from step to step" {
+    let t = Turn { id: "t1", machine: "mac", app: "shop", ticket: "a-1", agent: "Claude", asked: "1" }
+    let s = t.clone()
+    s.started = "2"
+    assert kinds(turned(.None, .Some(t.clone()), "3")) == "run-waited" && kinds(turned(.Some(t.clone()), .Some(s.clone()), "3")) == "run-began" && turned(.Some(s.clone()), .Some(s.clone()), "3").is_empty() && kinds(turned(.None, .Some(s.clone()), "3")) == "run-waited run-began"
+    let end = turned(.Some(s.clone()), .None, "3")
+    assert kinds(end) == "run-ended" && end[0].at == "3" && end[0].by == "Claude" && end[0].turn == "t1"
+    let (a, b) = (Working { ticket: "a-1", gate: "scenario", agent: "Claude", pid: 5, since: "1", at: "1" }, Working { ticket: "a-1", gate: "passed", agent: "Claude", pid: 5, since: "2", at: "2" })
+    let later = a.clone()
+    later.at = "9"
+    assert worked(Board {}, "mac", [a.clone()], [later.clone()], "9").is_empty()
+    let on = worked(Board {}, "mac", [a.clone()], [b.clone()], "2")
+    assert kinds(on) == "work-ended work-began" && on[0].gate == "scenario" && on[1].gate == "passed" && on[0].id() != on[1].id()
+}

@@ -5,8 +5,8 @@ namespace garden.records
 @derive(Eq, Show)
 pub struct Error { pub why: str }
 
-/// `at` is where its file is.
-pub linear struct Book { pub db: bsqlite.Database, at: str }
+/// `at` is where its file is. `by` and `machine` are who changes something through it and where, for the history.
+pub linear struct Book { pub db: bsqlite.Database, at: str, pub by: str = "a person", pub machine: str = "" }
 
 /// What a team shares. Each row holds one thing as JSON, and the time it last changed. The hub's
 /// Postgres has the same tables, with a `team` column besides.
@@ -123,7 +123,7 @@ fn open_once(path: str) -> Book needs { std.sys.Fs } fails { Error } {
     sync.local.setup(mut db) catch { e => { bsqlite.Database.close(move db); fail from_sync(e) } }
     Book { db, at: path.clone() }
 }
-pub fn Book.close(move b: Book) needs { std.sys.Fs } { let Book { db, at: _ } = b; bsqlite.Database.close(move db) }
+pub fn Book.close(move b: Book) needs { std.sys.Fs } { let Book { db, at: _, by: _, machine: _ } = b; bsqlite.Database.close(move db) }
 
 fn now() -> str needs { std.sys.Clock } { std.time.format_rfc3339(std.sys.Clock.wall()) }
 
@@ -148,7 +148,9 @@ fn Book.text_of(mut b: Book, sql: str, row: Vec<bsqlite.OwnedVal>) -> str needs 
 fn Book.texts(mut b: Book, table: str, order: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let_pass(b.at)
     let from = std.sys.Clock.now()
-    let rows = loop { break b.db.query("SELECT ${COLUMN[index(table)]} FROM $table ORDER BY $order") catch { e => { wait(from, from_db(e))?; continue } } }
+    // The history lies beside the recordings and grows for ever. Only who asks for it reads it: see `events`.
+    let which = if table == "recordings" { " WHERE id < 'event-' OR id >= 'event.'" } else { "" }
+    let rows = loop { break b.db.query("SELECT ${COLUMN[index(table)]} FROM $table$which ORDER BY $order") catch { e => { wait(from, from_db(e))?; continue } } }
     let out: Vec<str> = []
     for i in 0..rows.len() { if rows.cell(i, 0) is .Some(.Text(t)) { out.push(std.text.from_utf8_lossy(t)) } }
     out
@@ -173,7 +175,31 @@ pub fn Book.board(mut b: Book) -> garden.core.Board needs { std.sys.Fs, std.sys.
     let (marks, needs): (Vec<garden.core.Marked>, Vec<garden.core.Required>) = ([], [])
     for t in b.begun("benchmark-")? { try { marks.push(std.json.decode<garden.core.Marked>(t)?) } catch { std.json.Bad { .. } => {} } }
     for t in b.begun("required-")? { try { needs.push(std.json.decode<garden.core.Required>(t)?) } catch { std.json.Bad { .. } => {} } }
+    for t in b.begun("github-")? { try { g.told.push(std.json.decode<garden.core.Told>(t)?) } catch { std.json.Bad { .. } => {} } }
+    for t in b.begun("asked-")? { try { g.asked.push(std.json.decode<garden.core.Asked>(t)?) } catch { std.json.Bad { .. } => {} } }
     g.measured_by(marks, needs)
+}
+
+/// Every event that was kept, in the order they were written down: see garden/core/history.blood.
+pub fn Book.events(mut b: Book) -> Vec<garden.core.Event> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: Vec<garden.core.Event> = []
+    for t in b.begun("event-")? { try { out.push(std.json.decode<garden.core.Event>(t)?) } catch { std.json.Bad { .. } => {} } }
+    out
+}
+/// Adds to the history. What is there already stays as it is: two computers may find out the same.
+fn Book.note(mut b: Book, all: Vec<garden.core.Event>) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    for x in all {
+        let e = x.clone()
+        e.noted = now()
+        if e.by == "" { e.by = b.by.clone() }
+        if e.machine == "" { e.machine = b.machine.clone() }
+        if e.is_counted() {
+            let start = e.counted()
+            let n = b.text_of("SELECT CAST(COUNT(*) AS TEXT) FROM recordings WHERE id >= ? AND id < ?", [bsqlite.OwnedVal.text(start), bsqlite.OwnedVal.text("${start[..start.len() - 1]}.")])?
+            e.nth = (std.num.parse_u64(n) ?? 0) + 1
+        }
+        if b.text_of("SELECT id FROM recordings WHERE id = ?", [bsqlite.OwnedVal.text(e.id())])? == "" { b.put("recordings", e.id(), std.json.encode(e))? }
+    }
 }
 
 /// The rows beside the recordings whose id begins with `start`, which ends with a hyphen: see garden/core/benchmarks.blood.
@@ -278,6 +304,10 @@ pub fn Book.keep(mut b: Book, before: garden.core.Board, after: garden.core.Boar
     }
     b.keep_marks(before, after)?
     b.rename_releases(after)?
+    for x in after.told { if !before.told.any(|y: garden.core.Told| -> bool { y == x }) { b.put("recordings", x.id(), std.json.encode(x))? } }
+    for x in after.asked { if !before.asked.any(|y: garden.core.Asked| -> bool { y == x }) { b.put("recordings", x.id(), std.json.encode(x))? } }
+    for x in before.told { let still = false; for y in after.told { if y.github == x.github { still = true } }; if !still { b.gone("recordings", x.id())? } }
+    b.note(garden.core.happened(before, after, now()))?
     for a in before.attachments { let still = false; for x in after.attachments { if x.id() == a.id() { still = true } }; if !still { b.gone("tickets", a.id())? } }
     for a in before.apps { let still = false; for x in after.apps { if x.id == a.id { still = true } }; if !still { b.gone("apps", a.id)? } }
     for t in before.tickets { let still = false; for x in after.tickets { if x.id == t.id { still = true } }; if !still { b.gone("tickets", t.id)? } }
@@ -380,8 +410,20 @@ pub fn Book.turns(mut b: Book) -> Vec<garden.core.Turn> needs { std.sys.Fs, std.
     for t in b.texts("turns", "at, id")? { try { out.push(std.json.decode<garden.core.Turn>(t)?) } catch { std.json.Bad { .. } => {} } }
     out
 }
-pub fn Book.put_turn(mut b: Book, t: garden.core.Turn) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.put("turns", t.id, std.json.encode(t))? }
-pub fn Book.end_turn(mut b: Book, id: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.gone("turns", id)? }
+fn Book.turn(mut b: Book, id: str) -> Option<garden.core.Turn> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let t = b.text_of("SELECT turn FROM turns WHERE id = ?", [bsqlite.OwnedVal.text(id)])?
+    try { .Some(std.json.decode<garden.core.Turn>(t)?) } catch { std.json.Bad { .. } => .None }
+}
+pub fn Book.put_turn(mut b: Book, t: garden.core.Turn) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let was = b.turn(t.id)?
+    b.put("turns", t.id, std.json.encode(t))?
+    b.note(garden.core.turned(was, .Some(t.clone()), now()))?
+}
+pub fn Book.end_turn(mut b: Book, id: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let was = b.turn(id)?
+    b.gone("turns", id)?
+    b.note(garden.core.turned(was, .None, now()))?
+}
 
 /// Notes that a machine is about, and what it is. What it was found to have stays, and so does what
 /// its agents work on.
@@ -393,9 +435,13 @@ pub fn Book.seen(mut b: Book, m: garden.core.Machine) needs { std.sys.Fs, std.sy
 /// The same, and what its agents work on now.
 pub fn Book.working(mut b: Book, m: garden.core.Machine, all: Vec<garden.core.Working>) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let now = m.clone()
-    for x in b.machines()? { if x.name == m.name { now.ready = x.ready.clone() } }
+    let was: Vec<garden.core.Working> = []
+    for x in b.machines()? { if x.name == m.name { now.ready = x.ready.clone(); was = x.working.clone() } }
     now.working = all.clone()
     b.put_machine(now)?
+    // Mostly they only say that they still do.
+    let what = garden.core.worked(garden.core.Board {}, m.name, was, all, garden.records.now())
+    if what.len() > 0 { b.note(garden.core.worked(b.board()?, m.name, was, all, garden.records.now()))? }
 }
 /// The same, once what an application needs was looked at there.
 pub fn Book.diagnosed(mut b: Book, m: garden.core.Machine, app: str, ready: Vec<garden.core.Readiness>) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
@@ -540,5 +586,62 @@ test "a save writes only what it changed, though another version of Garden wrote
         let read = b.board()?
         assert read.tickets.len() == 3 && read.apps == now.apps
         for t in now.tickets { assert read.tickets[read.ticket(t.id) ?? fail Error { why: "no ${t.id}" }] == t }
+    }
+}
+
+test "the history is only added to, comes once from two computers, and nothing else reads it" {
+    provide { std.sys.Host } {
+        let path = "/tmp/garden-history-${std.sys.Clock.wall().ns}.db"
+        defer { for f in [path.clone(), "$path-journal", "$path-wal", "$path.turn"] { std.sys.Fs.remove(f) ?? () } }
+        let b = Book.open(path)?
+        defer b.close()
+        b.by = "Claude"
+        b.machine = "till"
+        let yes = garden.core.Standing { gate: "criteria", name: "", passed: true, why: "" }
+        let g = garden.core.Board { apps: [garden.core.App { id: "shop", name: "Shop" }] }
+        let one = g.clone()
+        one.tickets = [garden.core.Ticket { id: "a-1", name: "Pay", app: "shop", created: "2027-01-02T09:00:00Z", standings: [yes.clone()], head: "aaa" }]
+        b.keep(g, one)?
+        let no = one.clone()
+        no.tickets[0].standings[0].passed = false
+        for _ in 0..2 { b.keep(one, no)?; b.keep(no, one)? }
+        let all = b.events()?
+        let passed: Vec<u64> = []
+        for e in all { assert e.by == "Claude" && e.machine == "till" && e.noted != ""; if e.event == "gate-passed" { passed.push(e.nth) } }
+        assert passed == [1, 2, 3] && garden.core.courses(b.board()?.history(all))[0].turned_back == 2
+        // Found out again, as by another computer: it is there once, as it was.
+        b.by = "Ann"
+        b.keep(g, one)?
+        let again = b.events()?
+        let made: u64 = 0
+        for e in again { if e.event == "ticket-created" || e.event == "new-commit" { made += 1; assert e.by == "Claude" } }
+        assert made == 2 && b.recordings()?.is_empty()
+        // A turn and a piece of work.
+        let t = garden.core.Turn { id: "t1", machine: "till", app: "shop", ticket: "a-1", agent: "Claude", asked: "2027-01-02T09:00:00Z" }
+        b.put_turn(t)?
+        t.started = "2027-01-02T09:01:00Z"
+        for _ in 0..2 { b.put_turn(t)? }
+        b.end_turn("t1")?
+        b.end_turn("t1")?
+        let w = garden.core.Working { ticket: "a-1", gate: "criteria", agent: "Claude", pid: 7, since: "2027-01-02T09:00:00Z", at: "1" }
+        for at in ["1", "2"] { w.at = at.clone(); b.working(garden.core.Machine { name: "till" }, [w.clone()])? }
+        b.working(garden.core.Machine { name: "till" }, [])?
+        let kinds: Vec<str> = []
+        for e in b.events()? { if e.turn != "" { kinds.push(e.event.clone()) } }
+        kinds.sort()
+        assert kinds == ["run-began", "run-ended", "run-waited", "work-began", "work-ended"]
+        // What GitHub said follows the ticket, and goes with it.
+        let told = one.clone()
+        told.told = [garden.core.Told { github: "a-1", pr: "x", merged: "1", merge: "ccc", into: "main", home: true }]
+        told.tickets[0].merged = "1"
+        b.keep(one, told)?
+        let back = b.board()?.mark_merged("a-1", "")?
+        b.keep(told, back)?
+        assert b.board()?.told[0].back == "ccc"
+        let moved = back.rename_ticket("a-1", "", "b-1")?
+        b.keep(back, moved)?
+        assert b.board()?.told.len() == 1 && b.board()?.told[0].github == moved.tickets[0].id
+        b.keep(moved, moved.remove_ticket("b-1")?)?
+        assert b.board()?.told.is_empty() && garden.core.courses(b.events()?).len() == 1
     }
 }
