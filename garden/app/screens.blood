@@ -165,7 +165,7 @@ pub fn filters(kind: u32) -> bool { kind == UNFINISHED || kind == TRACK_SORT || 
 /// Other words are in Track's filter, whose name is `FILTER`; or it is to be empty again. Reading the field is the work of
 /// where the app is drawn, which puts the words in `looked_for` first.
 pub const FIND: u32 = 84
-pub const FIND_NOTHING: u32 = 85
+pub const FIND_NOTHING: u32 = 86
 pub const FILTER: str = "Filter by Name or ID"
 pub fn Model.looking_for(mut m: Model, typed: str) { if typed != m.tracked.find { m.tracked.find = typed.clone(); m.tracked.shut = [] } }
 /// Shows only the merged tickets, or with `arg` 0 only the others.
