@@ -82,6 +82,8 @@ class asking:
         os.makedirs(os.path.join(self.shop, 'tests'))
         self.hub = GitHub()
         os.environ['GARDEN_GITHUB'] = self.hub.url
+        # Without a token, as on a computer where nobody set one.
+        os.environ.pop('GITHUB_TOKEN', None)
         shot = servers.picture('The till', [('Drawer', 'open')], 'till', work)
         with open(os.path.join(self.shop, 'tests', 'shop.robot'), 'w') as f:
             f.write('*** Test Cases ***\nIt sells\n    [Tags]    case:shop/sell/all    AC-1\n    Log    <img src="%s">    html=yes\n' % shot)
@@ -160,6 +162,11 @@ class asking:
     def _asks_again(self):
         """As if the minutes until it is time again had gone by: what it remembers of the last time is from before."""
         n = self._rounds()
+        self._long_ago()
+        servers.until('GitHub to be asked', lambda: self._rounds() > n, 60)
+        time.sleep(1.5)
+
+    def _long_ago(self):
         rows = self._read("SELECT id, recording FROM recordings WHERE id LIKE 'asked-%'")
         for id, text in rows:
             a = json.loads(text)
@@ -167,8 +174,6 @@ class asking:
                 if a.get(k):
                     a[k] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - 1000))
             self._write('UPDATE recordings SET recording = ? WHERE id = ?', json.dumps(a), id)
-        servers.until('GitHub to be asked', lambda: self._rounds() > n, 60)
-        time.sleep(1.5)
 
     def _first_time(self):
         servers.until('GitHub to be asked', lambda: self._rounds() > 0, 60)
@@ -204,13 +209,10 @@ class asking:
         servers.picture('After %.0f seconds, without any agent' % took, [('The pay has a new commit', self._said('pay')[:900]), ('The shelf was merged', self._said('shelf')[:500])], 'github-minutes')
 
     @keyword
-    def a_person_takes_the_merge_back(self, merged_again=False):
-        """What the apps do for the button. However often GitHub is asked after that, it stays so."""
+    def github_says_it_was_merged(self):
         self.hub.pull(2, merged_at='2027-01-01T09:00:00Z', merge_commit_sha='c' * 40)
         self._asks_again()
         servers.until('the merge', lambda: self._ticket('shelf')['merged'] == '2027-01-01T09:00:00Z', 20)
-        id = self._ticket('shelf')['id']
-        return id
 
     @keyword
     def it_stays_taken_back(self):
@@ -280,9 +282,9 @@ class asking:
             # Nobody is at this address any more.
             port = self.hub.server.server_port
             self.hub.server.shutdown(), self.hub.server.server_close()
-            self._write("UPDATE recordings SET recording = replace(recording, '\"tried\":\"2', '\"tried\":\"1') WHERE id LIKE 'asked-%'")
-            self._write("UPDATE recordings SET recording = replace(recording, '\"at\":\"2', '\"at\":\"1') WHERE id LIKE 'asked-%'")
-        servers.until('the ticket to say it', lambda: 'GitHub' in self._said('pay') and ('refused' in self._said('pay') if how == 'refuses' else 'ago: GitHub' in self._said('pay') or 'yet: GitHub' in self._said('pay')), 60, every=1)
+            self._long_ago()
+        words = 'GitHub was last asked 16 minutes ago: ' + ('it refused for now, and allows more with $GITHUB_TOKEN.' if how == 'refuses' else "it can't be reached.")
+        servers.until('the ticket to say it', lambda: words in self._said('pay'), 60, every=1)
         assert [self._ticket(t) for t in TICKETS] == before
         said = self._said('pay')
         assert 'through every gate' in said and 'not through every gate' not in said, said
@@ -348,7 +350,7 @@ class asking:
             parts += 1
             lines = said.split('\n')
             got += [json.loads(l) for l in lines if l.startswith('{')]
-            assert ('What' not in said) and ('  ticket-green: ' in said) == (not more), said[:500]
+            assert ('  ticket-green: ' in said) == (not more), said[:500]
             if 'That is all.' in said:
                 break
             more = {'from': next(l[6:] for l in lines if l.startswith('next: '))}

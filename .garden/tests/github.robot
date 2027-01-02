@@ -3,10 +3,8 @@ Documentation     Garden asks GitHub by itself: .garden/plans/asq74-agent-memory
 ...               one on this machine. The sessions are real, and their agents call nothing.
 Resource          steps/garden.resource
 Library           steps/screen.py
-Library           steps/rows.py
-Library           steps/dots.py
+Library           steps/lines.py
 Library           steps/asking.py
-Library           steps/atwork.py
 Suite Setup       Prepare
 Suite Teardown    Put Github Away
 Test Setup        Everything Is As At First
@@ -14,8 +12,6 @@ Test Setup        Everything Is As At First
 *** Variables ***
 ${WORK}           ${ROOT}/target/asking
 ${OPEN}           ${ROOT}/target/open/Garden.app
-${PHONE}          ${ROOT}/target/phone/Garden.app
-${ID}             com.joebad.garden
 ${APPS_BUILT}     no
 
 *** Test Cases ***
@@ -27,16 +23,21 @@ Within five minutes a new commit takes the green away and a merge is marked, tho
     Within Five Minutes Garden Knows
 
 A merge that a person takes back isn't marked again
-    [Documentation]    With the menu of the ticket's line on a Mac.
+    [Documentation]    With the menu of its line in Track, on a Mac. GitHub is asked again after that, and the app stays open.
     [Tags]    case:garden/github/merge    AC-2
     Needs The Apps
     A Session Is Open And Silent
-    ${ticket}=    A Person Takes The Merge Back
-    ${app}=    Start Process    ${OPEN}/Contents/MacOS/Garden    --show    ticket/${ticket}    env:GARDEN_DB=${WORK}/garden.db    env:DYLD_INSERT_LIBRARIES=${ROOT}/target/click.dylib
-    Mac Window Should Say    ${app.pid}    github-mac-merged    The shelf
-    Click Mac Dot    Merged    0
+    GitHub Says It Was Merged
+    ${app}=    Start Process    ${OPEN}/Contents/MacOS/Garden    --show    track    env:GARDEN_DB=${WORK}/garden.db
+    Look Into Mac App    ${app.pid}
+    Press    Merged
+    Mac Window Should Say    ${app.pid}    github-mac-merged    The shelf    of 1 merged ticket
+    The Menu Should Be    The shelf    Merged on
+    Choose From The Menu    The shelf
+    Mac Window Should Say    ${app.pid}    github-mac-taken-back    No ticket is marked as merged
     It Stays Taken Back
-    [Teardown]    Terminate All Processes
+    Mac Window Should Say    ${app.pid}    github-mac-stays    No ticket is marked as merged
+    [Teardown]    End Mac App    ${app.pid}
 
 A pull request that goes into another branch doesn't count as merged, and the ticket says where it went
     [Tags]    case:garden/github/elsewhere    AC-3
