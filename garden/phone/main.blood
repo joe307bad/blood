@@ -393,7 +393,11 @@ fn writing(this: plasma.phone.Obj) -> bool needs { std.sys.Fs, std.sys.Clock, st
                 let to = plasma.Msg { kind: m.kind, arg: if both { i * 2 + m.arg % 2 } else { i } }
                 let had = model.drafts.clone()
                 garden.app.on(mut model, to)
-                let _ = garden.team.change_drafts(book_path(), had, model.drafts)
+                if !model.opens(m.kind) { let _ = garden.team.change_drafts(book_path(), had, model.drafts) } else if !garden.team.open_text(book_path(), model.ticket_id(), model.planning, had, model.drafts) {
+                    // Its server has just been changed, or its text is busy: nothing may be written that could be lost.
+                    redraw(this, place(this), plasma.phone.showing_toast(this))
+                    return
+                }
                 plasma.phone.update(this, if model.editing { to } else { model.here() }, garden.app.draw(model))
             }
             garden.app.TAKE_OTHER => {

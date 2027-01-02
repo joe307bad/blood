@@ -50,17 +50,16 @@ fn login(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
             garden.core.Invalid { at, why } => return complain("$at $why")
             garden.records.Error { why } => return complain("$why${if why.contains("will be deleted") { " If that is what you want: garden login ${argv[1]} --delete-old" } else if why.contains("fingerprint") { " Then: garden login ${argv[1]} --trust FINGERPRINT" } else { "" }}")
         }
+        if has(argv, "--delete-old") { garden.team.agree(mut book, book_path(argv))? }
         std.sys.Stdio.write_out("sign in on this page, and allow Garden:\n  $page\n") ?? ()
-        let from = if book.team()? is .Some(j) { j.team.url.clone() } else { "" }
         // Keycloak wants five seconds between questions.
         loop {
             std.sys.Clock.sleep(std.time.millis(5000))
             // One slow or broken answer doesn't end it while the page can still be used.
-            let done = garden.team.finish(mut book, 10000) catch { garden.records.Error { why } => { if book.signing_in()? is .None { fail garden.records.Error { why } }; false } }
+            let done = garden.team.finish(mut book, book_path(argv), 10000) catch { garden.records.Error { why } => { if book.signing_in()? is .None { fail garden.records.Error { why } }; false } }
             if done { break }
         }
         let h = book.team()? ?? return complain("it didn't sign in")
-        if from != "" && h.team.url != from { garden.team.wipe(book_path(argv)) }
         let news = garden.team.meet(mut book, 10000, 0)?
         std.sys.Stdio.write_out("${signed_in(h.team, book.place()?, book.orgs()?)}: sent ${news.sent}, received ${news.received}\n") ?? ()
         if news.trouble != "" { return complain(news.trouble) }

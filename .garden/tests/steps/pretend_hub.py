@@ -2,7 +2,7 @@
 """A team's server for tests on a Mac, where the real one doesn't run: it keeps rows in memory, passes them
 on to every device, and gives out files. It can be as slow as a test wants. It checks no keys, so it is only
 for tests. usage: pretend_hub.py [SECONDS_PER_ANSWER] [FILES_FOLDER]   prints its address, then serves"""
-import hashlib, http.server, json, os, sys, threading, time, urllib.parse
+import base64, hashlib, http.server, json, os, sys, threading, time, urllib.parse
 
 BUCKET = 'team'
 
@@ -18,6 +18,7 @@ class Hub:
         self.lock, self.asked = threading.Lock(), []
         self.away = False  # then it hangs up on everybody
         self.go = threading.Event()  # once set, nobody waits out a delay
+        self.signs_in = threading.Event()  # until it is set, whoever asks how a sign-in went waits for the answer
         self.parts = {}  # what was sent of files: name -> {part: bytes}
         hub = self
 
@@ -40,6 +41,16 @@ class Hub:
                     self.close_connection = True
                     return
                 hub.go.wait(hub.picture_delay if path.startswith('/files/') else hub.delay)
+                if path == '/login':
+                    return self.reply(json.dumps({'issuer': hub.url, 'client': 'garden', 'plain': True}).encode())
+                if path.endswith('/auth/device'):
+                    return self.reply(json.dumps({'device_code': 'code', 'verification_uri_complete': hub.url + '/page', 'expires_in': 600}).encode())
+                if path.endswith('/token'):
+                    hub.signs_in.wait(18)
+                    who = base64.urlsafe_b64encode(json.dumps({'sub': 'ann', 'preferred_username': 'ann'}).encode()).decode().rstrip('=')
+                    return self.reply(json.dumps({'access_token': f'x.{who}.x', 'refresh_token': 'again', 'expires_in': 3600}).encode())
+                if path == '/devices':
+                    return self.reply(b'{"secret":"mine"}')
                 if path == '/upload':
                     for c in json.loads(sent)['crud']:
                         hub.put(c['table'], c['id'], None if c['op'] == 'DELETE' else c.get('data') or {}, c['op'] == 'PATCH')

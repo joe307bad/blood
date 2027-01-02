@@ -64,6 +64,11 @@ fn Model.begin(mut m: Model, i: u64, plan: bool) {
     let now = written(m.board.tickets[i], plan)
     m.drafts.push(Draft { ticket: m.board.tickets[i].id.clone(), plan, text: now.clone(), base: now })
 }
+/// Whether a message of this kind has just opened an editor. Whose, says `ticket_id`.
+pub fn Model.opens(m: Model, kind: u32) -> bool { m.editing && (kind == EDIT || kind == EDIT_PLAN) }
+/// The ticket whose page shows, or "".
+pub fn Model.ticket_id(m: Model) -> str { if m.ticket is .Some(i) { if i < m.board.tickets.len() { return m.board.tickets[i].id.clone() } }; "" }
+
 /// The name of a text's editor, and whose text one is.
 pub fn editor_name(ticket: str, plan: bool) -> str { "$ticket ${if plan { "plan" } else { "criteria" }}" }
 pub fn edited(name: str) -> (str, bool) { let at = name.find(" ") ?? return ("", false); (name[..at].clone(), name[at + 1..] == "plan") }
