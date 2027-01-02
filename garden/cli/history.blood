@@ -41,7 +41,9 @@ fn show_courses(g: garden.core.Board, all: Vec<garden.core.Event>, x: AskHistory
     wide.from = ""
     wide.most = 0xffff_ffff
     let which: Set<str> = Set.new()
-    for c in garden.core.courses(g.part(all, wide).0) { which.insert(c.ticket.clone()) }
+    // What was asked for may leave out that a ticket was renamed.
+    let names = garden.core.names_now(all)
+    for e in g.part(all, wide).0 { if e.ticket != "" { which.insert(names.get(e.ticket) ?? e.ticket.clone()) } }
     let out = "One line for each ticket. A time that is empty didn't happen, or nobody knows it. `turned_back` is how often it was green and then wasn't.\n"
     let (going, n, last): (bool, u64, str) = (x.from == "", 0, "")
     for c in garden.core.courses(all) {

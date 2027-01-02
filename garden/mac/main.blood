@@ -200,10 +200,10 @@ fn hear(mut m: garden.app.Model, path: str, move n: News) needs { std.sys.Fs, st
     let was_ok = m.team.trouble == ""
     // How long depends on what this look found: an agent that just started is worth following at once. What
     // was marked is sent at the next look.
-    m.rest_until = if kind == garden.app.MERGE || kind == garden.app.DECIDE { 0 } else { std.sys.Clock.now() + pause(if model is .Some(new) { new } else { m }, done.reached, done.page != "") * SECOND }
+    m.rest_until = if kind == HEARD { m.rest_until } else if kind == garden.app.MERGE || kind == garden.app.DECIDE { 0 } else { std.sys.Clock.now() + pause(if model is .Some(new) { new } else { m }, done.reached, done.page != "") * SECOND }
     let saves = kind == garden.app.SAVE || kind == garden.app.SAVE_PLAN
     // Drawing again would take away what somebody is writing, or typing on the team's page.
-    if (looked && (m.editing || m.teams_form() || m.team_open() && m.team.page == "" && plasma.mac.typed() != (if m.team.typed != "" { m.team.typed.clone() } else { m.team.hub.clone() })) || saves && m.editing) { m.heard_saved(garden.team.drafts(path)); return }
+    if ((looked || kind == HEARD) && (m.editing || m.teams_form() || m.team_open() && m.team.page == "" && plasma.mac.typed() != (if m.team.typed != "" { m.team.typed.clone() } else { m.team.hub.clone() })) || saves && m.editing) { m.heard_saved(garden.team.drafts(path)); return }
     let open = m.editing
     if model is .Some(new) {
         let (at, rest) = (m.path(), m.rest_until)

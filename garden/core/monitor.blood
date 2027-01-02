@@ -86,7 +86,7 @@ pub fn Board.flow(g: Board, gone: Vec<Event>, app: str, days: u64, now: str, zon
         let born = unix(e.at)
         if born == 0 { continue }
         if begun is .None || born < (begun ?? 0) { begun = .Some(born) }
-        if app != "" && e.app != app { continue }
+        if app != "" && e.app != app { if g.app(e.app) is .Some(i) { if g.apps[i].id != app { continue } } else { continue } }
         let d = day_at(born, zone)
         if d >= first && d <= today { out.days[d - first].removed += 1; out.came += 1 }
         if within_a_day(born, at) { out.last_came += 1 }
@@ -107,8 +107,11 @@ pub fn Board.flow(g: Board, gone: Vec<Event>, app: str, days: u64, now: str, zon
     }
     for n in ends {
         let d = day_at(n.0, zone)
-        if d < from && unix(g.tickets[n.1].created) > 0 && out.before > 0 { out.before -= 1 }
-        if d >= first && d <= today { out.days[d - first].merged.push(n.1); out.merged += 1 }
+        let born = unix(g.tickets[n.1].created)
+        // Only one that was there already when the time began was open then.
+        if d < from && born > 0 && day_at(born, zone) < from && out.before > 0 { out.before -= 1 }
+        // Of a day from before the first ticket nothing is known, also if GitHub knows of a merge then.
+        if d >= from && d <= today { out.days[d - first].merged.push(n.1); out.merged += 1 }
         if within_a_day(n.0, at) { out.last_merged += 1 }
     }
     out
@@ -149,5 +152,14 @@ test "each day has what came in and what was merged, by GitHub's time, and what 
     let two_ = g.flow(gone, "shop", 2, "2027-01-02T09:30:00Z", [])
     assert two_.before == 2 && two_.open == 1 && two_.came == 2 && two_.merged == 2 && two_.rate() == .Some(100)
     assert g.flow([], "site", 7, "2027-01-02T09:30:00Z", []).days[3].known && g.flow([], "none", 7, "2027-01-02T09:30:00Z", []).rate() == .None
+    // Added when its pull request had been merged long ago: it was never open, neither now nor when the days began.
+    let late = Board { tickets: [a_ticket("open", "shop", "2026-12-01T12:00:00Z", ""), a_ticket("late", "shop", "2027-01-01T12:00:00Z", "2026-12-10T12:00:00Z"), a_ticket("first", "shop", "2026-12-02T12:00:00Z", "2026-11-20T12:00:00Z")], told: [
+        Told { github: "late", pr: "https://github.com/a/b/pull/1", merged: "2026-12-10T12:00:00Z", merge: "m", into: "main", home: true }, Told { github: "first", pr: "https://github.com/a/b/pull/1", merged: "2026-11-20T12:00:00Z", merge: "n", into: "main", home: true }
+    ] }
+    assert late.flow([], "", 7, "2027-01-02T09:30:00Z", []).before == 1 && late.flow([], "", 7, "2027-01-02T09:30:00Z", []).open == 1
+    assert late.flow([], "", 90, "2027-01-02T09:30:00Z", []).merged == 1
+    // An application that got another id has what came in under the one before.
+    late.apps = [App { id: "store", name: "Shop", was: ["shop"] }]
+    assert late.flow(gone, "store", 7, "2027-01-02T09:30:00Z", []).came == 1
     assert Board {}.flow([], "", 7, "2027-01-02T09:30:00Z", []).since == .None
 }

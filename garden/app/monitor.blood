@@ -8,14 +8,16 @@ pub const FLOW_APP: u32 = 91
 pub const FLOW_DAYS: u32 = 92
 const PERIODS: [u64; 3] = [7, 30, 90]
 fn is_period(n: u64) -> bool { for x in PERIODS { if x == n { return true } }; false }
-const MONITOR_ROOT: str = "monitor"
+/// No application can be called this, as its id has no dot.
+const MONITOR_ROOT: str = "track.monitor"
+pub fn is_monitor(path: str) -> bool { path == MONITOR_ROOT || path.starts_with("$MONITOR_ROOT/") }
 const UNCLEAR: str = "unknown"
 
 fn monitor_path(arg: u64) -> str { if arg == 0 { MONITOR_ROOT.clone() } else if arg == 1 { "$MONITOR_ROOT/$UNCLEAR" } else { "$MONITOR_ROOT/${garden.core.day_name(arg)}" } }
 fn monitor_msg(day: str) -> plasma.Msg { plasma.Msg { kind: MONITOR, arg: if day == UNCLEAR { 1 } else { garden.core.day_named(day) ?? 0 } } }
-/// Goes there if the path is of this page. An application that is called `monitor` keeps its own pages.
+/// Goes there if the path is of this page.
 fn to_monitor(mut m: Model, path: str) -> bool {
-    if path != MONITOR_ROOT && !path.starts_with("$MONITOR_ROOT/") { return false }
+    if !is_monitor(path) { return false }
     let day = if path == MONITOR_ROOT { "" } else { path[MONITOR_ROOT.len() + 1..].clone() }
     if day != "" && day != UNCLEAR && garden.core.day_named(day) is .None { return false }
     turn(mut m, TRACK)
@@ -24,7 +26,7 @@ fn to_monitor(mut m: Model, path: str) -> bool {
 }
 fn monitor_title(_m: Model, day: str) -> str { if day == "" { "Monitor" } else if day == UNCLEAR { "Merged, Not Known When" } else { garden.core.day_said(garden.core.day_named(day) ?? 0) } }
 
-fn flow_app(m: Model) -> str { if m.board.app(m.tracked.flow_app) is .Some(_) { m.tracked.flow_app.clone() } else { "" } }
+fn flow_app(m: Model) -> str { if m.board.app(m.tracked.flow_app) is .Some(i) { m.board.apps[i].id.clone() } else { "" } }
 fn flow_of(m: Model, days: u64) -> garden.core.Flow { m.board.flow(m.gone, flow_app(m), days, m.now, m.zone) }
 fn period(m: Model) -> u64 { if is_period(m.tracked.flow_days) { m.tracked.flow_days } else { 30 } }
 fn came_in(n: u64) -> str { "$n came in" }
@@ -170,7 +172,7 @@ test "Monitor shows each day's tickets for one application or all, and says what
         on(mut m, plasma.Msg { kind: VIEW, arg: TRACK })
         assert "${draw(m).body}".contains("What came in and was merged")
         on(mut m, monitor_msg(""))
-        assert m.path() == "monitor" && m.here() == monitor_msg("") && draw(m).tab == TRACK && plasma.audit(draw(m)) == []
+        assert m.path() == "track.monitor" && m.here() == monitor_msg("") && draw(m).tab == TRACK && plasma.audit(draw(m)) == []
         let said = "${draw(m).body}"
         assert said.contains("1 merged, 1 came in") && said.contains("1 merged of 4 that came in: 25%.") && said.contains("2 are open now, 2 more than when these days began.")
         assert said.contains("The first ticket is from Dec 28. What was before isn't known.") && said.contains("Before Dec 28 nothing was kept") && said.contains("Today, So Far")
@@ -185,7 +187,7 @@ test "Monitor shows each day's tickets for one application or all, and says what
 }
 test "a day on Monitor lists what came in and what was merged then, and each leads to its ticket" {
     let m = flowing()
-    for path in ["monitor", "monitor/2027-01-01", "monitor/2027-01-02", "monitor/2026-12-30", "monitor/2026-12-01", "monitor/2028-01-01", "monitor/unknown"] {
+    for path in ["track.monitor", "track.monitor/2027-01-01", "track.monitor/2027-01-02", "track.monitor/2026-12-30", "track.monitor/2026-12-01", "track.monitor/2028-01-01", "track.monitor/unknown"] {
         m.go(path)
         assert m.path() == path && plasma.audit(draw(m)) == []
         let to = m.here()
@@ -193,17 +195,17 @@ test "a day on Monitor lists what came in and what was merged then, and each lea
         on(mut m, to)
         assert m.path() == path
     }
-    assert shown_at(m, "monitor/2027-01-01").contains("Friday, January 1") && shown_at(m, "monitor/2027-01-01").contains("Pay") && !shown_at(m, "monitor/2027-01-01").contains("Hand")
-    assert shown_at(m, "monitor/2027-01-02").contains("Home") && shown_at(m, "monitor/2027-01-02").contains("so far") && shown_at(m, "monitor/2026-12-30").contains("No ticket came in, and none was merged.")
-    assert shown_at(m, "monitor/2026-12-01").contains("nobody knows") && shown_at(m, "monitor/2028-01-01").contains("yet to come") && shown_at(m, "monitor/unknown").contains("Hand")
+    assert shown_at(m, "track.monitor/2027-01-01").contains("Friday, January 1") && shown_at(m, "track.monitor/2027-01-01").contains("Pay") && !shown_at(m, "track.monitor/2027-01-01").contains("Hand")
+    assert shown_at(m, "track.monitor/2027-01-02").contains("Home") && shown_at(m, "track.monitor/2027-01-02").contains("so far") && shown_at(m, "track.monitor/2026-12-30").contains("No ticket came in, and none was merged.")
+    assert shown_at(m, "track.monitor/2026-12-01").contains("nobody knows") && shown_at(m, "track.monitor/2028-01-01").contains("yet to come") && shown_at(m, "track.monitor/unknown").contains("Hand")
     // Two hours west of Greenwich, what came in at 03:00 came in at 01:00; four hours west, the day before.
     m.zone = [garden.core.Shift { from: 0, ahead: -14400 }]
-    assert shown_at(m, "monitor/2027-01-01").contains("Home") && shown_at(m, "monitor/2027-01-01").contains("23:00")
+    assert shown_at(m, "track.monitor/2027-01-01").contains("Home") && shown_at(m, "track.monitor/2027-01-01").contains("23:00")
     let none = Model.new(garden.core.Board {}, [])
     none.now = "2027-01-02T09:30:00Z"
-    none.go("monitor")
+    none.go("track.monitor")
     assert "${draw(none).body}".contains("No tickets yet") && plasma.audit(draw(none)) == []
-    m.go("monitor/2027-01-01")
+    m.go("track.monitor/2027-01-01")
     on(mut m, plasma.Msg { kind: TICKET, arg: 0 })
     assert m.ticket == .Some(0) && m.monitor is .None
 }

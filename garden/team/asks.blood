@@ -28,7 +28,7 @@ const QUESTION_MS: u64 = 8000
 const QUESTIONS_MS: u64 = 25000
 
 /// What GitHub says about one repository: pull requests, where main is, and the mark of this answer.
-struct Heard { pulls: Vec<garden.core.Pulled>, main: str, tag: str, looked: bool = false }
+struct Heard { pulls: Vec<garden.core.Pulled>, main: str, tag: str, looked: bool = false, left: Vec<str> = [], absent: Vec<str> = [] }
 
 /// `prs` are the pull requests of open tickets there, `asked` is how it went the last time, and `never` are those of which
 /// GitHub has yet to tell.
@@ -52,20 +52,27 @@ fn hear(repo: str, prs: Vec<str>, asked: garden.core.Asked, never: Vec<str>, tok
         if all.len() < LISTED || first || all[all.len() - 1].updated_at < asked.at { whole = true; break }
     }
     // More has happened than the lists go back: what they don't have is asked for as well.
-    let alone = never.clone()
-    if !still && !whole { for pr in prs { if !garden.core.among(alone, pr) { alone.push(pr.clone()) } } }
+    // Each stays on the list until it was answered, however many rounds that takes.
+    let alone = asked.left.clone()
+    if !still && !whole && !first { for pr in prs { if !garden.core.among(alone, pr) { alone.push(pr.clone()) } } }
+    for pr in never { if !garden.core.among(alone, pr) { alone.push(pr.clone()) } }
+    // With a token it may see what it didn't before.
+    out.absent = if (token != "") == asked.token { asked.absent.clone() } else { [] }
     let most = if token == "" { SINGLE_WITHOUT } else { SINGLE }
     // Those it never told of, such as of tickets from before Garden asked by itself.
     let n: u64 = 0
+    let away = false
     for pr in alone {
-        if n == most || (std.sys.Clock.now() - from) / 1_000_000 > QUESTIONS_MS { break }
         let (_, number) = pull_of(pr) ?? continue
+        if garden.core.among(out.absent, pr) { continue }
         if out.pulls.any(|p: garden.core.Pulled| -> bool { garden.core.same_pull(p.pr, pr) }) { continue }
+        if away || n == most || (std.sys.Clock.now() - from) / 1_000_000 > QUESTIONS_MS { out.left.push(pr.clone()); continue }
         n += 1
         // What was heard before this one counts all the same, and the rest is asked for the next time.
-        let a = answer_of("/repos/$repo/pulls/$number", json, token, "", QUESTION_MS) catch { _ => break }
+        let a = answer_of("/repos/$repo/pulls/$number", json, token, "", QUESTION_MS) catch { _ => { away = true; out.left.push(pr.clone()); continue } }
         // One that isn't there is no reason to hear nothing about the others.
-        if a.status != 200 { continue }
+        if a.status == 404 || a.status == 410 { out.absent.push(pr.clone()); continue }
+        if a.status != 200 { away = true; out.left.push(pr.clone()); continue }
         out.pulls.push((std.json.decode<ListedPull>(a.text) catch { _ => continue }).pulled())
     }
     // A merge is in the list. Somebody can also push to main without a pull request, and that may be known a little later.
@@ -94,8 +101,9 @@ pub fn ask_github_for_all(db: str, machine: str, token: str) -> bool needs { std
     let asks = token != ""
     let g = b.board()?
     if g.due(garden.core.ask_every(g.questions().len(), asks), time_now(), asks).is_empty() { return false }
-    // Another computer of the team may have asked just now, and somebody may have changed a ticket there.
-    let _ = meet(mut b, TEAM_MS, 0)?
+    // Another computer of the team may have asked just now, and somebody may have changed a ticket there. Without the server
+    // nothing that GitHub says could be kept, so it isn't asked.
+    let away = meet_in_turn(mut b, db)?
     g = b.board()?
     for (repo, prs) in g.due(garden.core.ask_every(g.questions().len(), asks), time_now(), asks) {
         let (before, had) = (g.clone(), asked_of(g, repo))
@@ -107,15 +115,15 @@ pub fn ask_github_for_all(db: str, machine: str, token: str) -> bool needs { std
             let begun = had.clone()
             begun.tried = time_now()
             begun.machine = machine.clone()
-            begun.token = asks
+            begun.token = asks || away != "" && had.token
             b.keep(before, before.asking(begun))?
         }
-        let _ = meet(mut b, TEAM_MS, 0)?
+        if away == "" { let _ = meet_in_turn(mut b, db)? }
         // Nothing of Garden's data is held while GitHub is asked.
-        let (said, why): (Option<Heard>, str) = try { (.Some(hear(repo, prs, had, before.untold(repo), token)?), "") } catch { garden.records.Error { why } => (.None, why) }
+        let (said, why): (Option<Heard>, str) = if away != "" { (.None, away.clone()) } else { try { (.Some(hear(repo, prs, had, before.untold(repo), token)?), "") } catch { garden.records.Error { why } => (.None, why) } }
         // A ticket is one row, and the newest one counts for everybody: none may be written from how it was hours ago.
-        let met = meet(mut b, TEAM_MS, 0)?
-        if met.trouble != "" && said is .Some(_) { said = .None; why = "GitHub answered, and the team's server can't be reached" }
+        let met = if away != "" { away.clone() } else { meet_in_turn(mut b, db)? }
+        if met != "" { said = .None }
         let held = change_lock(db)?
         defer held.release()
         let was = b.board()?
@@ -127,14 +135,23 @@ pub fn ask_github_for_all(db: str, machine: str, token: str) -> bool needs { std
             done.why = ""
             // The next answer says everything again if some of this one came too late.
             done.tag = if newer { "" } else { h.tag.clone() }
+            done.left = h.left.clone()
+            done.absent = h.absent.clone()
             if h.looked { done.main = h.main.clone(); done.looked = time_now() }
             after = was.heard(repo, seen, h.main, b.known_tests()?, b.recordings()?, time_now())
-        } else { done.why = if met.trouble == "" { plainly(why, asks) } else { "the team's server can't be reached" } }
+        } else { done.why = if met == "" { plainly(why, asks) } else { "the team's server can't be reached" } }
         after = after.asking(done)
         if after.tickets != was.tickets || after.told != was.told || done.why != had.why { any = true }
         b.keep(was, after)?
     }
     any
+}
+/// Looks at the team's server when no other look of this computer's is going on. Answers what was wrong, or "".
+fn meet_in_turn(mut b: garden.records.Book, db: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    if b.team()? is .None { return "" }
+    let held = std.sys.Fs.lock_path_within(look_lock(db), std.time.seconds(20)) catch { _ => return "another look at the team's server takes long" }
+    defer held.release()
+    meet(mut b, TEAM_MS, 0)?.trouble
 }
 /// How long the team's server may take, in milliseconds.
 const TEAM_MS: u64 = 5000

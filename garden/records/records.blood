@@ -190,8 +190,12 @@ pub fn Book.events(mut b: Book) -> Vec<garden.core.Event> needs { std.sys.Fs, st
 /// The tickets that were taken out, as far as the history has both when they were added and that they went.
 pub fn Book.removed(mut b: Book) -> Vec<garden.core.Event> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let out: Vec<garden.core.Event> = []
+    let renames: Vec<garden.core.Event> = []
+    for t in b.begun("event-ticket-renamed-")? { try { renames.push(std.json.decode<garden.core.Event>(t)?) } catch { std.json.Bad { .. } => {} } }
     for t in b.begun("event-ticket-removed-")? { try {
         let e = std.json.decode<garden.core.Event>(t)?
+        // It was added under its first id.
+        e.ticket = garden.core.first_id(renames, e.ticket)
         let made = b.text_of("SELECT recording FROM recordings WHERE id = ?", [bsqlite.OwnedVal.text(e.of("ticket-created").id())])?
         out.push(std.json.decode<garden.core.Event>(made)?)
     } catch { std.json.Bad { .. } => {}, _ => ? } }
@@ -436,7 +440,10 @@ fn Book.note_turn(mut b: Book, all: Vec<garden.core.Event>) needs { std.sys.Fs, 
         let g = b.board()?
         if g.ticket_once(all[0].ticket) is .Some(i) { for e in all { let x = e.clone(); if e.ticket == all[0].ticket { x.ticket = g.tickets[i].id.clone() } else if g.ticket_once(e.ticket) is .Some(k) { x.ticket = g.tickets[k].id.clone() }; out.push(x) } }
     }
-    b.note(if out.is_empty() { all } else { out })?
+    if out.is_empty() { out = all.clone() }
+    // The same ticket in other words: its run goes on.
+    if out.len() == 2 && out[0].event == "run-ended" && out[1].event == "run-began" && out[0].ticket == out[1].ticket && out[0].turn == out[1].turn { return }
+    b.note(out)?
 }
 /// Every machine's queue.
 pub fn Book.turns(mut b: Book) -> Vec<garden.core.Turn> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
@@ -679,5 +686,17 @@ test "the history is only added to, comes once from two computers, and nothing e
         assert b.board()?.told.len() == 1 && b.board()?.told[0].github == moved.tickets[0].id
         b.keep(moved, moved.remove_ticket("b-1")?)?
         assert b.board()?.told.is_empty() && garden.core.courses(b.events()?).len() == 1
+        // It came in under the id that it had then, and counts as one that did.
+        assert b.removed()?.len() == 1 && b.removed()?[0].event == "ticket-created" && b.removed()?[0].ticket == "a-1"
+        // A turn whose agent calls its ticket something else meanwhile goes on.
+        let g = b.board()?
+        b.keep(g, g.save_ticket(garden.core.TicketChange { id: "pay", name: .Some("Pay"), app: .Some("shop") }, .None, "2027-01-02T10:00:00Z", "abcd2")?)?
+        let u = garden.core.Turn { id: "t2", machine: "till", app: "shop", ticket: "pay", agent: "Claude", asked: "2027-01-02T10:00:00Z", started: "2027-01-02T10:00:00Z" }
+        b.put_turn(u)?
+        u.ticket = "abcd2-pay"
+        b.put_turn(u)?
+        let ended: u64 = 0
+        for e in b.events()? { if e.turn == "t2" && e.event == "run-ended" { ended += 1 } }
+        assert ended == 0
     }
 }

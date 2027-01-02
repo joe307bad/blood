@@ -165,7 +165,7 @@ class monitoring:
         as VoiceOver says them. Counted a second time here, from the same rows."""
         d, shop = self._shop(kind)
         for days, app in ((30, ''), (7, ''), (90, 'site')):
-            d.start('monitor', '%d %d %d, %d %d %d' % (d.least + 2500, FLOW_DAYS, days, d.least + 1200, FLOW_APP, ('', 'shop', 'site').index(app)))
+            d.start('track.monitor', '%d %d %d, %d %d %d' % (d.least + 2500, FLOW_DAYS, days, d.least + 1200, FLOW_APP, ('', 'shop', 'site').index(app)))
             d.wait_for(2 if (days, app) != (30, '') else 0)
             time.sleep(4)
             self._look(d, 'monitor-%s-%d' % (kind, days), 'Monitor', 'Last 24 Hours', 'Left and grey: came in')
@@ -192,7 +192,7 @@ class monitoring:
         here = Shop(shop.now)
         here.rows, here.unclear = shop.rows, shop.unclear
         assert here.rows_of(30) != shop.rows_of(30), 'the two zones have the same days'
-        d.start('monitor', TZ='Pacific/Auckland')
+        d.start('track.monitor', TZ='Pacific/Auckland')
         self._look(d, 'monitor-mac-auckland', 'Last 24 Hours')
         heard = self._voice(d, 'mac')
         lacking = [r for r in shop.rows_of(30) if isinstance(r, tuple) and not any(r[0] in h and r[1] in h for h in self._pairs(heard))]
@@ -213,7 +213,7 @@ class monitoring:
         number = (day - datetime.date(1970, 1, 1)).days
         with sqlite3.connect(d.db) as c:  # a ticket is called by its place, as the board has them
             order = [id for (id,) in c.execute('SELECT id FROM tickets ORDER BY at, id')]
-        d.start('monitor', '%d %d %d' % (d.least + 2500, MONITOR, number))
+        d.start('track.monitor', '%d %d %d' % (d.least + 2500, MONITOR, number))
         d.wait_for(1)
         time.sleep(3)
         self._look(d, 'monitor-%s-day' % kind, said(day), '%d came in, %d merged' % (len(came), len(merged)))
@@ -223,7 +223,7 @@ class monitoring:
         assert not lacking and not others, 'lacks %s, has %s' % (lacking, others)
         one = merged[0]
         places = [int(l.split()[2]) for l in d.said() if l.startswith('place ')] or [order.index(one['id'])]
-        d.start('monitor', '%d %d %d, %d %d %d' % (d.least + 2500, MONITOR, number, d.least + 1500, TICKET, places[0]))
+        d.start('track.monitor', '%d %d %d, %d %d %d' % (d.least + 2500, MONITOR, number, d.least + 1500, TICKET, places[0]))
         d.wait_for(2)
         time.sleep(3)
         self._look(d, 'monitor-%s-ticket' % kind, one['name'])
@@ -233,15 +233,15 @@ class monitoring:
     def what_isnt_known_is_said(self, kind):
         """Merged by hand: named, and on no day. Before the first ticket: not known, which isn't zero. And a garden without any."""
         d, shop = self._shop(kind)
-        d.start('monitor/unknown')
+        d.start('track.monitor/unknown')
         self._look(d, 'monitor-%s-unknown' % kind, 'Marked by hand 0', 'Marked by hand 1', 'counted on no day', never=('Work 0',))
-        d.start('monitor/' + (shop.day(shop.now) - 40 * DAY).isoformat())
+        d.start('track.monitor/' + (shop.day(shop.now) - 40 * DAY).isoformat())
         self._look(d, 'monitor-%s-before' % kind, 'Nothing was kept on this day')
-        d.start('monitor/' + shop.quiet.isoformat())
+        d.start('track.monitor/' + shop.quiet.isoformat())
         self._look(d, 'monitor-%s-quiet' % kind, 'No ticket came in, and none was merged')
         with sqlite3.connect(d.db) as c:
             c.execute('DELETE FROM tickets')
-        d.start('monitor')
+        d.start('track.monitor')
         self._look(d, 'monitor-%s-empty' % kind, 'No tickets yet')
         d.stop()
 

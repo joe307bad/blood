@@ -13,9 +13,9 @@ pub fn Told.id(t: Told) -> str { "github-${t.github}" }
 /// When a repository was last asked about, and where its main branch was. `why` is what kept it from answering since, and
 /// `tag` GitHub's mark of that answer: with it, an answer that says nothing new costs nothing. `tried` is when a computer
 /// last began to ask, so that no other one does at the same time, and `token` whether it had one. `looked` is when main was last
-/// asked for.
+/// asked for. `left` are pull requests still to be asked about one by one, and `absent` those that GitHub said it doesn't have.
 @derive(Eq, Show, std.Json)
-pub struct Asked { pub asked: str, pub at: str = "", pub main: str = "", pub why: str = "", pub tag: str = "", pub tried: str = "", pub machine: str = "", pub looked: str = "", pub token: bool = false }
+pub struct Asked { pub asked: str, pub at: str = "", pub main: str = "", pub why: str = "", pub tag: str = "", pub tried: str = "", pub machine: str = "", pub looked: str = "", pub token: bool = false, pub left: Vec<str> = [], pub absent: Vec<str> = [] }
 pub fn Asked.id(a: Asked) -> str { "asked-${a.asked}" }
 
 /// One pull request as GitHub lists it.
