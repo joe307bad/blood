@@ -13,6 +13,7 @@ ATTACH, ATTACHED, SAVE_NOTE, DETACH, PHOTOS, FILES = 70, 72, 73, 74, 103, 104  #
 SIGNIN, DECLINE, SIGNOUT, LEAVE, MOVE, DEED = 13, 9, 15, 54, 41, 47  # garden/app/screens.blood and ticket.blood
 TICKET = 'blog-003'
 SCROLL = {'mac': '0', 'phone': 'scroll'}
+ABOVE_END = {'mac': 120, 'phone': 260}  # so far above the end of the page its last two attachments show whole
 # One pixel of WebP: nothing on a Mac makes one.
 WEBP = base64.b64decode('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA')
 ROOT = os.path.abspath(os.path.join(device.HERE, '..', '..', '..'))
@@ -125,6 +126,7 @@ class attach:
             seen.append(text)
             time.sleep(0.3)
         logger.info(f'<img src="shots/{name}.png" width="500px">', html=True)
+        logger.info(d.said())
         raise AssertionError(f'{name} never says {words}. At last: {seen[-1]}. The app said {d.said()[-6:]}')
 
     def _down(self, kind, *more):
@@ -183,7 +185,7 @@ class attach:
         self._says(d, 'phone', 'iphone-attached', 'stuck.mp4')
 
     @keyword
-    def files_chosen_together_stay_in_order(self, kind):
+    def files_chosen_together_stay_in_order(self, kind, source='files'):
         """Five pictures are chosen at once. Then the times are changed to ones as Garden kept them before, where the
         zeros at the end are left out: as text, 54.30211Z comes after 54.302115Z. The end of the page has room for the
         last two, and `show_ticket` has all five."""
@@ -200,13 +202,14 @@ class attach:
                 f.write(bytes(rep.representationUsingType_properties_(AppKit.NSBitmapImageFileTypePNG, {})))
         d = self._device(kind)
         m = self._machine(d)
-        gives = (ATTACH if kind == 'mac' else FILES, 0)  # Photos gives its files in the order in which they were copied
-        d.start('track/' + TICKET, self._down(kind, (900, *gives), (5000, SCROLL[kind], 9000), (5000, SCROLL[kind], 9000)), files=[self._file(n) for n in names])
+        # That Photos itself gives them in the order in which they were picked is tested in Plasma: files.robot.
+        gives = (ATTACH if kind == 'mac' else PHOTOS if source == 'photos' else FILES, 0)
+        d.start('track/' + TICKET, self._down(kind, (900, *gives), *[(5000, SCROLL[kind], 9000)] * 6), files=[self._file(n) for n in names])
         rows = {r['file']['about']: r for r in self._has(d, *names)}
         when = [float(re.search(r':([\d.]+)Z$', rows[n]['at'])[1]) for n in names]
         steps = [round((b - a) % 60, 6) for a, b in zip(when, when[1:])]
         assert all(0 < s < 1 for s in steps), f'the times don\'t follow the order of choosing: {when}'
-        self._stand_in_order(d, m, kind, f'{kind}-chosen-in-order', names)
+        self._stand_in_order(d, m, kind, f'{kind}-{source}-in-order', names)
         d.stop()
         old = ['53', '54', '54.1', '54.30211', '54.302115']
         with sqlite3.connect(d.db, timeout=30) as db:
@@ -218,11 +221,11 @@ class attach:
 
     def _stand_in_order(self, d, m, kind, picture, names):
         """The page's end has the last two of these and `show_ticket` has all, one below the other as they are here."""
-        on_page = self._says(d, kind, picture, 'Add a File', names[-1])
-        if kind == 'phone':  # the last but one is just above what shows
-            end = int([l for l in d.said() if l.startswith('scrolled ')][-1].split()[1])
-            d.start('track/' + TICKET, f'2500 {SCROLL[kind]} {end - 150}')
-            on_page = self._says(d, kind, picture, *names[-2:])
+        self._says(d, kind, picture, 'Add a File', names[-1])
+        # The last but one is above what shows at the end, as more stands below the attachments.
+        end = int([l for l in d.said() if l.startswith('scrolled ')][-1].split()[1])
+        d.start('track/' + TICKET, f'2500 {SCROLL[kind]} {end - ABOVE_END[kind]}')
+        on_page = self._says(d, kind, picture, *names[-2:])
         for where, text, those in ((picture, on_page, names[-2:]), ('show_ticket', m.agent(('show_ticket', {'ticket': TICKET})), names)):
             assert sorted(those, key=text.find) == those and all(n in text for n in those), f'{where} has them as {sorted(those, key=text.find)}: {text}'
 
