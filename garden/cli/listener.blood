@@ -201,6 +201,8 @@ class garden_listener:
         self.every = float(every)
         self.out = None
         self.tests = []
+        self.seen = None
+        self.took = None
         self.now = None
         self.video = None
         self.why = ''
@@ -223,6 +225,13 @@ class garden_listener:
             pass
         self.live = None
         self.lost = False
+        # Whether a ticket's run waits for this full one, or goes on beside it; and how long this one stood still for such.
+        self.asked = False
+        # Of each folder and file that it is in: whether it has a setup.
+        self.ready = []
+        self.apart = 0.0
+        self.unheard = 0
+        self.saying = threading.Lock()
         self.at = None
         self.steps = {}
         # Where the applications under test put the pictures they draw of themselves.
@@ -275,8 +284,40 @@ class garden_listener:
     def save(self):
         path = os.path.join(self.folder(), 'garden.json')
         with open(path + '.new', 'w') as f:
-            json.dump({'tests': self.tests}, f, indent=1)
+            if self.took is not None:
+                self.took.update(ended=time.time(), apart=self.apart)
+            json.dump({'tests': self.tests, 'seen': self.seen, 'took': self.took}, f, indent=1)
         os.replace(path + '.new', path)
+
+    # Which version runs: Garden turns gates green only by what it saw run as it was committed.
+
+    def look(self, first=False):
+        """Notes the folder's commit, and which of its files aren't as they were committed."""
+        def git(folder, *args):
+            env = {k: v for k, v in os.environ.items() if not k.startswith('DYLD_') and k not in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')}
+            r = subprocess.run(['git', '--no-optional-locks', '-C', folder, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            if r.returncode:
+                raise OSError(r.stderr.decode('utf-8', 'replace'))
+            return r.stdout.decode('utf-8', 'replace')
+        try:
+            folders = [self.project or self.tested] + ([self.tested] if self.project else [])
+            commit = git(folders[0], 'rev-parse', 'HEAD').strip()
+            if commit and commit not in self.seen['commits'][-1:]:
+                self.seen['commits'].append(commit)
+            self.seen['branch'] = git(folders[0], 'rev-parse', '--abbrev-ref', 'HEAD').strip()
+            for folder in folders:
+                top = git(folder, 'rev-parse', '--show-toplevel').rstrip('\n')
+                # A new file that nobody added isn't in the commit either. Later ones may be what the tests wrote.
+                new = 'all' if first else 'no'
+                out = os.path.relpath(os.path.realpath(self.folder()), os.path.realpath(top)) + '/'
+                for line in git(top, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=' + new).split('\0'):
+                    if line.startswith('??') and line[3:].startswith(out):
+                        continue
+                    # Garden writes the plans itself, also while tests run.
+                    if line and not ('/' + line[3:]).rpartition('/')[0].endswith('/.garden/plans') and line[3:] not in self.seen['changed']:
+                        self.seen['changed'].append(line[3:])
+        except Exception:
+            self.seen['blind'] = True  # No git, or it didn't answer: Garden says so, and nothing is green by it.
 
     # The window to look at: the one being looked at until it closes, then the largest that a
     # process these tests started has open. macOS adds tiny ones to an app while it is recorded.
@@ -556,13 +597,35 @@ class garden_listener:
     def tell(self):
         path = os.path.join(self.folder(), 'garden', 'live.json')
         env = {k: v for k, v in os.environ.items() if not k.startswith('DYLD_')}
-        try:
-            with open(path, 'w') as f:
-                json.dump(self.live, f)
-            said = subprocess.run([os.environ.get('GARDEN_BIN') or 'garden', 'progress', self.turn, path], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-            self.lost = self.lost or said.returncode == 3
-        except Exception:
-            pass  # Nobody is watching, then; the test goes on.
+        with self.saying:
+            try:
+                with open(path, 'w') as f:
+                    json.dump(self.live, f)
+                code = subprocess.run([os.environ.get('GARDEN_BIN') or 'garden', 'progress', self.turn, path], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60).returncode
+            except Exception:
+                code = 1  # Nobody is watching, then; the test goes on.
+            self.lost = self.lost or code == 3
+            if code in (0, 3, 4):
+                self.asked, self.unheard = code == 4, 0
+            else:
+                self.unheard += 1
+            return code in (0, 3, 4)
+
+    def let_in(self):
+        """A ticket's run doesn't wait for a full one to end: that stands still in between, and goes on when the other is over."""
+        since, me = time.time(), self.live['runs'][0]
+        while self.asked and not self.lost and self.unheard < 20:
+            me['aside'] = True
+            while self.asked and not self.lost and self.unheard < 20:
+                self.tell()
+                if self.asked:
+                    time.sleep(3)
+            # Another may have begun just now: then the answer says so, and this one goes on standing still.
+            me['aside'] = False
+            while not self.tell() and self.unheard < 20:
+                time.sleep(1)
+        me['aside'] = False
+        self.apart += time.time() - since
 
     def nothing(self, suite):
         """Nothing of these tests runs, not even what comes before and after them."""
@@ -594,8 +657,31 @@ class garden_listener:
 
     def start_suite(self, data, result):
         if data.parent is None:
+            self.took = {'began': time.time(), 'ended': time.time()}
             self.folder()
+            self.project = os.environ.get('GARDEN_PROJECT', '')
+            self.sources = sorted({str(t.source) for t in data.all_tests if t.source})
+            at = str(data.source or (self.sources or [os.getcwd()])[0])
+            self.tested = at if os.path.isdir(at) else os.path.dirname(at)
+            self.seen = {'run': '%d-%d' % (os.getpid(), time.time() * 1000), 'turn': os.environ.get('GARDEN_TURN', ''), 'branch': '', 'commits': [], 'changed': [], 'blind': False}
+            self.look(first=True)
             self.begin_telling(data)
+            # One that starts while a ticket's run has its turn waits before it sets anything up.
+            self.stand_aside()
+            if self.lost and self.live is not None:
+                self.nothing(data)
+        self.ready.append(bool(data.has_setup))
+
+    def end_suite(self, data, result):
+        if self.ready:
+            self.ready.pop()
+        self.stand_aside()
+
+    def stand_aside(self):
+        """Only where nothing is set up: what a file's setup installed or started for all of its tests could be another version
+        once the other run is over. So a file with a setup is finished first, and others stop between any two tests."""
+        if self.asked and self.live is not None and not self.lost and not any(self.ready) and len(self.tests) < len(self.live['tests']):
+            self.let_in()
 
     def start_for(self, data, result):
         self.reach(data)
@@ -658,14 +744,18 @@ class garden_listener:
             self.at = None
             self.news.set()
         self.now.pop('_last', None)
+        self.now['ms'] = result.elapsedtime if not hasattr(result, 'elapsed_time') else result.elapsed_time.total_seconds() * 1000
         self.tests.append(self.now)
         self.now = None
         self.save()
+        self.stand_aside()
 
     def close(self):
         if self.video is not None or self.watcher is not None:
             self.stop()
         if self.out is not None:
+            if self.seen is not None:
+                self.look()
             self.save()
         if self.live is not None:
             self.done = True

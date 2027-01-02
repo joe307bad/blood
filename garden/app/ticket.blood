@@ -295,6 +295,7 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     if t.branch != "" { small.push("Branch ${t.branch}") }
     if t.head != "" { small.push("Newest commit ${short(t.head)}") }
     if t.checked != "" { small.push("Gates last checked ${moment(t.checked)}") }
+    if t.last_spent(m.runs) is .Some((s, n)) { small.push("Last run took ${s.text(n)}") }
     let lines: Vec<plasma.View> = []
     for x in small { lines.push(plasma.View.Text { text: x.clone(), style: .Footnote, color: .Secondary }) }
     if lines.len() > 0 { s.body.push(.Column { items: lines, space: .Tight }) }
@@ -302,6 +303,13 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
 
 fn sample_open() -> Model { let (g, tests) = sample(); let m = Model.new(g, tests); m.board.tickets[0].plan.text = "# Steps\n\n- Build the piston"; on(mut m, plasma.Msg { kind: TICKET, arg: 0 }); m }
 fn shown_text(m: Model) -> str { "${draw(m).body}" }
+
+test "a ticket's page says last where the minutes of its last run went" {
+    let m = sample_open()
+    assert !shown_text(m).contains("Last run took")
+    m.runs = [garden.core.Recording { id: "r", app: "engine", ticket: m.board.tickets[0].id.clone(), at: "2027-01-02T07:00:00Z", spent: .Some(garden.core.Spent { turn: "t", waited: 240, before: 60, setup: 90, tests: 20 }) }]
+    assert shown_text(m).contains("Last run took 6 min 50 s: waited 4 min for its turn, 1 min until the tests started, 1 min 30 s of setup, 20 s of tests")
+}
 
 test "a ticket's page begins with what it is, where it stands and its pull request" {
     let m = sample_open()

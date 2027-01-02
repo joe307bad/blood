@@ -465,7 +465,7 @@ class teamwork:
         with open(os.path.join(ann.shop, 'tests', 'till.robot'), 'w') as f:
             f.write('*** Test Cases ***\nA card is taken\n    [Tags]    case:till/pay/card    AC-1\n    Log    <img src="%s">    html=yes\n' % shot)
         subprocess.run([sys.executable, '-m', 'robot', '--outputdir', ann.home, 'tests'], cwd=ann.shop, env=ann.env, check=True, capture_output=True)
-        result = ann.agent(('save_app', {'id': 'till', 'name': 'Till', 'tests': {'folder': 'tests'}}), ('add_evidence', {'app': 'till', 'output': os.path.join(ann.home, 'output.xml')}))
+        result = ann.agent(('save_app', {'id': 'till', 'name': 'Till', 'tests': {'folder': 'tests'}}), ('start_run', {'app': 'till'}), ('add_evidence', {'app': 'till', 'output': os.path.join(ann.home, 'output.xml')}))
         says(result, '1 screenshots', "Pictures aren't at the server yet")
         here = ann.garden('status')
         says(here, 'Till')

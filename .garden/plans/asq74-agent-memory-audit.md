@@ -1,6 +1,6 @@
 # What Garden guarantees, and what an agent has to remember
 
-An investigation at `6f1d744bf324f43bab10b65ba1b6058f6d4894cd`, on 2027-01-01. Nothing in Garden is changed by it.
+An investigation at `6f1d744bf324f43bab10b65ba1b6058f6d4894cd`, on 2027-01-01. Nothing in Garden is changed by it. What was mended afterwards has a line "Since then".
 
 ## In short
 
@@ -37,6 +37,7 @@ Each was left out in an empty project with the real `garden mcp`. `skipped.sh NA
 - **Code:** `garden/cli/mcp.blood: it ran without Garden's listener`
 - **Tried:** skipped.sh hand-written
 - **Instead:** **Enforce.** The listener writes the run's id, turn and commit beside the results. Without them a result is kept, marked "not seen running", and turns no gate green.
+- **Since then:** Done in `g5yj9`, also for runs in parts, results from another machine and tickets that were green before: skipped.sh parts, skipped.sh cloud, skipped.sh before-update. Somebody who writes the listener's note by hand as well isn't stopped.
 
 #### 2. Take a turn before handing in
 
@@ -46,6 +47,7 @@ Each was left out in an empty project with the real `garden mcp`. `skipped.sh NA
 - **Code:** `garden/cli/mcp.blood: .None => (last_line(git(["rev-parse", "HEAD"], p.project).output)`
 - **Tried:** skipped.sh no-turn
 - **Instead:** **Enforce.** Take the commit that the listener noted. Without one, refuse, and name `start_run`.
+- **Since then:** Done in `g5yj9`.
 
 #### 3. Commit before testing
 
@@ -55,6 +57,7 @@ Each was left out in an empty project with the real `garden mcp`. `skipped.sh NA
 - **Code:** `garden/cli/guide.blood: aren't committed. Results are recorded for`
 - **Tried:** skipped.sh uncommitted, check.sh commit
 - **Instead:** **Enforce.** Look again when results are handed in. If the folder was changed or at another commit, they turn no gate green, and say why.
+- **Since then:** Done in `g5yj9`. The listener looks when the run begins and when it ends.
 
 #### 4. Ask for the gates again after a new commit
 
