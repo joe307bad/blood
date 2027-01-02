@@ -7,6 +7,38 @@ namespace garden.core
 pub struct Decided { pub text: str, pub by: str = "", pub at: str = "" }
 pub fn Ticket.decided_by(t: Ticket, c: Criterion) -> Option<Decided> { for d in t.decided { if d.text == c.text { return .Some(d.clone()) } }; .None }
 
+/// Both of these of one ticket, in a row of their own beside the recordings: an older Garden that writes the ticket anew leaves
+/// out what it doesn't know, and would open the gate.
+@derive(Eq, Show, std.Json)
+pub struct Proving { pub proof: str, pub each: bool = false, pub decided: Vec<Decided> = [], pub at: str = "" }
+pub fn proof_row(id: str) -> str { let code = parted(id).0; "proof-${if code == "" { id.clone() } else { code }}" }
+/// The board with what those rows say.
+pub fn Board.proven_by(g: Board, rows: Vec<Proving>) -> Board {
+    let out = g.clone()
+    for r in rows { for i in 0..out.tickets.len() { if proof_row(out.tickets[i].id) == proof_row(r.proof) { out.tickets[i].each = r.each; out.tickets[i].decided = r.decided.clone() } } }
+    out
+}
+
+/// A ticket's criteria with these words: one whose words stay keeps its id, also when others before it go, for the tests are
+/// tagged with it. One with other words in the same place keeps that too. A new one gets a number that none ever had.
+pub fn renumbered(was: Vec<Criterion>, texts: Vec<str>, gone: Vec<Event>) -> Vec<Criterion> {
+    let most: u64 = 0
+    for c in was { most = std.num.max(most, ac_number(c.id)) }
+    for e in gone { most = std.num.max(most, ac_number(e.gate)) }
+    let (out, used): (Vec<Criterion>, Vec<str>) = ([], [])
+    let plain_ = criteria(texts)
+    for i in 0..plain_.len() {
+        let id: str = ""
+        for c in was { if c.text == plain_[i].text && !among(used, c.id) { id = c.id.clone(); break } }
+        if id == "" && i < was.len() && !plain_.any(|x: Criterion| -> bool { x.text == was[i].text }) && !among(used, was[i].id) { id = was[i].id.clone() }
+        if id == "" { most += 1; id = "AC-$most" }
+        used.push(id.clone())
+        out.push(Criterion { id, text: plain_[i].text.clone() })
+    }
+    out
+}
+fn ac_number(id: str) -> u64 { if id.starts_with("AC-") { id[3..].parse_u64() ?? 0 } else { 0 } }
+
 /// The tests of a ticket's own use cases that are tagged with one of its criteria. Without use cases it has none: every
 /// ticket has an AC-1, and the other tickets' tests say nothing about this one.
 pub fn proof(t: Ticket, c: Criterion, tests: Vec<Test>) -> Vec<Test> { if t.cases.is_empty() { [] } else { proving(t, c, tests) } }
@@ -19,13 +51,16 @@ pub fn unproven(t: Ticket, tests: Vec<Test>) -> Vec<Criterion> {
     out
 }
 /// What keeps a ticket whose criteria each need a test from having them all proven at `head`.
-fn lacking_proof(t: Ticket, tests: Vec<Test>, head: str) -> Vec<str> {
+fn lacking_proof(a: App, t: Ticket, tests: Vec<Test>, head: str) -> Vec<str> {
     let (without, unpassed_): (Vec<str>, Vec<str>) = ([], [])
     if !t.each { return [] }
     for c in t.plan.criteria {
         if t.decided_by(c) is .Some(_) { continue }
         let mine = proof(t, c, tests)
         if mine.is_empty() { without.push(c.id.clone()); continue }
+        // A ticket doesn't wait for a benchmark that it can do without, and so for none that only this proves.
+        let must = t.waited_for(a)
+        if !mine.any(|x: Test| -> bool { x.cases().any(|k: str| -> bool { among(must, k) }) }) { continue }
         if !mine.any(|x: Test| -> bool { if x.last is .Some(o) { o.passed && same(o.commit, head) } else { false } }) { unpassed_.push(c.id.clone()) }
     }
     let out: Vec<str> = []
@@ -60,22 +95,28 @@ pub fn recast(was: Vec<Criterion>, now: Vec<Criterion>) -> Vec<(str, str, str)> 
 /// tests, and a commit that nobody looked at yet has none to compare.
 pub fn vanished(was: Ticket, now: Ticket) -> Vec<str> {
     let out: Vec<str> = []
-    if was.listed_at == "" || now.listed_at == "" || was.cases != now.cases || was.app != now.app { return out }
+    if now.cases.is_empty() || was.listed_at == "" || now.listed_at == "" || was.cases != now.cases || was.app != now.app { return out }
     for x in was.listed { if !now.listed.any(|y: Test| -> bool { y.name == x.name }) && !among(out, x.name) { out.push(x.name.clone()) } }
     out
 }
 
+/// What the history says of the criteria of the ticket `id` that were taken out.
+fn Board.taken_out(g: Board, id: str) -> Vec<Event> { match g.ticket(id) { .Some(i) => g.recast_of(i), .None => [] } }
 /// What of the ticket's history is about its proof, the newest first: criteria as they were before, and tests that are gone
 /// and haven't come back.
 pub fn Board.recast_of(g: Board, i: u64) -> Vec<Event> requires i < g.tickets.len() {
     let (t, out): (Ticket, Vec<Event>) = (g.tickets[i].clone(), [])
     let code = parted(t.id).0
-    for e in g.recast {
-        if e.ticket != t.id && (code == "" || parted(e.ticket).0 != code) { continue }
+    let names = names_now(g.recast)
+    let all = g.recast.clone()
+    // The newest first, so that a test that went twice has the last time.
+    all.sort_by(|a: Event, b: Event| -> Ordering { if a.at > b.at { .Less } else if a.at < b.at { .Greater } else { a.gate.cmp(b.gate) } })
+    for e in all {
+        if e.event == "ticket-renamed" { continue }
+        if called(names, e.ticket) != t.id && (code == "" || parted(e.ticket).0 != code) { continue }
         if e.event == "test-gone" && (t.listed.any(|x: Test| -> bool { x.name == e.was }) || out.any(|y: Event| -> bool { y.event == e.event && y.was == e.was })) { continue }
         out.push(e.clone())
     }
-    out.sort_by(|a: Event, b: Event| -> Ordering { if a.at > b.at { .Less } else if a.at < b.at { .Greater } else { a.gate.cmp(b.gate) } })
     out
 }
 /// One of those in a sentence. `when` is how the reader says its time.
@@ -126,6 +167,28 @@ test "what was changed or taken out of the criteria is told from what only moved
     assert recast(was, []).len() == 3
 }
 fn a_test(name: str) -> Test { Test { id: name.clone(), app: "shop", name: name.clone(), file: "a.robot" } }
+fn ids(all: Vec<Criterion>) -> str { let out: Vec<str> = []; for c in all { out.push("${c.id} ${c.text}") }; joined(out, ", ") }
+test "a criterion keeps its id while its words stay, and no number comes twice" {
+    let was = criteria(["It pays", "It thanks", "It refunds"])
+    assert ids(renumbered(was, ["It thanks", "It refunds"], [])) == "AC-2 It thanks, AC-3 It refunds"
+    assert ids(renumbered(was, ["It pays", "It thanks twice", "It refunds", "It waves"], [])) == "AC-1 It pays, AC-2 It thanks twice, AC-3 It refunds, AC-4 It waves"
+    assert ids(renumbered(was, ["It refunds", "It pays", "It thanks"], [])) == "AC-3 It refunds, AC-1 It pays, AC-2 It thanks"
+    assert ids(renumbered(criteria(["It pays"]), ["It pays", "It waves"], [Event { event: "criterion-removed", at: "1", gate: "AC-2", was: "It thanks" }])) == "AC-1 It pays, AC-3 It waves"
+    assert renumbered([], ["It pays"], [])[0].id == "AC-1"
+}
+test "an older Garden that leaves them out takes neither the rule nor a person's word from a ticket" {
+    let g = Board { tickets: [Ticket { id: "abcd2-other-words" }, Ticket { id: "old" }] }
+    let now = g.proven_by([Proving { proof: "abcd2-t", each: true, decided: [Decided { text: "It is nice" }] }])
+    assert now.tickets[0].each && now.tickets[0].decided.len() == 1 && !now.tickets[1].each
+}
+test "a criterion that only an optional benchmark proves keeps no ticket waiting" {
+    let a = App { id: "shop", name: "Shop", scenarios: [Scenario { id: "buy", name: "Buy", cases: [Case { id: "pay", name: "Pay" }, Case { id: "quick", name: "Quick", benchmark: .Some(Benchmark { measure: "time", unit: "ms" }) }] }] }
+    let t = Ticket { id: "t", app: "shop", each: true, cases: ["shop/buy/pay", "shop/buy/quick"], plan: Plan { criteria: criteria(["It is quick"]) } }
+    let x = Test { id: "x", app: "shop", name: "Quick", file: "a.robot", tags: ["AC-1", "case:shop/buy/quick"] }
+    assert lacking_proof(a, t, [x.clone()], "abc").is_empty()
+    t.required = ["shop/buy/quick"]
+    assert lacking_proof(a, t, [x], "abc").len() == 1
+}
 test "a test that the next commit doesn't have is named until it is back" {
     let t = Ticket { id: "abcd2-t", app: "shop", cases: ["shop/buy/pay"], listed: [a_test("Pays"), a_test("Thanks")], listed_at: "aaa" }
     let u = t.clone()

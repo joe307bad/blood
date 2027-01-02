@@ -1,6 +1,6 @@
 """Robot keywords for what proves a ticket's criteria: .garden/core/proof.blood. A shop with real runs of Robot, the real
 `garden mcp`, the Garden that is installed here as an older one, and both apps."""
-import json, os, re, shutil, sqlite3, subprocess
+import json, os, re, shutil, subprocess
 
 from robot.api import logger
 from robot.api.deco import keyword, library
@@ -10,6 +10,7 @@ from asking import OLDER
 import dots
 from measuring import measuring
 from origins import Session
+from posting import mark_of
 
 DECIDE = 93  # garden/app/screens.blood
 PAY, LIST = 'shop/buy/pay', 'shop/buy/list'
@@ -69,6 +70,9 @@ class proving(measuring):
         said = a.call('save_ticket', **dict(dict(id='card', name='Pay by card', app='shop', criteria=CRITERIA, cases=[PAY], branch='main'), **more))
         a.end()
         self.ticket = re.search(r'Saved (\S+)', said)[1]
+        # Once the installed Garden has this too, it makes no tickets like those from before.
+        if older and self._count("select id from recordings where id like 'proof-%'"):
+            BuiltIn().skip('The Garden that is installed here asks for a test of each criterion already.')
         return said
 
     def _run(self):
@@ -84,10 +88,6 @@ class proving(measuring):
         a.end()
         logger.info(said)
         return said
-
-    def _place(self):
-        with sqlite3.connect(self.db) as c:
-            return [id for (id,) in c.execute('SELECT id FROM tickets ORDER BY at, id')].index(self.ticket)
 
     def _page(self, kind, name, *words, never=(), press=None, down=0):
         """The ticket in an app, after a button was pressed there, or the page went down."""
@@ -196,12 +196,12 @@ class proving(measuring):
         """Presses that no test can prove AC-2, sees it, and takes it back. An agent is told both, and can't do it itself."""
         self._ticket(criteria=['Somebody can pay', 'It looks friendly'])
         self._run(), self._asks('check_gates')
-        arg = self._place() * 1000 + 2
-        self._page(kind, 'proof-%s-decided' % kind, 'AC-2: It looks friendly', 'Decided by', press=arg + 1, never=('No Test Can Prove',))
+        arg = lambda yes: mark_of('%s\n%s\nIt looks friendly' % (self.ticket, yes))
+        self._page(kind, 'proof-%s-decided' % kind, 'AC-2: It looks friendly', 'Decided by', press=arg('decided'), never=('No Test Can Prove',))
         said = self._asks('show_ticket')
         assert 'decided by a person, not by a test, 20' in said and ('passed', 'Scenario passed') in gates(said), said
         assert ('passed', 'Scenario passed') in gates(self._asks('check_gates'))
-        self._page(kind, 'proof-%s-taken-back' % kind, 'No Test Can Prove AC-2', press=arg, never=('Decided by',))
+        self._page(kind, 'proof-%s-taken-back' % kind, 'No Test Can Prove AC-2', press=arg(''), never=('Decided by',))
         said = self._asks('check_gates')
         assert 'decided by' not in said and ('not passed', 'Scenario passed') in gates(said), said
         kinds = [json.loads(v)['event'] for (v,) in self._count("select recording from recordings where id like 'event-criterion-%' order by at")]

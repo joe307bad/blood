@@ -177,8 +177,10 @@ pub fn Book.board(mut b: Book) -> garden.core.Board needs { std.sys.Fs, std.sys.
     for t in b.begun("required-")? { try { needs.push(std.json.decode<garden.core.Required>(t)?) } catch { std.json.Bad { .. } => {} } }
     for t in b.begun("github-")? { try { g.told.push(std.json.decode<garden.core.Told>(t)?) } catch { std.json.Bad { .. } => {} } }
     for t in b.begun("asked-")? { try { g.asked.push(std.json.decode<garden.core.Asked>(t)?) } catch { std.json.Bad { .. } => {} } }
-    for k in ["criterion-changed-", "criterion-removed-", "test-gone-"] { for t in b.begun("event-$k")? { try { g.recast.push(std.json.decode<garden.core.Event>(t)?) } catch { std.json.Bad { .. } => {} } } }
-    g.measured_by(marks, needs)
+    for k in ["criterion-changed-", "criterion-removed-", "test-gone-", "ticket-renamed-"] { for t in b.begun("event-$k")? { try { g.recast.push(std.json.decode<garden.core.Event>(t)?) } catch { std.json.Bad { .. } => {} } } }
+    let proofs: Vec<garden.core.Proving> = []
+    for t in b.begun("proof-")? { try { proofs.push(std.json.decode<garden.core.Proving>(t)?) } catch { std.json.Bad { .. } => {} } }
+    g.measured_by(marks, needs).proven_by(proofs)
 }
 
 /// Every event that was kept, in the order they were written down: see garden/core/history.blood.
@@ -288,6 +290,11 @@ fn Book.keep_marks(mut b: Book, before: garden.core.Board, after: garden.core.Bo
         let r = garden.core.Required { required: t.id.clone(), cases: t.required.clone(), at: now() }
         b.put("recordings", r.id(), std.json.encode(r))?
     }
+    for t in after.tickets {
+        let (each, decided): (bool, Vec<garden.core.Decided>) = match before.ticket(t.id) { .Some(i) if before.tickets[i].id == t.id => (before.tickets[i].each, before.tickets[i].decided.clone()), _ => (false, []) }
+        if each != t.each || decided != t.decided { b.put("recordings", garden.core.proof_row(t.id), std.json.encode(garden.core.Proving { proof: t.id.clone(), each: t.each, decided: t.decided.clone(), at: now() }))? }
+    }
+    for t in before.tickets { if (t.each || !t.decided.is_empty()) && !after.tickets.any(|x: garden.core.Ticket| -> bool { garden.core.proof_row(x.id) == garden.core.proof_row(t.id) }) { b.gone("recordings", garden.core.proof_row(t.id))? } }
     for t in before.tickets { if t.required.len() > 0 { let still = false; for x in after.tickets { if x.id == t.id { still = true } }; if !still { b.gone("recordings", "required-${t.id}")? } } }
 }
 

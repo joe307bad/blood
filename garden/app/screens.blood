@@ -166,14 +166,13 @@ pub const ONLY_MERGED: u32 = 44
 pub const MERGE: u32 = 45
 /// What MERGE is about: the ticket's id, a line break, and `merged` or nothing.
 pub fn Model.marking(m: Model, arg: u64) -> Option<str> { if arg / 2 < m.board.tickets.len() { .Some("${m.board.tickets[arg / 2].id}\n${if arg % 2 == 1 { "merged" } else { "" }}") } else { .None } }
-/// A person says that no test can prove a criterion, or that one has to after all. `arg` is a thousand times the ticket, and
-/// twice the criterion, and one more to say so.
+/// A person says that no test can prove a criterion, or that one has to after all. `arg` is made of the ticket, the criterion's
+/// words and what is said of it: another ticket, or other words that came meanwhile, never stand in for what was pressed.
 pub const DECIDE: u32 = 93
 /// What DECIDE is about: the ticket's id, `decided` or nothing, and the criterion's own words, a line each.
 pub fn Model.deciding(m: Model, arg: u64) -> Option<str> {
-    let (i, n) = (arg / 1000, arg % 1000 / 2)
-    if i >= m.board.tickets.len() || n >= m.board.tickets[i].plan.criteria.len() { return .None }
-    .Some("${m.board.tickets[i].id}\n${if arg % 2 == 1 { "decided" } else { "" }}\n${m.board.tickets[i].plan.criteria[n].text}")
+    for t in m.board.tickets { for c in t.plan.criteria { for yes in ["decided", ""] { let what = "${t.id}\n$yes\n${c.text}"; if mark_of(what) == arg { return .Some(what) } } } }
+    .None
 }
 const SORTS: [str; 3] = ["Added", "Name", "Progress"]
 const BY_NAME: u64 = 1

@@ -213,13 +213,12 @@ fn proof(m: Model, i: u64, mut body: Vec<plasma.View>) {
     if t.cases.is_empty() && !open.is_empty() { items.push(plasma.note("The ticket has no use cases yet, so nothing proves its criteria.")) }
     for n in 0..t.plan.criteria.len() {
         let c = t.plan.criteria[n]
-        let at = i * 1000 + n * 2
         if t.decided_by(c) is .Some(d) {
             items.push(.Row { space: .Snug, items: [.Image { symbol: .People, color: .Accent, spoken: .Says { text: "Decided by a person" } }, .Column { space: .Tight, items: [plasma.text("${c.id}: ${c.text}", .Body), plasma.note("Decided by ${d.by}, not by a test, ${moment(d.at)}")] }] })
-            items.push(.Press { button: plasma.Button.new("${c.id} Needs a Test", plasma.Msg { kind: DECIDE, arg: at }) })
+            items.push(.Press { button: plasma.Button.new("${c.id} Needs a Test", plasma.Msg { kind: DECIDE, arg: mark_of("${t.id}\n\n${c.text}") }) })
         } else if open.any(|x: garden.core.Criterion| -> bool { x.id == c.id }) {
             items.push(.Row { space: .Snug, items: [.Image { symbol: .Circle, color: .Secondary, spoken: .Says { text: "Not proven" } }, .Column { space: .Tight, items: [plasma.text("${c.id}: ${c.text}", .Body), plasma.note(if t.cases.is_empty() { "Nothing proves it yet" } else { "No test of its use cases proves it yet" })] }] })
-            if !t.cases.is_empty() { items.push(.Press { button: plasma.Button.new("No Test Can Prove ${c.id}", plasma.Msg { kind: DECIDE, arg: at + 1 }) }) }
+            if !t.cases.is_empty() { items.push(.Press { button: plasma.Button.new("No Test Can Prove ${c.id}", plasma.Msg { kind: DECIDE, arg: mark_of("${t.id}\ndecided\n${c.text}") }) }) }
         }
     }
     if !items.is_empty() { body.push(.Group { title: "Without a Test", items }) }
@@ -415,8 +414,8 @@ test "a ticket's page says which criteria nothing proves, which a person decides
     m.ticket = .Some(0)
     said = shown_text(m)
     assert said.contains("No Test Can Prove AC-2") && !said.contains("No Test Can Prove AC-1") && plasma.audit(draw(m)) == []
-    let what = m.deciding(3) ?? ""
-    assert what == "abcd2-card\ndecided\nIt looks good" && m.deciding(4) is .None && m.deciding(1000) is .None
+    let what = "abcd2-card\ndecided\nIt looks good"
+    assert m.deciding(mark_of(what)) == .Some(what) && m.deciding(mark_of("abcd2-card\ndecided\nIt sings")) is .None
     g = g.decide("card", "It looks good", true, "a person", "2027-01-02T10:00:00Z")?
     g.recast = [garden.core.Event { event: "criterion-changed", at: "2027-01-02T09:00:00Z", ticket: "abcd2-card", gate: "AC-1", was: "It pays at once", by: "an agent" }, garden.core.Event { event: "test-gone", at: "2027-01-02T08:00:00Z", ticket: "abcd2-card", was: "Somebody waves", commit: "abcdef1234" }]
     m = Model.new(g, tests)
