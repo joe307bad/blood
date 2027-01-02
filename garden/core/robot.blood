@@ -53,7 +53,9 @@ pub fn look_again(app: str, known: Vec<Test>, found: Vec<Test>) -> Vec<Test> fai
 
 /// The criteria a test proves, from tags such as `AC-1`.
 pub fn Test.proves(t: Test, criterion: str) -> bool { for g in t.tags { if g.upper() == criterion.upper() { return true } }; false }
-pub fn Test.cases(t: Test) -> Vec<str> { let out: Vec<str> = []; for g in t.tags { if g.lower().starts_with("case:") { out.push(g[5..].trim().clone()) } }; out }
+pub fn Test.cases(t: Test) -> Vec<str> { cases_in(t.tags) }
+/// The use cases that tags name, as app/scenario/case.
+fn cases_in(tags: Vec<str>) -> Vec<str> { let out: Vec<str> = []; for g in tags { if g.lower().starts_with("case:") { out.push(g[5..].trim().clone()) } }; out }
 
 /// One run of `robot`, as it is shown: every test in it with its pictures and video.
 @derive(Eq, Show, std.Json)

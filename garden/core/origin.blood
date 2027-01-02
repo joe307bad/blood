@@ -94,12 +94,17 @@ pub struct Worker { pub agent: str, pub kind: str = "" }
 
 fn Worker.add(mut all: Vec<Worker>, w: Worker) { for x in all { if x == w { return } }; all.push(w.clone()) }
 
-/// Who works on a ticket's gate now: those who said so, and those whose turn has a run going on for the ticket. Each once.
-pub fn Ticket.at_work(t: Ticket, g: Gate, machines: Vec<Machine>, turns: Vec<Turn>, now: str) -> Vec<Worker> {
+/// Who works on a ticket's gate now: those who said so, those who hold a turn for the ticket, also between two tests, and,
+/// unless it is `done`, those who run a test of one of its use cases now, whatever their turn is for. Each once.
+pub fn Ticket.at_work(t: Ticket, g: Gate, machines: Vec<Machine>, turns: Vec<Turn>, now: str, done: bool = false) -> Vec<Worker> {
     let out: Vec<Worker> = []
     for m in machines { for w in t.workers(g.id, [m.clone()], now) { Worker.add(mut out, Worker { agent: w.clone(), kind: m.kind.clone() }) } }
-    if g.needs == "scenario" || g.needs == "results" {
-        for x in turns { if x.ticket != "" && is_ticket(t, x.ticket) && x.reporting(now) { Worker.add(mut out, Worker { agent: if x.agent == "" { "an agent" } else { x.agent.clone() }, kind: kind_there(x.machine, machines) }) } }
+    if g.needs == "scenario" || g.needs == "results" || g.needs == "pictures" {
+        for x in turns {
+            let for_it = x.is_for(t) && (x.reporting(now) || x.held(now))
+            if !for_it && !done && t.merged == "" { for y in x.live.tests { if x.at_test(y, now) && t.counts(x.app, y, g) { for_it = true } } }
+            if for_it { Worker.add(mut out, Worker { agent: if x.agent == "" { "an agent" } else { x.agent.clone() }, kind: kind_there(x.machine, machines) }) }
+        }
     }
     out
 }
@@ -156,6 +161,7 @@ test "who runs a ticket's tests is at work on them, without having said so" {
     x.ticket = "go"
     assert t.at_work(gates[2], [], [x.clone()], now) == [Worker { agent: "Helper" }]
     // Silent for a while, or for another ticket.
+    x.heard = "2026-12-27T13:00:00Z"
     assert t.at_work(gates[2], [], [x.clone()], "2026-12-27T14:00:30Z") == []
     x.ticket = "other"
     assert t.at_work(gates[2], [], [x], now) == []

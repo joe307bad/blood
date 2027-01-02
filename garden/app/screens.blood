@@ -499,6 +499,7 @@ fn app_page(m: Model, i: u64, mut s: plasma.Screen) {
     s.subtitle = if a.id == a.name { "" } else { a.id.clone() }
     s.body.push(verdict(t.total() > 0 && left == 0, if t.total() == 0 { "No use cases yet" } else if left == 0 { "Every use case passes" } else if t.failing > 0 { "Something fails" } else { "Not finished" }, "${t.passing} of ${count(t.total(), "use case", "use cases")} pass"))
     if a.about != "" { s.body.push(plasma.text(a.about, .Body)) }
+    for i in runs_now(m) { if m.turns[i].app == a.id { run_views(m, m.turns[i], .None, mut s.body) } }
     diagnostics(m, a, mut s.body)
     if a.source is .Some(from) {
         // The scenarios are the repository's, as they were at one commit.
@@ -749,6 +750,8 @@ fn case_page(m: Model, i: u64, j: u64, k: u64, mut s: plasma.Screen) {
             let now = live_tests(m, a, sc, c)
             let names: Vec<str> = []
             for (i, n) in now { body.push(live_view(m, m.turns[i], n)); names.push(m.turns[i].live.tests[n].name.clone()) }
+            let told: Vec<u64> = []
+            for (i, _) in now { if runs(m, m.turns[i]) && !told.contains(i) { told.push(i); run_views(m, m.turns[i], .Some(path.clone()), mut body) } }
             if now.is_empty() { body.push(verdict(state == .Passing, titled(state.text()), if tests.is_empty() { "Nothing has run yet" } else { count(tests.len(), "test", "tests") })) }
             for t in tests { if !garden.core.among(names, t.name) { test_views(m, t, mut body) } }
         }
@@ -860,6 +863,7 @@ pub fn Model.lively(m: Model) -> bool {
 pub fn Model.fell_silent(m: Model, seconds: u64) -> bool {
     for x in m.machines { for w in x.working { let end = unix(w.at) + garden.core.GONE; if unix(m.now) >= end && unix(m.now) < end + seconds { return true } } }
     for t in m.turns { let end = unix(t.live.at) + garden.core.SILENT; if t.live.running && unix(m.now) >= end && unix(m.now) < end + seconds { return true } }
+    for t in m.turns { let end = unix(t.beat) + garden.core.GONE; if t.started != "" && t.beat != "" && unix(m.now) >= end && unix(m.now) < end + seconds { return true } }
     false
 }
 fn runs_now(m: Model) -> Vec<u64> { let out: Vec<u64> = []; for i in 0..m.turns.len() { if runs(m, m.turns[i]) { out.push(i) } }; out }
@@ -899,6 +903,13 @@ fn run_at(m: Model, t: garden.core.Turn) -> plasma.Msg {
     match m.board.app(t.app) { .Some(a) => show(m, garden.core.Spot { app: a }), .None => plasma.Msg { kind: VIEW, arg: APPS } }
 }
 
+/// Whether what a run said of a test is recorded by now: the result is from after that run's last word.
+fn handed_in(m: Model, t: garden.core.Turn, x: garden.core.LiveTest, o: garden.core.Outcome) -> bool {
+    if x.state == "" || x.state == "running" { return false }
+    for r in t.live.runs { if r.id == x.run { return !r.running && unix(o.at) >= unix(r.at) } }
+    !runs(m, t) && unix(o.at) >= unix(t.live.at)
+}
+
 /// The use case's tests in runs that go on, or that have ended and weren't handed in yet: which
 /// turn, and which of its tests.
 fn live_tests(m: Model, a: garden.core.App, sc: garden.core.Scenario, k: garden.core.Case) -> Vec<(u64, u64)> {
@@ -912,7 +923,7 @@ fn live_tests(m: Model, a: garden.core.App, sc: garden.core.Scenario, k: garden.
             let mine = false
             for tag in x.tags { if garden.core.is_about(tag, a, sc, k) { mine = true } }
             // Handed in: the recorded result says all this, and more.
-            for r in m.tests { if r.app == a.id && r.name == x.name { if r.last is .Some(o) { if unix(o.at) >= unix(t.live.at) && !runs(m, t) { mine = false } } } }
+            for r in m.tests { if r.app == a.id && r.name == x.name { if r.last is .Some(o) { if handed_in(m, t, x, o) { mine = false } } } }
             if mine { out.push((i, n)) }
         }
     }
@@ -1058,7 +1069,7 @@ fn ticket_table(m: Model, which: Vec<u64>, stands: Vec<Vec<garden.core.Standing>
             let applies = false
             let own = false
             let who: Vec<garden.core.Worker> = []
-            for g in mine { if g.id == id { applies = true; own = has_pull && g.about_pull(); who = t.at_work(g, m.machines, m.turns, m.now) } }
+            for g in mine { if g.id == id { applies = true; own = has_pull && g.about_pull(); who = t.at_work(g, m.machines, m.turns, m.now, garden.core.all_passed(now)) } }
             let stood: Option<garden.core.Standing> = .None
             for x in now { if x.gate == id && x.passed { stood = .Some(x.clone()) } }
             // Nobody has failed at a gate that was never checked.

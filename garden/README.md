@@ -125,7 +125,7 @@ Garden is driven by agents, over MCP. [`.mcp.json`](../.mcp.json) offers it to a
 | `rename`, `remove` | Gives anything another name or id, or takes it away |
 | `tickets`, `show_ticket`, `save_ticket` | Tickets with their plans, and how far each is through its gates |
 | `diagnose` | Checks what an application needs on this machine, and installs what is missing |
-| `start_work`, `end_work` | Says which gate of which ticket the agent is at, and that it stopped. An outline turns around that gate's dot in Track, on every device of the team. It proves nothing and changes no gate |
+| `start_work`, `end_work` | Says which gate of which ticket the agent is at, and that it stopped. An outline turns around that gate's dot in Track, on every device of the team. It proves nothing and changes no gate. Tests need none of it: while they run, the outline turns for every ticket that has their use case |
 | `start_run`, `end_run` | Takes and gives up a turn in this machine's queue |
 | `add_evidence` | Hands in a run's folder or one `output.xml`, or a number, a picture or a link for one gate |
 | `check_gates` | Finds the pull request's newest commit, reads the tests again, and works out every gate |

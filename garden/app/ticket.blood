@@ -232,6 +232,7 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     s.body.push(.Column { space: .Snug, items: top })
     // What is being written comes first: nobody should have to look for it.
     if m.editing && !m.planning { writing(m, i, false, mut s.body); writing(m, i, true, mut s.body) } else { writing(m, i, true, mut s.body); writing(m, i, false, mut s.body) }
+    for x in m.turns { run_here(m, t, x, mut s.body) }
     if all.len() > 0 {
         let items: Vec<plasma.View> = []
         let backs = backing_of(m, i)
