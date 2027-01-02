@@ -162,6 +162,27 @@ id = "number"
 name = "A benchmark is a gate with a number and a limit"
 
 [[scenario]]
+id = "guided"
+name = "An agent is told what to do next"
+about = "What an agent would have to remember or work out, Garden says: how a ticket is done, what is left, and where to run it."
+
+[[scenario.case]]
+id = "next"
+name = "An agent is told how a ticket is done, and what to do next"
+
+[[scenario.case]]
+id = "left"
+name = "A turn for a ticket runs only the tests that are left, where its commit is"
+
+[[scenario.case]]
+id = "commit"
+name = "No result is filed under a commit that isn't there, or that isn't what ran"
+
+[[scenario.case]]
+id = "folder"
+name = "A run in several parts is handed in as one"
+
+[[scenario]]
 id = "queue"
 name = "Machines take turns"
 
@@ -393,6 +414,14 @@ name = "Its own tests are quick and to be trusted"
 id = "side-by-side"
 name = "All tests run side by side, each once and in nobody's way"
 about = "tools/test.py. A group that is missing or didn't finish counts as failed."
+
+[[scenario.case]]
+id = "only-left"
+name = "Garden's own tests build and start only what the ones that are left need"
+
+[[scenario.case]]
+id = "pictures"
+name = "A run's screenshots are put in the pull request by one command"
 
 [[scenario]]
 id = "apps"

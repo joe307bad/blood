@@ -102,6 +102,7 @@ Two versions of one application tested at once on one machine would collide over
 - `start_run` asks for a turn to test an application at a branch and commit. It answers at once: either it is your turn, with the `robot` command that records the run, or what you wait for.
 - One version of an application runs at a time. Different applications run side by side.
 - An agent asks when it is ready to run tests, and keeps the turn for a short fix and a rerun. It calls `end_run` as soon as it has handed in the results, and before any longer editing; that lets the next one go.
+- Given a ticket, it takes the newest commit of the ticket's branch and the checkout that has it, names the tests that haven't passed there yet, and its command runs only those. Their names are also in `tests.txt` in the run's folder, for a project with a runner of its own. A commit that doesn't exist is refused.
 - While it waits, it calls `start_run` again every few minutes. One that hasn't for 10 minutes holds nobody up, and has its place again when it asks.
 - The agent that has the turn is told who waits for it, whenever it calls `start_run` or `add_evidence`.
 - A turn without test activity for 10 minutes passes to an agent that asks for it, and never while a run reports through Garden's listener. The one that had it is told, and its old `robot` command runs no test. If nobody asks, it stays.
@@ -126,7 +127,7 @@ Garden is driven by agents, over MCP. [`.mcp.json`](../.mcp.json) offers it to a
 | `diagnose` | Checks what an application needs on this machine, and installs what is missing |
 | `start_work`, `end_work` | Says which gate of which ticket the agent is at, and that it stopped. An outline turns around that gate's dot in Track, on every device of the team. It proves nothing and changes no gate |
 | `start_run`, `end_run` | Takes and gives up a turn in this machine's queue |
-| `add_evidence` | Hands in `output.xml`, or a number, a picture or a link for one gate |
+| `add_evidence` | Hands in a run's folder or one `output.xml`, or a number, a picture or a link for one gate |
 | `check_gates` | Finds the pull request's newest commit, reads the tests again, and works out every gate |
 
 None of them creates, changes or runs a Robot test. What a call leaves out stays as it was, and a bad change is refused with the reason.
