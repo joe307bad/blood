@@ -90,6 +90,12 @@ class showing(asking):
                 out.setdefault(part.split('\n')[0], []).append(to)
         return out
 
+    def _told(self, said):
+        """What an agent heard, for a picture that people see: without this machine's folders, and with a key that nobody takes
+        for a real one."""
+        said = re.sub(r"^.*?'text': '(.*)'}\], 'isError'.*$", r'\1', said, flags=re.S)
+        return said.replace(self.work, '~/work').replace(KEY, KEY[:8] + '... (made up)')
+
     @keyword
     def garden_writes_the_comment(self):
         """A part for each test, with the picture that it took, as people would see it."""
@@ -189,7 +195,7 @@ class showing(asking):
         self._ran(s)
         again = s.call('post_screenshots', ticket=TICKET)
         assert "Changed Garden's comment" in again and 'ghp' not in ' '.join(words_in(self._shown(self._ours()[0])[CASES['pay']][0]).split()), again
-        servers.picture('What may be private', [('Asked', first), ('One is fine', second), ('The other is covered', said)], 'shots-private')
+        servers.picture('What may be private', [(t, self._told(x)) for t, x in (('Asked', first), ('One is fine', second), ('The other is covered', said))], 'shots-private')
 
     @keyword
     def the_same_address_in_two_names_is_covered_in_both(self):
@@ -238,7 +244,7 @@ class showing(asking):
         finally:
             os.remove(hook)
             subprocess.run(['git', 'config', '--unset-all', 'remote.origin.pushurl'], cwd=self.shop)
-        servers.picture('What else is there stays', [("A stranger's comment", stranger['body']), ('The agent hears', said), ('With another address to push to', refused)], 'shots-others')
+        servers.picture('What else is there stays', [("A stranger's comment", stranger['body']), ('The agent hears', said), ('With another address to push to', self._told(refused))], 'shots-others')
 
     @keyword
     def an_older_garden_brings_no_old_pictures_back(self):

@@ -2,6 +2,7 @@
 Documentation     Garden puts a ticket's screenshots into its pull request: ticket ycwy5. GitHub is a pretended one on this machine.
 Resource          steps/garden.resource
 Library           steps/showing.py
+Library           steps/teamwork.py
 Suite Setup       Prepare
 Suite Teardown    Put Github Away
 Test Setup        The Shop Is As At First
