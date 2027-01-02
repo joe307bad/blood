@@ -167,7 +167,7 @@ A running test whose use case isn't in Garden yet opens its run, with its steps 
     Look Into The iPhone At    shop/sell/till\#results
     Press On iPhone    Shop Tests Running
     iPhone Should Say    running-iphone-unknown    A coupon is taken    Running now
-    iPhone Says Somewhere    A coupon is taken    After “Log    Claude    joes-mac    ${COMMIT}
+    iPhone Says Somewhere    A coupon is taken    After \u201cLog    Claude    joes-mac    ${COMMIT}
 
 Before a run's first test and between two, the dot opens that run, in both apps
     [Tags]    case:garden/work/icon    AC-7
