@@ -85,9 +85,9 @@ Each was left out in an empty project with the real `garden mcp`. `skipped.sh NA
 
 #### 7. Write honest criteria, and leave them
 
-- **Garden now:** The gate counts that there is at least one. Changing or removing one later is silent.
+- **Garden now:** The gate counts that there is at least one. Whoever changes or removes one is told what it was (since `agd73`), and nobody else is.
 - **Left out:** A ticket gets easier after the fact.
-- **Can people tell?** No. Nothing says that a criterion was there.
+- **Can people tell?** No. Nothing on the ticket says that a criterion was there.
 - **Code:** `garden/core/gates.blood: the plan has no acceptance criteria`
 - **Tried:** skipped.sh criteria-gone
 - **Instead:** **It stays with the agent, and people can see it.** Keep what was there, and show "AC-2 was removed on …, by …" on the ticket.

@@ -62,6 +62,8 @@ pub fn Limits.parse(who: str, text: str) -> Limits fails { Invalid } {
     only(doc, ["benchmark", "guardrail", "app", "need", "scenario"], "garden.toml")?
     let p = Limits {}
     for b in doc.get_array("benchmark") ?? [] {
+        // One for a use case is Garden's: its Robot test hands the number in.
+        if b.get_str("case") is .Some(_) { continue }
         let name = need(b, "name", "benchmark")?
         let at = "benchmark $name"
         only(b, ["name", "run", "before", "metric", "unit", "samples", "warmup", "settle_ms", "baseline"], at)?

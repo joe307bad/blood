@@ -1,16 +1,24 @@
 /// What an agent does next for a ticket, so that it needn't remember the steps or work them out.
 namespace garden.core
 
-/// The tests of a commit that count for a ticket and haven't passed there yet. `found` is what the
+/// The tests of a commit that count for a ticket and haven't passed there yet, without benchmarks that it can do without. `found` is what the
 /// commit's files hold; `known` and `runs` are what Garden has seen run.
-pub fn left_to_run(t: Ticket, found: Vec<Test>, known: Vec<Test>, runs: Vec<Recording>, commit: str) -> Vec<Test> {
+pub fn left_to_run(t: Ticket, found: Vec<Test>, known: Vec<Test>, runs: Vec<Recording>, commit: str, a: App = App { id: "" }) -> Vec<Test> {
     let u = t.clone()
+    u.cases = t.waited_for(a)
+    // Without any it would count the tests of its criteria.
+    if u.cases.is_empty() && !t.cases.is_empty() { return [] }
     u.head = commit.clone()
     u.listed = t.listing(found)
     u.listed_at = commit.clone()
     let out: Vec<Test> = []
-    for x in own_tests(u, known, runs) {
+    let mine = own_tests(u, known, runs)
+    // A benchmark isn't done when its test has passed, but when its number is there and in range.
+    let lacking: Vec<str> = []
+    for k in u.cases { if a.benchmark(k) is .Some(b) { if b.lacks(a, k, of_case(u, k, mine)) != "" { lacking.push(k.clone()) } } }
+    for x in mine {
         let done = if x.last is .Some(o) { o.passed && same(o.commit, commit) } else { false }
+        for k in x.cases() { if among(lacking, k) { done = false } }
         if !done { out.push(x.clone()) }
     }
     out

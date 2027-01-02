@@ -104,10 +104,10 @@ $(echo "$out" | sed -n '/acceptance criteria/,$p' | head -5)" ;;
   turn-gone) # Robot runs with Garden's listener after the turn has ended: no test runs.
     shop; session 3; out=$(ask 3 'start_run {"app":"shop","agent":"Claude"}'); ask 3 'end_run {}' >/dev/null
     run "$out"; has "$(cat ran.txt)" "call start_run again"; told "robot, after end_run" "$(grep -o "This run's turn.*" ran.txt | head -1)" ;;
-  criteria-gone) # A criterion is taken out after everything passed, and nobody is told.
+  criteria-gone) # A criterion is taken out after everything passed. Who takes it out is told what it was, and nobody else.
     shop; agent 'save_ticket {"id":"go","criteria":["People can pay","People get their money back"]}' >/dev/null; green; agent 'check_gates {"ticket":"go"}' >/dev/null; has "$(garden tickets)" "go): 4 of 4"
-    out=$(agent 'save_ticket {"id":"go","criteria":["People can pay"]}'); hasnt "$out" "money back"; has "$(garden tickets)" "go): 4 of 4"; hasnt "$(garden ticket go || true)" "money back"
-    told "AC-2 was taken out" "$(gate "AC written")" ;;
+    out=$(agent 'save_ticket {"id":"go","criteria":["People can pay"]}'); has "$out" "People get their money back"; has "$(garden tickets)" "go): 4 of 4"; hasnt "$(garden ticket go || true)" "money back"
+    told "The agent that took AC-2 out" "$(said "$out")"; told "What people see" "$(gate "AC written")" ;;
   wrong-pr) # Any address is taken for the pull request. When it can't be read, what was known before counts.
     shop; green; out=$(agent 'check_gates {"ticket":"go"}'); has "$(garden tickets)" "go): 4 of 4"; has "$out" "GitHub didn't say"; hasnt "$(garden ticket go || true)" "GitHub didn't say"
     told "A pull request that isn't there: only the agent is told" "$(echo "$out" | grep -o "GitHub didn.t say[^\"]*")"; told "What people see" "$(garden tickets | grep go)" ;;

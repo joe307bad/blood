@@ -69,6 +69,10 @@ id = "refuse"
 name = "A bad call is explained, and changes nothing"
 
 [[scenario.case]]
+id = "alike"
+name = "A new ticket never takes the place of another one that is called alike"
+
+[[scenario.case]]
 id = "together"
 name = "Several agents work at once without losing anything"
 
@@ -742,6 +746,10 @@ id = "phone"
 name = "Every page of the iPhone app shows within a tenth of a second"
 
 [[scenario.case]]
+id = "press"
+name = "What shows can be pressed at once"
+
+[[scenario.case]]
 id = "network"
 name = "Both are as quick with a slow server, and with no network"
 
@@ -752,6 +760,39 @@ name = "A page opens before its pictures, and each appears when it arrives"
 [[scenario.case]]
 id = "place"
 name = "News shows within 10 seconds, and nobody loses their place or what they were writing"
+
+[[scenario]]
+id = "benchmarks"
+name = "Use cases that measure something"
+about = "How long a page takes, or how much memory: Garden keeps every number, and you say which are fine."
+
+[[scenario.case]]
+id = "mark"
+name = "A use case becomes a benchmark in garden.toml or in the app, with what it measures"
+
+[[scenario.case]]
+id = "optional"
+name = "A benchmark keeps no ticket from being done unless it is required, and the ticket shows it"
+
+[[scenario.case]]
+id = "required"
+name = "A ticket that requires a benchmark waits for a number in its range"
+
+[[scenario.case]]
+id = "runs"
+name = "A full run leaves benchmarks out, and they can run by themselves"
+
+[[scenario.case]]
+id = "kept"
+name = "Every number is kept with its commit, machine and time"
+
+[[scenario.case]]
+id = "range"
+name = "The range is set beside a chart or typed, and either limit may be left out"
+
+[[scenario.case]]
+id = "time"
+name = "Charts show each machine over time, with what is in range, without needing colour"
 
 [[scenario]]
 id = "origin"
@@ -792,6 +833,18 @@ about = "The part that shows is marked and in sight."
 [[scenario.case]]
 id = "slides"
 name = "A sort or a filter leaves its line where it was slid to"
+
+# What these use cases measure. Garden keeps the numbers; the range that is fine is set in the app.
+
+[[benchmark]]
+case = "speed/mac"
+measure = "time to show a page"
+unit = "ms"
+
+[[benchmark]]
+case = "speed/phone"
+measure = "time to show a page"
+unit = "ms"
 
 # How fast and small the Mac app must be, next to apps Apple ships: `sh .garden/bench.sh garden`, on a
 # Mac with macOS 26 or newer that nobody is using, because windows open in front of everything.

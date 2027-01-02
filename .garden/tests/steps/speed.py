@@ -95,13 +95,15 @@ class speed:
         return taken
 
     @keyword
-    def every_page_is_quick(self, kind, how, rounds):
+    def every_page_is_quick(self, kind, how, rounds, benchmark=''):
         """95 of 100 clicks on each page show it within the limit."""
         d = self._device(kind)
         calm()
         found = pages.measure(d, int(rounds), how)
         logger.info(f'<pre>{pages.report(found)}</pre>', html=True)
         logger.console(f'\n{kind}, {how}\n{pages.report(found)}')
+        if benchmark:  # Garden keeps it: the slowest page's time, which 95 of 100 clicks stay within
+            logger.info('benchmark %s: %.1f ms' % (benchmark, max(pages.share(all, .95) for all in found.values())))
         slow = {page: round(pages.share(all, .95)) for page, all in found.items() if pages.share(all, .95) > pages.LIMIT}
         d.start('track')
         time.sleep(4)

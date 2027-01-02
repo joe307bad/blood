@@ -29,9 +29,15 @@ pub struct Model {
     /// The page on which something was asked of the posts' site that isn't done yet; empty for none. It may take minutes, and
     /// holds up nothing else.
     pub posting: str = ""
+    /// The page whose button or limit is being done now, and what was asked for meanwhile, each with its page: the newest of each.
+    pub pressed: str = "", pub marks_wait: Vec<(str, str)> = []
+    /// Which of a benchmark's own pages is showing: see `SHEETS`.
+    pub sheet: str = ""
     /// Tests whose files the checkout that was last read doesn't have, and every run: a ticket's gates
     /// count what ran at its own commit.
     pub away: Vec<garden.core.Test> = [], pub runs: Vec<garden.core.Recording> = []
+    /// What benchmarks measured, the first number first.
+    pub numbers: Vec<garden.core.Measured> = []
     /// Which main view is showing: Track, until somebody turns to another.
     pub view: u64 = TRACK, pub ticket: Option<u64> = .None
     pub turns: Vec<garden.core.Turn> = [], pub machines: Vec<garden.core.Machine> = [], pub files: str = ""
@@ -200,9 +206,11 @@ pub const POSTS: u64 = POSTS_PAGE
 const DIAGNOSTICS: u64 = 3
 
 /// The parts of a use case, as named in a path after `#`, and how they are titled.
-const PARTS: [str; 7] = ["details", "scenario", "tickets", "dependencies", "setup", "verification", "results"]
+const PARTS: [str; 8] = ["details", "scenario", "tickets", "dependencies", "setup", "verification", "results", "benchmark"]
 const DETAILS: u64 = 0
 const RESULTS: u64 = 6
+/// What the use case measures, and its own pages: see garden/app/benchmarks.blood.
+const BENCHMARK: u64 = 7
 const BY_RUN: u64 = 0
 const BY_CREATED: u64 = 1
 
@@ -239,6 +247,8 @@ pub fn Model.stay(mut m: Model, old: Model) {
     m.looking = old.looking
     m.changing = old.changing
     m.posting = old.posting.clone()
+    m.pressed = old.pressed.clone()
+    m.marks_wait = old.marks_wait.clone()
 }
 
 /// Notes which tests each tag names. Every page asks that for many use cases, and reading every tag of
@@ -271,7 +281,7 @@ pub fn Model.path(m: Model) -> str {
     if m.view == QUEUES { return "queues" }
     if m.spots.is_empty() { return "apps" }
     let at = m.spots[m.showing]
-    let part = if at.case is .Some(_) && m.part != DETAILS { "#${PARTS[m.part]}" } else { "" }
+    let part = if at.case is .Some(_) && m.part != DETAILS { "#${PARTS[m.part]}${if m.part == BENCHMARK { m.sheet } else { "" }}" } else { "" }
     "${m.board.path_of(at)}${if m.all { "/*" } else { "" }}$part"
 }
 pub fn Model.go(mut m: Model, path: str) {
@@ -305,7 +315,8 @@ pub fn Model.go(mut m: Model, path: str) {
     // A use case's part, after `#`.
     let h = path.find("#") ?? path.len()
     let part: u64 = DETAILS
-    if h < path.len() { for x in 0..PARTS.len() { if PARTS[x] == path[h + 1..] { part = x } } }
+    let sheet: str = ""
+    if h < path.len() { for x in 0..PARTS.len() { if PARTS[x] == path[h + 1..] { part = x } }; for x in SHEETS { if x != "" && path[h + 1..] == "benchmark$x" { part = BENCHMARK; sheet = x.clone() } } }
     let path = path[..h].clone()
     let all = path.ends_with("/*")
     let at = try { m.board.find(garden.core.Path.parse(if all { path[..path.len() - 2].clone() } else { path.clone() })?)? } catch { _ => return }
@@ -313,6 +324,7 @@ pub fn Model.go(mut m: Model, path: str) {
     if all && at.scenario is .Some(_) { return }
     turn(mut m, APPS)
     place(mut m, number(m, at))
+    m.sheet = sheet
     m.all = all
     if all { m.scenario = .None }
 }
@@ -321,6 +333,7 @@ pub fn Model.go(mut m: Model, path: str) {
 fn place(mut m: Model, i: u64) {
     let (was, at) = (m.spots[m.showing].app, m.spots[i])
     m.showing = i
+    m.sheet = ""
     if at.scenario is .Some(_) { m.scenario = at.scenario } else if at.app != was { m.scenario = .None }
 }
 fn turn(mut m: Model, view: u64) { m.view = view; m.ticket = .None; m.attached = ""; m.unfit = ""; m.all = false; m.editing = false }
@@ -332,6 +345,7 @@ pub fn Model.here(m: Model) -> plasma.Msg {
     if m.view == SETTINGS && m.settings == TEAMS_PAGE { return to_page(m.sub) }
     if m.view == SETTINGS && m.settings == POSTS_PAGE { return to_posts(m.sub) }
     if m.view == SETTINGS { return plasma.Msg { kind: SETTING, arg: m.settings } }
+    if measured_here(m) is .Some(_) { for x in 1..SHEETS.len() { if SHEETS[x] == m.sheet { return to_sheet(m.showing, x) } } }
     if m.view == APPS && !m.all && m.part != DETAILS && m.spots.len() > 0 && m.spots[m.showing].case is .Some(_) { return part_of(m, m.showing, m.part) }
     if m.view == APPS && m.spots.len() > 0 { plasma.Msg { kind: if m.all { ALL } else { SHOW }, arg: m.showing } } else { plasma.Msg { kind: VIEW, arg: m.view } }
 }
@@ -347,7 +361,7 @@ pub fn Model.everywhere(m: Model) -> Vec<plasma.Msg> {
     // One ticket's editors.
     if m.board.tickets.len() > 0 { out.push(plasma.Msg { kind: EDIT, arg: 0 }); out.push(plasma.Msg { kind: EDIT_PLAN, arg: 0 }) }
     // One use case's every part: they are drawn alike for the others.
-    for i in 0..m.spots.len() { if m.spots[i].case is .Some(_) { for x in 1..PARTS.len() { out.push(part_of(m, i, x)) }; break } }
+    for i in 0..m.spots.len() { if m.spots[i].case is .Some(_) { for x in 1..PARTS.len() { out.push(part_of(m, i, x)) }; for x in 1..SHEETS.len() { out.push(to_sheet(i, x)) }; break } }
     for i in 0..m.spots.len() { out.push(plasma.Msg { kind: SHOW, arg: i }); if m.spots[i].scenario is .None { out.push(plasma.Msg { kind: ALL, arg: i }) } }
     out
 }
@@ -762,6 +776,7 @@ fn case_page(m: Model, i: u64, j: u64, k: u64, mut s: plasma.Screen) {
             if items.is_empty() { body.push(plasma.note("It depends on no other application. An agent names them in the use case's `uses` with `save_scenario`.")) } else { body.push(.Group { title: "Applications It Needs", items }) }
         }
         4 => tasks(c.setup, "Before Its Tests Run", "No setup tasks. An agent lists them in the use case's `setup` with `save_scenario`.", mut body)
+        BENCHMARK => benchmark_views(m, c, path, mut body)
         5 => tasks(c.verify, "After Its Tests Run", "No verification tasks. An agent lists them in the use case's `verify` with `save_scenario`.", mut body)
         _ => {
             // What goes on now comes first, and in place of how the same tests went before.
@@ -776,7 +791,7 @@ fn case_page(m: Model, i: u64, j: u64, k: u64, mut s: plasma.Screen) {
         }
     }
     let items: Vec<plasma.Part> = []
-    let names = ["Details", "Scenario", "Tickets", "Dependencies", "Setup Tasks", "Verification Tasks", "Results"]
+    let names = ["Details", "Scenario", "Tickets", "Dependencies", "Setup Tasks", "Verification Tasks", "Results", "Benchmark"]
     for x in 0..PARTS.len() { items.push(plasma.Part { title: names[x].clone(), message: part_of(m, m.showing, x) }) }
     s.body.push(.Sections { items, chosen: m.part, body })
 }
@@ -802,6 +817,12 @@ fn standing(m: Model, t: garden.core.Ticket) -> Vec<garden.core.Standing> { judg
 /// The same, and where the results of each gate come from.
 fn judged(m: Model, t: garden.core.Ticket) -> (Vec<garden.core.Standing>, Vec<garden.core.Backing>) {
     let a = m.board.app(t.app) ?? return ([], [])
+    let mine = own_here(m, t)
+    let stood = garden.core.standings(m.board.apps[a], t, mine)
+    (stood, garden.core.backings(m.board.apps[a], t, mine, stood, m.machines))
+}
+/// The tests that count for a ticket, each with its result at the ticket's own commit.
+fn own_here(m: Model, t: garden.core.Ticket) -> Vec<garden.core.Test> {
     let which: Vec<u64> = []
     // A ticket without use cases counts the tests that name a criterion.
     if t.cases.is_empty() { for i in 0..m.tests.len() { if may_count(t, m.tests[i]) { which.push(i) } } }
@@ -811,10 +832,7 @@ fn judged(m: Model, t: garden.core.Ticket) -> (Vec<garden.core.Standing>, Vec<ga
     let known: Vec<garden.core.Test> = []
     for n in 0..which.len() { if n == 0 || which[n] != which[n - 1] { known.push(m.tests[which[n]].clone()) } }
     for x in m.away { if may_count(t, x) { known.push(x.clone()) } }
-    let mine = garden.core.own_tests(t, known, m.runs)
-    let stood = garden.core.standings(m.board.apps[a], t, mine)
-    let backs = garden.core.backings(m.board.apps[a], t, mine, stood, m.machines)
-    (stood, backs)
+    garden.core.own_tests(t, known, m.runs)
 }
 fn may_count(t: garden.core.Ticket, x: garden.core.Test) -> bool {
     for y in t.listed { if y.id == x.id { return true } }
@@ -899,9 +917,12 @@ fn live_row(state: str, text: str, now: bool) -> plasma.View {
 }
 
 /// Where the use case that `tag` names is, if the application has it.
-fn tagged(m: Model, app: str, tag: str) -> Option<garden.core.Spot> {
+fn tagged(m: Model, app: str, tag: str) -> Option<garden.core.Spot> { tagged_in(m.board, app, tag) }
+/// Whether the dot may lead to this test: it is tagged with a use case that is there.
+pub fn leads_somewhere(g: garden.core.Board, t: garden.core.Test) -> bool { for tag in t.tags { if tagged_in(g, t.app, tag) is .Some(_) { return true } }; false }
+fn tagged_in(g: garden.core.Board, app: str, tag: str) -> Option<garden.core.Spot> {
     if !tag.starts_with("case:$app/") { return .None }
-    let at = try { m.board.find(garden.core.Path.parse(tag[5..].clone())?)? } catch { _ => return .None }
+    let at = try { g.find(garden.core.Path.parse(tag[5..].clone())?)? } catch { _ => return .None }
     if at.case is .Some(_) { .Some(at) } else { .None }
 }
 
@@ -1464,6 +1485,10 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
         PART => {
             let (i, part) = (msg.arg / PARTS.len(), msg.arg % PARTS.len())
             if i < m.spots.len() && m.spots[i].case is .Some(_) { turn(mut m, APPS); place(mut m, i); m.part = part }
+        }
+        SHEET => {
+            let (i, page) = (msg.arg / 8, msg.arg % 8)
+            if i < m.spots.len() && page < SHEETS.len() && m.spots[i].case is .Some(_) { turn(mut m, APPS); place(mut m, i); m.part = BENCHMARK; m.sheet = SHEETS[page].clone() }
         }
         CANCEL => if msg.arg < m.board.tickets.len() { if m.ticket != .Some(msg.arg) { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }; m.editing = false; m.close(msg.arg) }
         DISCARD => if msg.arg / 2 < m.board.tickets.len() { on(mut m, plasma.Msg { kind: CANCEL, arg: msg.arg / 2 }); m.discard(msg.arg / 2, msg.arg % 2 == 1) }

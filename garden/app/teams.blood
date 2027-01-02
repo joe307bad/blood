@@ -66,7 +66,7 @@ pub fn Model.deed(m: Model, arg: u64) -> str {
 }
 /// Whether something can be typed on the page that is showing. It isn't drawn again meanwhile.
 pub fn Model.teams_form(m: Model) -> bool {
-    m.posts_form() || m.view == SETTINGS && m.settings == TEAMS_PAGE && ["/new", "/name", "/invite"].any(|x: str| -> bool { m.sub.ends_with(x) })
+    m.posts_form() || m.sheet_open() || m.view == SETTINGS && m.settings == TEAMS_PAGE && ["/new", "/name", "/invite"].any(|x: str| -> bool { m.sub.ends_with(x) })
 }
 
 fn teams_title(m: Model) -> str {

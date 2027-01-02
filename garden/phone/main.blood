@@ -16,9 +16,10 @@ fn book_path() -> str needs { std.sys.Env, std.sys.Fs } {
 }
 
 /// What this phone's database holds. A phone runs nothing: it shows what the team's agents did.
-fn load() -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
+/// With `ticket`, only what the page of that one shows.
+fn load(ticket: Option<u64> = .None) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
     try {
-        let m = garden.team.read(book_path())?
+        let m = if ticket is .Some(n) { garden.team.read_ticket(book_path(), n)? } else { garden.team.read(book_path())? }
         m.release = garden.app.Release.read(std.sys.Fs.read_text("${plasma.phone.app_folder()}/records/release.txt") ?? "")
         m.narrow = true
         return m
@@ -164,7 +165,7 @@ fn audit(this: plasma.phone.Obj, at: u64) needs { std.sys.Fs, std.sys.Clock, std
 
 /// Opens what `m` leads to, over the screen that is showing or in its place. Pictures and videos that this
 /// phone doesn't have yet say so, and are fetched while the page shows: `went` draws it again.
-fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } { go_in(this, load(), m, animated) }
+fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } { go_in(this, if m.kind == garden.app.TICKET { load(.Some(m.arg)) } else { load() }, m, animated) }
 fn go_in(this: plasma.phone.Obj, move read: garden.app.Model, m: plasma.Msg, animated: bool) needs { std.sys.Fs, std.sys.Env, plasma.phone.Kit } {
     let model = read
     model.toast = plasma.phone.showing_toast(this)
@@ -360,7 +361,7 @@ fn ticket_here(this: plasma.phone.Obj, read: garden.app.Model) -> Option<u64> ne
 fn writing(this: plasma.phone.Obj) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
     let x = plasma.phone.here(this) ?? return false
     if x.kind == garden.app.EDIT || x.kind == garden.app.EDIT_PLAN { return true }
-    if x.kind != garden.app.PLACE { return false }
+    if x.kind != garden.app.PLACE && x.kind != garden.app.SHEET { return false }
     let model = load()
     model.go(place_in(this, model))
     model.teams_form()
@@ -458,6 +459,22 @@ fn writing(this: plasma.phone.Obj) -> bool needs { std.sys.Fs, std.sys.Clock, st
             garden.app.LEAVE => {
                 let done = garden.team.act(book_path(), m.kind, garden.core.joined(load().team.alone, "\n"))
                 redraw(this, "team", plasma.phone.showing_toast(this), "", done.why)
+            }
+            // A benchmark's button or limit: written here at once, and the server hears of it beside the page.
+            garden.app.MARK | garden.app.MARK_LEAST | garden.app.MARK_MOST => {
+                let at = place(this)
+                let model = load()
+                model.go(at)
+                let typed = if model.sheet_open() { plasma.phone.typed(this) } else { "" }
+                let toast = plasma.phone.showing_toast(this)
+                let what = model.marks(m, typed) ?? { redraw(this, at, toast, typed); return }
+                let done = garden.team.act(book_path(), garden.app.MARK, what)
+                if !done.changed { redraw(this, at, toast, typed, done.why); return }
+                // A page with a line to type is done with; the one below it shows what was set.
+                if at != done.go { plasma.phone.back(this) }
+                // Opened straight at that page, another one lies below it.
+                if place(this) == done.go { redraw(this, done.go, toast) } else { lead_to(this, done.go, toast) }
+                plasma.phone.beside(this, plasma.Msg { kind: garden.app.TICK }, done.go)
             }
             // The app waits for this one: whoever could press again meanwhile would do it twice.
             garden.app.DEED => {

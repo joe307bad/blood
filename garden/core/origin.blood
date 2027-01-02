@@ -30,11 +30,11 @@ pub struct Origin { pub agent: str = "", pub machine: str = "", pub kind: str = 
 @derive(Eq, Show)
 pub struct Backing { pub gate: str, pub stand: Stand, pub origins: Vec<Origin> = [] }
 
-/// The tests a gate is worked out from: none for one that isn't about tests.
-fn tests_of(t: Ticket, g: Gate, tests: Vec<Test>) -> Vec<Test> {
+/// The tests a gate is worked out from: none for one that isn't about tests, and none for a benchmark that the ticket can do without.
+fn tests_of(a: App, t: Ticket, g: Gate, tests: Vec<Test>) -> Vec<Test> {
     let out: Vec<Test> = []
     let ids: Vec<str> = []
-    if g.needs == "scenario" || g.needs == "posted" { for k in t.cases { for x in of_case(t, k, tests) { if !among(ids, x.id) { ids.push(x.id.clone()); out.push(x.clone()) } } } }
+    if g.needs == "scenario" || g.needs == "posted" { for k in t.waited_for(a) { for x in of_case(t, k, tests) { if !among(ids, x.id) { ids.push(x.id.clone()); out.push(x.clone()) } } } }
     if g.needs == "results" || g.needs == "pictures" { for c in t.plan.criteria { for x in proving(t, c, tests) { if !among(ids, x.id) { ids.push(x.id.clone()); out.push(x.clone()) } } } }
     out
 }
@@ -64,13 +64,15 @@ pub fn backings(a: App, t: Ticket, tests: Vec<Test>, stood: Vec<Standing>, machi
         let passed = n < stood.len() && stood[n].passed
         let (here, elsewhere): (Vec<Origin>, Vec<Origin>) = ([], [])
         let failed = false
-        for x in tests_of(t, g, tests) {
+        for x in tests_of(a, t, g, tests) {
             let o = x.last ?? continue
             let at_head = same(o.commit, head)
             if at_head && !o.passed { failed = true }
             let one = Origin { agent: o.agent.clone(), machine: o.machine.clone(), kind: if o.kind != "" { o.kind.clone() } else { kind_there(o.machine, machines) }, at: o.at.clone(), commit: o.commit.clone(), count: 1, here: at_head }
             if at_head { Origin.add(mut here, one) } else { Origin.add(mut elsewhere, one) }
         }
+        // A number that is out of range was measured, and keeps the gate from being passed.
+        if g.needs == "scenario" && !passed { for (k, b, must) in t.benchmarks(a) { if must { for x in of_case(t, k, tests) { if x.last is .Some(o) { if same(o.commit, head) { for y in o.numbers { if a.today(y.of) == k && !b.fits(y.value, y.unit) { failed = true } } } } } } } }
         for e in t.evidence {
             if e.gate != g.id || g.needs == "posted" { continue }
             // A number that is out of bounds was measured, and didn't pass.

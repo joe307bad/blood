@@ -61,6 +61,13 @@ pub fn main() {
                     garden.app.DRAFT => if msg.arg / 2 < m.board.tickets.len() { if type_on(mut m, path, msg.arg / 2, msg.arg % 2 == 1, plasma.mac.typed()) { plasma.mac.autosaved() } }
                     garden.app.NEWS => {
                         loop { hear(mut m, path, news.try_recv() catch { _ => break }); if !m.editing { fetch(mut m, path, files) } }
+                        // What was asked for while another was being done, one after the other.
+                        if !m.changing && !m.marks_wait.is_empty() {
+                            let (from, what) = m.marks_wait[0].clone()
+                            m.marks_wait = m.marks_wait[1..].to_vec()
+                            m.pressed = from
+                            m.changing = asks.try_send(Job { kind: garden.app.MARK, what }) is .Ok(_)
+                        }
                         if garden.team.files_wait(path) { let _ = sends.try_send(true) }
                     }
                     garden.app.ATTACH => if m.takes_files() is .Some(id) { give(asks, id, plasma.mac.choose_files(garden.app.FILE_KINDS)) }
@@ -97,7 +104,17 @@ pub fn main() {
                         if posts.try_send(Job { kind: POSTED, what: "${m.deed(msg.arg)}\n${m.team.typed}" }) is .Ok(_) { m.posting = m.path() }
                     } else if !m.changing {
                         m.team.typed = if m.teams_form() { plasma.mac.typed() } else { "" }
+                        m.pressed = m.path()
                         m.changing = asks.try_send(Job { kind: msg.kind, what: "${m.deed(msg.arg)}\n${m.team.typed}\n${garden.core.joined(m.team.alone, "\n")}" }) is .Ok(_)
+                    }
+                    // A benchmark's button or limit. What is pressed while another is being done waits for its turn, and
+                    // a limit that is let go of twice quickly ends where it was last.
+                    garden.app.MARK | garden.app.MARK_LEAST | garden.app.MARK_MOST => {
+                        m.team.typed = if m.sheet_open() { plasma.mac.typed() } else { "" }
+                        let what = m.marks(msg, m.team.typed) ?? { return }
+                        if m.changing { m.wait_with(what); return }
+                        m.pressed = m.path()
+                        m.changing = asks.try_send(Job { kind: garden.app.MARK, what }) is .Ok(_)
                     }
                     // The other version of a text that two people wrote.
                     garden.app.TAKE_OTHER => if msg.arg / 2 < m.board.tickets.len() { let _ = asks.try_send(Job { kind: msg.kind, what: garden.app.editor_name(m.board.tickets[msg.arg / 2].id, msg.arg % 2 == 1) }) }
@@ -150,7 +167,7 @@ fn fetch(mut m: garden.app.Model, path: str, files: std.sync.Channel<Vec<garden.
 }
 
 /// Whether the page is one of those whose buttons are deeds: see `garden.app.Deed`.
-fn in_rooms(at: str) -> bool { at.starts_with("settings/teams") || at.starts_with("settings/posts") }
+fn in_rooms(at: str) -> bool { at.starts_with("settings/teams") || at.starts_with("settings/posts") || at.contains("#benchmark") || at.starts_with("track/") }
 
 /// Puts in place what was done beside the window.
 fn hear(mut m: garden.app.Model, path: str, move n: News) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, plasma.mac.Kit } {
@@ -159,20 +176,21 @@ fn hear(mut m: garden.app.Model, path: str, move n: News) needs { std.sys.Fs, st
     let News { kind, done, model } = n
     let looked = kind == garden.app.TICK
     if looked { m.looking = false }
-    let deed = kind == garden.app.DEED
+    let deed = kind == garden.app.DEED || garden.app.is_mark(kind)
     if deed || kind == garden.app.LEAVE { m.changing = false }
-    // Whoever went elsewhere while the site was asked stays there, with what they were typing.
+    // Whoever went elsewhere while it was done stays there, with what they were typing.
     let posted = kind == POSTED
-    let here = posted && m.posting == m.path()
+    let asked = posted || deed
+    let here = asked && (if posted { m.posting.clone() } else { m.pressed.clone() }) == m.path()
     if posted { m.posting = "" }
-    if posted && !here {
+    if asked && !here {
         if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
         if m.editing || m.teams_form() || m.team_open() { return }
     }
     if done.page != "" { plasma.mac.browse(done.page) }
     if kind == garden.app.PAGE { return }
     let types = kind == garden.app.HUB || kind == garden.app.SIGNIN
-    if (types || kind == garden.app.SIGNOUT || kind == garden.app.LEAVE || kind == garden.app.OUT || kind == garden.app.MOVE || kind == garden.app.TRUST || (deed || here) && in_rooms(m.path())) && !done.changed { m.team.refused = done.why; return }
+    if (types || kind == garden.app.SIGNOUT || kind == garden.app.LEAVE || kind == garden.app.OUT || kind == garden.app.MOVE || kind == garden.app.TRUST || here && in_rooms(m.path())) && !done.changed { m.team.refused = done.why; return }
     if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
     let was_ok = m.team.trouble == ""
     // How long depends on what this look found: an agent that just started is worth following at once. What
@@ -185,7 +203,7 @@ fn hear(mut m: garden.app.Model, path: str, move n: News) needs { std.sys.Fs, st
     if model is .Some(new) {
         let (at, rest) = (m.path(), m.rest_until)
         let in_teams = in_rooms(at)
-        let typed = if m.teams_form() && !deed && !posted { plasma.mac.typed() } else { "" }
+        let typed = if m.teams_form() && !asked { plasma.mac.typed() } else { "" }
         let old = std.mem.replace(mut m, new.clone())
         m.stay(old)
         // What was saved needs no draft now.
@@ -193,10 +211,10 @@ fn hear(mut m: garden.app.Model, path: str, move n: News) needs { std.sys.Fs, st
         // Not what the thread read: more may be written by now.
         m.keep_writing(old.drafts, garden.team.drafts(path))
         // Whoever has left Teams meanwhile isn't taken back.
-        m.go(if done.go != "" && in_teams && (!posted || here) { done.go } else { at })
+        m.go(if done.go != "" && in_teams && (!asked || here) { done.go } else { at })
         if m.path() == at { m.unfit = old.unfit.clone() }
-        if m.path() != at { m.past.push(at) } else if in_teams { m.team.typed = typed; if !deed && !posted { m.team.refused = old.team.refused.clone() } }
-        if (deed || here) && done.why != "" { m.team.refused = done.why.clone() }
+        if m.path() != at { m.past.push(at) } else if in_teams { m.team.typed = typed; if !asked { m.team.refused = old.team.refused.clone() } }
+        if here && done.why != "" { m.team.refused = done.why.clone() }
         m.rest_until = rest
         // The application's own page keeps the scenario that was chosen, if it is still there.
         if m.spots.len() > 0 && m.spots[m.showing].scenario is .None && !m.all { if old.scenario is .Some(i) { if i < m.board.apps[m.spots[m.showing].app].scenarios.len() { m.scenario = old.scenario } } }
