@@ -1020,22 +1020,26 @@ test "a test is the same one, whichever machine it ran on" {
 
 /// Writes into each ticket which runs it needs, see `garden.core.Board.relying`.
 fn note_needed(argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
-    // Every session does this when it starts, and mostly there is nothing to write: only then does it stand in line.
-    if !needs_noting(argv)? { return }
-    let held = lock(argv)?
-    defer held.release()
-    let book = open(argv, false)?
-    defer book.close()
-    let g = book.board()?
-    let known = book.known_tests()?
-    let runs = book.recordings()?
-    book.keep(g, g.relying(known, runs))?
+    // Every session does this when it starts, and mostly there is nothing to write. To work it out everything is read, so
+    // that is done before standing in line, and again if somebody changed a ticket meanwhile. What came with a run since
+    // then is noted by whoever handed it in.
+    for _ in 0..5 {
+        let (was, now) = needed(argv)?
+        if now == was { return }
+        let held = lock(argv)?
+        defer held.release()
+        let book = open(argv, false)?
+        defer book.close()
+        if book.board()? == was { book.keep(was, now)?; return }
+    }
 }
-fn needs_noting(argv: Vec<str>) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+/// The tickets as they are, and as they are with the runs that each needs.
+fn needed(argv: Vec<str>) -> (garden.core.Board, garden.core.Board) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
     let book = open(argv)?
     defer book.close()
     let g = book.board()?
-    g.relying(book.known_tests()?, book.recordings()?) != g
+    let now = g.relying(book.known_tests()?, book.recordings()?)
+    (g, now)
 }
 
 /// Keeps the runs that are still needed, see `garden.core.kept_runs`, and lets the rest go,
