@@ -82,7 +82,7 @@ P
 # The text of the last answer in what an agent got, up to PATTERN if there is one.
 answer() { printf '%s\n' "$1" | tail -1 | python3 -c 'import json, sys; t = json.loads(sys.stdin.read())["result"]["content"][0]["text"]; print(t.split(sys.argv[1])[0] if sys.argv[1:] else t)' ${2+"$2"}; }
 # What the picture of a test shows: a heading, then what was said, without this machine's folders.
-told() { echo; echo "== $1"; echo "$2" | sed "s|/private$work|~/shop|g; s|$work|~/shop|g; s|$root/||g"; }
+told() { echo; echo "== $1"; echo "$2" | sed "s|/private$work|~/shop|g; s|$work|~/shop|g; s|$root/||g; /^An agent's session in \//d"; } # not those of whoever runs this
 
 case $1 in
   plan) # An agent plans an application and a ticket; people see it, and the ticket isn't through.
