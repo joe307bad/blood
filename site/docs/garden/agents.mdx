@@ -119,6 +119,8 @@ Asks for this machine's turn to test an `app`, at a `branch` and `commit` (this 
 
 With a `ticket`, the command runs only that ticket's own tests: those tagged with its use cases that haven't passed at this commit. That is all its pull request and its merge need, with the tests of other features that the change directly touches. If no test is tagged for the ticket yet, there is no command. Without a ticket it is a full run, which is for a release.
 
+A ticket never waits for a full run: that stands still once the test it is at is over, lets the ticket's run in, and then goes on with its next test. A full run that an older Garden started doesn't, and has to end first.
+
 ### end_run
 
 Ends your turn on this machine, so the next may start. Call it as soon as you have handed in the results, and before any longer editing; `start_run` gives you another turn when you are ready to run tests again.
@@ -127,7 +129,7 @@ Ends your turn on this machine, so the next may start. Call it as soon as you ha
 
 Hands Garden what proves something. Give one of:
 
-- `output`: the path of Robot's `output.xml`. Every test in it is recorded, with its pictures and video, at the commit being tested.
+- `output`: the path of Robot's `output.xml`. Every test in it is recorded, with its pictures and video, at the commit being tested. The answer says where the run's minutes went: waiting for its turn, until the tests started, setup, and the tests. The ticket shows the same, as `show_ticket` does.
 - `number`, `picture` or `link`, for one `gate` of a `ticket`. A `link` for the gate `pr` sets the ticket's pull request.
 
 ### check_gates
