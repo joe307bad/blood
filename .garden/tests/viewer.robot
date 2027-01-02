@@ -54,7 +54,7 @@ On a Mac, a video fills the window and the whole screen, and goes on from the sa
     Look At Results    mac    ${OPEN}
     Start The Video
     The Video Is    in the page
-    Press Button    Fill the Window, A video of “It pays”
+    Press Button    Fill the Window, A video of \u201cIt pays\u201d
     The Video Is    in the window
     The Page Is Covered
     Keep What Is Seen    viewer-mac-video
@@ -66,7 +66,7 @@ On a Mac, a video fills the window and the whole screen, and goes on from the sa
     Press Button    Close
     The Video Is    in the page    paused
     The Page Is Covered    no
-    Press Button    Fill the Screen, A video of “It pays”
+    Press Button    Fill the Screen, A video of \u201cIt pays\u201d
     The Video Is    on the screen    paused
     Press Button    Close
     The Video Is    in the page    paused
@@ -87,7 +87,7 @@ On an iPhone, a screenshot fills the screen with the others a swipe away, and a 
     Keep What Is Seen    viewer-iphone-next
     Press Button    Close
     The Page Is Covered    no
-    Press Button    Play A video of “It pays”
+    Press Button    Play A video of \u201cIt pays\u201d
     The Page Is Covered
     Keep What Is Seen    viewer-iphone-video
 
