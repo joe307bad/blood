@@ -129,9 +129,88 @@ The pulsing icon opens what is running, with its agent, machine, branch and comm
     Click Mac Tool    Shop Tests Running
     Mac Window Should Say    ${MAC}    working-mac-icon    Running now    Claude    joes-mac    main    ${COMMIT}
     Look Into The iPhone At    track
-    Press On iPhone    Shop Tests Running
+    Press The Turning Dot On iPhone
     iPhone Says Somewhere    Claude    joes-mac    main    ${COMMIT}
     iPhone Should Say    working-iphone-icon    Somebody pays
+
+On a Mac, the dot in the header opens the running test's results from every page
+    [Documentation]    From another part of the same use case, its Details, as well.
+    [Tags]    case:garden/work/icon    AC-4    AC-5
+    An Agent Takes A Turn
+    Robot Runs    A card is taken
+    FOR    ${n}    ${place}    IN ENUMERATE    track/pay-by-card    settings    queues    shop/sell/list\#results    shop/sell/pay
+        Open The Mac App At    ${place}
+        Click Mac Tool    Shop Tests Running
+        Mac Window Should Say    ${MAC}    running-mac-from-${n}    Somebody pays    Running now    A card is taken
+        Close Mac App    ${MAC}
+    END
+
+On an iPhone, the dot in the header opens the running test's results from every page
+    [Tags]    case:garden/work/icon    AC-4    AC-5
+    An Agent Takes A Turn
+    Robot Runs    A card is taken
+    FOR    ${n}    ${place}    IN ENUMERATE    track/pay-by-card    settings/about    shop/sell/list\#results    shop/sell/pay
+        Look Into The iPhone At    ${place}
+        Press The Turning Dot On iPhone
+        iPhone Should Say    running-iphone-from-${n}    Somebody pays    A card is taken
+    END
+
+A running test whose use case isn't in Garden yet opens its run, with its steps and pictures, in both apps
+    [Tags]    case:garden/work/icon    AC-6
+    An Agent Takes A Turn
+    Robot Runs    A coupon is taken
+    Open The Mac App At    shop/sell/till\#results
+    Click Mac Tool    Shop Tests Running
+    Mac Window Should Say    ${MAC}    running-mac-unknown    Shop Tests    A coupon is taken    Running now, step 3    without=The till opens
+    # A picture of the running test, named after the step it was taken at.
+    Wait Until Keyword Succeeds    20s    1s    Mac Page Has A Picture    After \u201c
+    Show On Mac    This Run
+    Mac Page Has Lines    Claude    joes-mac    ${COMMIT}
+    Mac Window Should Say    ${MAC}    running-mac-unknown-run    This Run
+    Look Into The iPhone At    shop/sell/till\#results
+    Press The Turning Dot On iPhone
+    iPhone Should Say    running-iphone-unknown    A coupon is taken    Running now
+    iPhone Says Somewhere    A coupon is taken    After \u201c    Claude    joes-mac    ${COMMIT}
+
+Before a run's first test and between two, the dot opens that run, in both apps
+    [Tags]    case:garden/work/icon    AC-7
+    An Agent Takes A Turn
+    Robot Runs    The shutter goes up
+    Open The Mac App At    track
+    Click Mac Tool    Shop Tests Running
+    Mac Window Should Say    ${MAC}    running-mac-before    Its first test hasn't started yet    0 of 1 done    without=The till opens
+    Look Into The iPhone At    track
+    Press The Turning Dot On iPhone
+    iPhone Says Somewhere    Its first test hasn't started yet    0 of 1 done
+    iPhone Should Say    running-iphone-before    0 of 1 done
+    Everybody Goes Home
+    Close Mac App    ${MAC}
+    An Agent Takes A Turn
+    Robot Runs    A card is taken    The shutter goes up
+    Let Go On    A card is taken
+    Open The Mac App At    shop/sell/list\#results
+    Wait Until Keyword Succeeds    20s    2s    The Mac Is Between Two Tests
+    Look Into The iPhone At    shop/sell/list\#results
+    Press The Turning Dot On iPhone
+    iPhone Says Somewhere    Between two tests    A card is taken    1 of 2 done
+    iPhone Should Say    running-iphone-between    Between two tests
+
+Of several runs the dot opens the one that began last, and the others can be reached from there, in both apps
+    [Tags]    case:garden/work/icon    AC-8
+    An Agent Takes A Turn
+    Robot Runs    A card is taken
+    Another Agent Runs    The shelf is listed
+    Open The Mac App At    track
+    Dots Turn For    mac    Pay by card    Show the shelf    Sell everything    Lock the drawer    who=in progress by
+    Click Mac Tool    Shop Tests Running
+    Mac Window Should Say    ${MAC}    running-mac-last    Somebody looks at the shelf    Running now    The shelf is listed
+    Press On Mac    Shop, by Claude
+    Mac Window Should Say    ${MAC}    running-mac-other    Somebody pays    Running now    A card is taken
+    Look Into The iPhone At    track
+    Press The Turning Dot On iPhone
+    iPhone Should Say    running-iphone-last    The shelf is listed    Running now
+    Press On iPhone    Shop, by Claude
+    iPhone Should Say    running-iphone-other    Somebody pays
 
 Everything stands still within ten seconds of the end of a run, or of its agent
     [Documentation]    A run that ends, one that is killed, and an agent whose whole session is killed, so that none can say so.
@@ -160,6 +239,18 @@ Everything stands still within ten seconds of the end of a run, or of its agent
     Mac Window Should Say    ${MAC}    working-mac-still    Pay by card
 
 *** Keywords ***
+The Mac Is Between Two Tests
+    Click Mac Tool    Shop Tests Running
+    Mac Window Should Say    ${MAC}    running-mac-between    Between two tests    A card is taken    1 of 2 done
+
+Press The Turning Dot On iPhone
+    [Documentation]    The phone hears of a run a moment after it began. Until then the dot stands still and says that no tests run.
+    Wait Until Keyword Succeeds    20s    1s    Press On iPhone    Shop Tests Running
+
+Mac Page Has A Picture
+    [Arguments]    ${says}
+    Mac Page Says    ${says}
+
 Prepare
     Needs A Mac
     Stay Behind
