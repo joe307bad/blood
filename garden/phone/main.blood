@@ -21,7 +21,8 @@ fn load(ticket: Option<u64> = .None) -> garden.app.Model needs { std.sys.Fs, std
     try { return here(if ticket is .Some(n) { garden.team.read_ticket(book_path(), n)? } else { garden.team.read(book_path())? }) } catch { _ => () }
     garden.app.Model.new(garden.core.Board {}, [])
 }
-/// The same while somebody types, who changes nothing that gates are worked out from. Every install has a folder of its own.
+/// The same for what draws Track, with every ticket's gates. They are kept from one time to the next, so that a letter in its
+/// filter doesn't wait for them. Every install has a folder of its own.
 fn load_again() -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
     try { return here(garden.team.read_again(book_path(), plasma.phone.app_folder())?) } catch { _ => () }
     load()
@@ -35,7 +36,7 @@ fn here(move m: garden.app.Model) -> garden.app.Model needs { std.sys.Fs, plasma
 /// Draws everything again after something changed, and stays where the person is, with `toast`
 /// over it all.
 fn redraw(this: plasma.phone.Obj, at: str, toast: Option<plasma.Toast>, typed: str = "", refused: str = "") needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
-    let m = load()
+    let m = load_again()
     m.toast = toast.clone()
     for i in 0..VIEWS { garden.app.on(mut m, plasma.Msg { kind: garden.app.VIEW, arg: i }); plasma.phone.renew(this, i, garden.app.NAME, garden.app.draw(m)) }
     if !plasma.phone.is_deep(this) { return }
@@ -117,7 +118,7 @@ fn offered(this: plasma.phone.Obj, link: str) needs { std.sys.Net, std.sys.Dns, 
 
 /// The screen a message leads to, with the toast that is showing.
 fn screen(this: plasma.phone.Obj, m: Option<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
-    let model = load()
+    let model = load_again()
     model.toast = plasma.phone.showing_toast(this)
     if m is .Some(x) { garden.app.on(mut model, x) }
     garden.app.draw(model)
@@ -294,7 +295,7 @@ fn went(this: plasma.phone.Obj, kind: u32, h: garden.team.How) needs { std.sys.F
     // Or what somebody is typing.
     if looks && at == "team" && plasma.phone.is_deep(this) && !h.busy && !told && plasma.phone.typed(this) != after.team.hub { return }
     if looks && !h.busy && !told && h.same && at == h.at && !silent {
-        if done.changed { renew(this, after, at) }
+        if done.changed { renew(this, load_again(), at) }
         return
     }
     if garden.team.files_wait(book_path()) { send_files(this) }

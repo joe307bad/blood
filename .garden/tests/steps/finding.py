@@ -322,7 +322,7 @@ class finding:
 
     @keyword
     def each_letter_shows_within(self, ms, text):
-        """From each key to the page that is drawn for it. The slowest but one counts: one may meet something else."""
+        """From each key to the page that is drawn for it. The first counts, and the slowest but one: one may meet something else."""
         if isinstance(self.d, OnIPhone):
             took = []
             for c in text:
@@ -330,7 +330,7 @@ class finding:
                 took.append(until('the page after %r' % c, lambda: max(0, float(self.d.rows._ask('took')))))
                 time.sleep(0.1)
             logger.info('milliseconds: %s' % ', '.join('%.0f' % t for t in took), also_console=True)
-            assert sorted(took)[-2] <= float(ms), 'a letter took %.0f ms: %s' % (sorted(took)[-2], took)
+            self._quick(took, ms)
             return
         from_ = len(self.d.said())
         for c in text:
@@ -349,4 +349,8 @@ class finding:
                 key = None
         logger.info('milliseconds: %s' % ', '.join('%.0f' % t for t in took), also_console=True)
         assert len(took) == len(text), '%d of %d letters were measured' % (len(took), len(text))
+        self._quick(took, ms)
+
+    def _quick(self, took, ms):
+        assert took[0] <= float(ms), 'the first letter took %.0f ms: %s' % (took[0], took)
         assert sorted(took)[-2] <= float(ms), 'a letter took %.0f ms: %s' % (sorted(took)[-2], took)

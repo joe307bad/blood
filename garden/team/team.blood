@@ -165,8 +165,8 @@ pub fn read(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } f
 /// Where a device keeps how every ticket stood, with what the database held then.
 fn gates_file(db: str) -> str { "$db.gates.json" }
 
-/// For an app that keeps nothing in memory between two letters that somebody types: the gates are worked out at the first
-/// one, and kept beside the database for as long as that is the same. With many tickets this is most of what a page costs.
+/// For an app that keeps nothing in memory between two letters that somebody types: the gates are worked out when Track is
+/// drawn, and kept beside the database for as long as that is the same. With many tickets this is most of what a page costs.
 /// `app` says which build asks: another one may have other rules.
 pub fn read_again(path: str, app: str = "") -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
     try {
@@ -557,7 +557,7 @@ fn says(path: str, want: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let (ahead, now) = (read_judged(path) catch { _ => return false }, read(path) catch { _ => return false })
     ahead.now = now.now.clone()
     let page = garden.app.draw(ahead)
-    // And as an iPhone has it while somebody types: worked out at the first letter, and the same as it was kept at the next.
+    // And as an iPhone has it while somebody types: worked out the first time, and the same as it was kept at the next.
     for _ in 0..2 {
         let kept = read_again(path, "this one") catch { _ => return false }
         kept.now = now.now.clone()
