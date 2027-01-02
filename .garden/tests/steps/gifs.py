@@ -9,6 +9,7 @@ from robot.libraries.BuiltIn import BuiltIn
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from finding import until
+from origins import Session
 from session import ask_garden
 
 TEST = """*** Settings ***
@@ -20,7 +21,7 @@ Test Teardown    Terminate All Processes
 The light changes
     [Tags]    case:shop/light/changes
     Start Process    %(light)s    %(file)s
-    Sleep    3s
+    Sleep    7s
     Create File    %(file)s    green
     Sleep    2s
     Create File    %(file)s    red
@@ -54,8 +55,8 @@ class gifs:
     def __init__(self):
         self.at, self.made = None, {}
 
-    def _ask(self, name, **arguments):
-        return ask_garden(self.shop, '%s %s' % (name, json.dumps(arguments)))
+    def _ask(self, tool, **arguments):
+        return ask_garden(self.shop, '%s %s' % (tool, json.dumps(arguments)))
 
     @keyword
     def a_run_is_recorded(self):
@@ -73,16 +74,22 @@ class gifs:
             os.environ['GARDEN_DB'] = self.db
             self._ask('save_app', id='shop', name='Shop', tests={'folder': 'tests'})
             self._ask('save_scenario', app='shop', id='light', name='Light', cases=[{'id': 'changes', 'name': 'It changes'}])
+        else:
+            run('git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'Another version', cwd=self.shop)
         if os.path.exists(os.path.join(self.at, 'colour')):
             os.remove(os.path.join(self.at, 'colour'))
-        turn = self._ask('start_run', app='shop', agent='gifs')
-        at = re.search(r"--listener '?([^'\n]+?)'? --outputdir '?([^'\n]+?)'? ", turn)
-        assert at, turn
-        env = dict(os.environ, **dict(re.findall(r"(GARDEN_[A-Z]+)='([^']*)'", turn)))
-        r = subprocess.run([sys.executable, '-m', 'robot', '--listener', at.group(1), '--outputdir', at.group(2), 'tests'], cwd=self.shop, env=env, capture_output=True, text=True)
-        assert r.returncode == 0, r.stdout[-2000:]
-        logger.info(self._ask('add_evidence', app='shop', output=os.path.join(at.group(2), 'output.xml')))
-        self._ask('end_run', app='shop')
+        # One session from the turn to its end: a turn ends with the session that has it.
+        agent = Session(self.shop, self.db, 'workbench')
+        try:
+            (robot, *args), env, out = agent.turn('gifs')
+            r = subprocess.run([sys.executable, '-m', robot, *args, 'tests'], cwd=self.shop, env=env, capture_output=True, text=True)
+            assert r.returncode == 0, r.stdout[-2000:]
+            said = agent.call('add_evidence', app='shop', output=os.path.join(out, 'output.xml'))
+            logger.info(said)
+            assert 'Recorded 2 tests' in said, said
+            agent.call('end_run')
+        finally:
+            agent.end()
 
     def _last(self):
         b = sqlite3.connect(self.db)
@@ -107,13 +114,15 @@ class gifs:
         said = self._ask('make_gif', test=NAME)
         logger.info(said)
         steps = [(float(a), float(b), what) for a, b, what in re.findall(r'^ +\d+\. ([\d.]+) to ([\d.]+) s: (.*)$', said, re.M)]
-        assert [s[2].split()[0] for s in steps] == ['Start', 'Sleep', 'Create', 'Sleep', 'Create', 'Sleep', 'Teardown:'], steps
+        # A video begins with the window, which comes of the first step.
+        assert re.search(r'^ +1\. not in the video: Start Process', said, re.M), said
+        assert [s[2].split()[0] for s in steps] == ['Sleep', 'Create', 'Sleep', 'Create', 'Sleep', 'Teardown:'], steps
         assert all(a[1] <= b[0] + 0.11 for a, b in zip(steps, steps[1:])), steps
         last = self._last()
         assert not last['gifs'], 'a GIF was made, unasked'
         seen = colours(self._file(last['video']))
         long = float(run('ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', self._file(last['video'])))
-        for n, colour in ((2, 'green'), (4, 'red')):
+        for n, colour in ((1, 'green'), (3, 'red')):
             first = long * seen.index(colour) / len(seen)
             assert abs(first - steps[n][0]) < 0.7, 'the light is %s at %.1f s, and its step is said to begin at %.1f: %s' % (colour, first, steps[n][0], said)
 
@@ -157,6 +166,15 @@ class gifs:
         for where in (self._last(), next(t for t in self._runs()[-1]['tests'] if t['name'] == NAME)):
             got = [g['says'] for g in where.get('gifs', [])]
             assert got == list(says), 'it has %s' % got
+
+    @keyword
+    def a_ticket_is_about_this_run(self):
+        """Garden keeps the runs that tickets need, and throws the others away when a newer one comes."""
+        run('git', 'branch', 'green', cwd=self.shop)
+        self._ask('save_ticket', id='light', name='The light changes', app='shop', cases=['shop/light/changes'], criteria=['It turns green'], branch='green')
+        said = self._ask('check_gates', ticket='light')
+        logger.info(said)
+        assert ' passed: Scenario passed' in said and 'not passed: Scenario passed' not in said, said
 
     @keyword
     def the_run_before_has_gifs(self, *says):

@@ -5,6 +5,8 @@ namespace garden.core
 pub const LONGEST_GIF: u64 = 20000
 /// A step such as a click is over at once, and what it changed shows after it.
 const SHORTEST_GIF: u64 = 1500
+/// And it changes at once: a GIF of steps begins this much before them, so that people see what was there.
+const BEFORE_GIF: u64 = 400
 
 /// What an agent asks for: seconds from the video's start, or the numbers of its first and last step.
 @derive(Eq, Show)
@@ -28,6 +30,7 @@ pub fn part_of(p: Part, moments: Vec<Moment>, long: u64) -> (u64, u64) fails { I
         for n in [first, last] { if !moments[n - 1].seen { fail Invalid { at: if n == first { "first_step" } else { "last_step" }, why: "step $n isn't in the video: no window was open. Those that are: ${seen_steps(moments)}" } } }
         from = moments[first - 1].from_ms
         to = std.num.max(moments[last - 1].to_ms, moments[last - 1].from_ms + SHORTEST_GIF)
+        if to - from + BEFORE_GIF <= LONGEST_GIF { from = if from > BEFORE_GIF { from - BEFORE_GIF } else { 0 } }
         // What can be shown of a step at the very end is what comes before it.
         if to > long { to = long; if from + SHORTEST_GIF > to { from = if to > SHORTEST_GIF { to - SHORTEST_GIF } else { 0 } } }
     } else {
@@ -59,8 +62,9 @@ test "a part is named by seconds or by steps, and lies in the video" {
     let all: Vec<Moment> = [Moment { says: "Open It", from_ms: 0, to_ms: 2000 }, Moment { says: "Click Save", from_ms: 2000, to_ms: 2040 }, Moment { says: "It Says Saved", from_ms: 2040, to_ms: 6000 }]
     assert part_of(Part { from: .Some(1.5), to: .Some(4.0) }, all, 6000)? == (1500, 4000)
     assert part_of(Part { first: .Some(1), last: .Some(3) }, all, 6000)? == (0, 6000)
-    // A click is over at once: what came of it shows too.
-    assert part_of(Part { first: .Some(2) }, all, 6000)? == (2000, 3500)
+    // A click is over at once: what was there before it and what came of it show too.
+    assert part_of(Part { first: .Some(2) }, all, 6000)? == (1600, 3500)
+    assert part_of(Part { first: .Some(1) }, [Moment { says: "Wait", from_ms: 1000, to_ms: 20900 }], 30000)? == (1000, 20900)
     assert part_of(Part { first: .Some(1), last: .Some(2) }, all, 6000)? == (0, 3500)
     assert part_of(Part { first: .Some(3) }, all, 2100)? == (600, 2100)
 }

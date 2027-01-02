@@ -39,6 +39,8 @@ An agent cuts GIFs out of a test's video, by its steps or by seconds
     Is Refused    has no video    from=0    to=1    says=Nothing    test=Nothing is seen
     Is Refused    there is no such test    from=0    to=1    says=Nothing    test=Something else
     Agents Are Told When To Make One
+    # Its GIFs stay with it, and aren't a newer run's.
+    A Ticket Is About This Run
     A Run Is Recorded
     The Last Run Has Gifs
     The Run Before Has Gifs    The light is off at first    The light turns green
