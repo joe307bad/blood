@@ -1,0 +1,31 @@
+/// What an agent wanted to save while Garden's data was in use all the time. It is never lost silently: the agent hears
+/// that it wasn't saved, where it is kept, and what to do.
+namespace garden.cli
+
+/// The tools that save something. The others can just be called again.
+const SAVING: [str; 11] = ["save_app", "save_scenario", "save_ticket", "rename", "remove", "save_release", "remove_release", "release_out", "sync_app", "add_evidence", "add_attachment"]
+
+fn unsaved_folder(argv: Vec<str>) -> str needs { std.sys.Env } { "${book_path(argv)}.unsaved" }
+
+/// Whether a save was refused only because others had the data, so that the same works later.
+fn was_busy(why: str) -> bool { why.contains(garden.records.IN_USE) || why.contains("another agent is changing Garden") }
+
+/// What to say of a call that was refused, after keeping it if it was to save something.
+fn refused(argv: Vec<str>, call: mcp.Tool.Call, why: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if !was_busy(why) || !garden.core.among(SAVING.to_vec(), call.name) { return why.clone() }
+    let file = "${unsaved_folder(argv)}/${call.name}-${std.sys.Clock.wall().ns}-${std.sys.Process.pid()}.json"
+    std.sys.Fs.make_dir_all(unsaved_folder(argv)) ?? ()
+    let kept = try { std.sys.Fs.write_atomic(file, std.bytes.of_str(call.arguments_raw).view_of())?; true } catch { _ => false }
+    not_saved(call.name, why, if kept { file } else { "" })
+}
+fn not_saved(tool: str, why: str, file: str) -> str {
+    let kept = if file == "" { "" } else { " What you gave is kept in $file, for when this session ends before that." }
+    let run = if tool == "add_evidence" { " The run's own files are untouched: don't run the tests again." } else { "" }
+    "NOT SAVED, or not all of it: $why. Call $tool again with the same arguments in a minute, and until it says that it is saved don't say that it is.$kept$run"
+}
+
+test "a save that was refused says so, where it is kept and what to do" {
+    let said = not_saved("add_evidence", "garden ${garden.records.IN_USE} for 20 seconds", "/x/add_evidence-1.json")
+    assert said.starts_with("NOT SAVED") && said.contains("/x/add_evidence-1.json") && said.contains("Call add_evidence again") && said.contains("don't run the tests again")
+    assert !not_saved("save_ticket", "x", "").contains("kept in") && was_busy("garden: ${garden.records.IN_USE} for 20 seconds") && !was_busy("there is no such ticket")
+}
