@@ -94,7 +94,7 @@ class showing(asking):
         """What an agent heard, for a picture that people see: without this machine's folders, and with a key that nobody takes
         for a real one."""
         said = re.sub(r"^.*?'text': '(.*)'}\], 'isError'.*$", r'\1', said, flags=re.S)
-        return said.replace(self.work, '~/work').replace(KEY, KEY[:8] + '... (made up)')
+        return said.replace(self.work, '~/work').replace(os.path.realpath(self.work), '~/work').replace(KEY, KEY[:8] + '... (made up)')
 
     @keyword
     def garden_writes_the_comment(self):
