@@ -1,6 +1,7 @@
-/// Keeps `.garden/plans` in this checkout and the tickets' plans the same. `garden mcp` has one of
+/// Keeps `.garden/plans` in a checkout and the tickets' plans the same. `garden mcp` has one of
 /// these beside it for as long as it runs, so whoever edits a plan's file sees it in the apps. It
 /// also says every now and then that the agents there still work, and takes that away when they end.
+/// One of them does this for all sessions on the computer, and another goes on when that one ends: see `watch_beside`.
 namespace garden.cli
 
 const PLANS: str = ".garden/plans"
@@ -8,6 +9,7 @@ const PLANS: str = ".garden/plans"
 fn plan_book(argv: Vec<str>) -> str needs { std.sys.Env } { "${book_path(argv)}.plans.json" }
 
 /// This checkout, and the repository it is of.
+@derive(Eq, std.Json)
 struct Here { top: str, origin: str }
 fn here() -> Here needs { std.sys.Process, std.sys.Clock } { let top = top_of("."); Here { top: top.clone(), origin: if top == "" { "" } else { origin_of(top) } } }
 
@@ -26,18 +28,36 @@ fn is_committed(top: str, path: str) -> bool needs { std.sys.Process, std.sys.Cl
 /// take the lock, and then it looks again.
 fn plans_once(argv: Vec<str>, at: Here) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
     if at.top == "" { return false }
-    if !(plans_pass(argv, at, false)?).0 { return false }
+    plans_from(argv, at, look_over(argv)?.board)
+}
+/// The same, where somebody has just read the board.
+fn plans_from(argv: Vec<str>, at: Here, g: garden.core.Board) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+    if !(plans_pass(argv, at, g, false)?).0 { return false }
     let held = lock(argv)?
     defer held.release()
-    (plans_pass(argv, at, true)?).1
+    (plans_pass(argv, at, look_over(argv)?.board, true)?).1
+}
+
+/// What a watcher has to know of the database.
+struct Looked { board: garden.core.Board, turns: Vec<garden.core.Turn> = [], working: Vec<u64> = [], signing_in: str = "" }
+/// Reads it, and closes it again before anything else is done: nobody can save while it is read.
+fn look_over(argv: Vec<str>) -> Looked needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+    // Only one that is set up can be opened just to be read.
+    let book = garden.records.Book.open_to_read(book_path(argv)) catch { _ => open(argv)? }
+    defer book.close()
+    try {
+        let out = Looked { board: book.board()? }
+        let machine = machine_name()
+        for t in book.turns()? { if t.machine == machine { out.turns.push(t.clone()) } }
+        for m in book.machines()? { if m.name == machine { for w in m.working { out.working.push(w.pid) } } }
+        if book.signing_in()? is .Some(l) { out.signing_in = l.url.clone() }
+        out
+    } catch { e => fail sorry(e) }
 }
 
 /// (whether there is something to do, whether a ticket was changed)
-fn plans_pass(argv: Vec<str>, at: Here, act: bool) -> (bool, bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+fn plans_pass(argv: Vec<str>, at: Here, g: garden.core.Board, act: bool) -> (bool, bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
     let files = plan_files(at.top)
-    let book = open(argv)?
-    defer book.close()
-    let g = book.board() catch { e => fail sorry(e) }
     let known: garden.core.PlanBook = try { std.json.decode<garden.core.PlanBook>(std.sys.Fs.read_text(plan_book(argv))?)? } catch { _ => garden.core.PlanBook {} }
     let (was, after, filed): (garden.core.PlanBook, garden.core.Board, Vec<str>) = (known.clone(), g.clone(), [])
     let todo = false
@@ -93,6 +113,8 @@ fn plans_pass(argv: Vec<str>, at: Here, act: bool) -> (bool, bool) needs { std.s
         std.sys.Fs.write_atomic(plan_book(argv), std.bytes.of_str(std.json.encode(known)).view_of()) catch { e => fail garden.core.Invalid { at: plan_book(argv), why: "$e" } }
     }
     if after == g { return (todo, false) }
+    let book = open(argv)?
+    defer book.close()
     book.keep(g, after) catch { e => fail sorry(e) }
     (true, true)
 }
@@ -102,46 +124,136 @@ fn write_plan(path: str, text: str) needs { std.sys.Fs } fails { garden.core.Inv
     std.sys.Fs.write_atomic(path, std.bytes.of_str("${text.trim()}\n").view_of()) catch { e => fail garden.core.Invalid { at: path.clone(), why: "$e" } }
 }
 
-/// Beside `garden mcp`, until that ends: keeps the plans the same, and notices within seconds when
-/// somebody has signed in, so the link doesn't run out while the agent waits.
+/// A session on this computer, in a file of its own beside the database, so that whoever watches knows it. `of` is its
+/// Garden MCP, and `git` is where its checkout keeps git's own files.
+@derive(Eq, std.Json)
+struct Session { of: u64, at: Here, git: str = "" }
+fn sessions_folder(argv: Vec<str>) -> str needs { std.sys.Env } { "${book_path(argv)}.sessions" }
+/// How often a session says that it is there, and after how long a silence its file is taken away, in seconds.
+const HERE_EVERY: u64 = 20
+const SILENT_AFTER: i64 = 90
+
+/// What the watcher remembers of a session: how its files were when everything in them was done, and what it last said of them.
+struct Watched { s: Session, files: str = "", said: str = "" }
+
+/// Every session that is there, and those already known as they were.
+fn sessions(argv: Vec<str>, had: Vec<Watched>) -> Vec<Watched> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let (out, folder): (Vec<Watched>, str) = ([], sessions_folder(argv))
+    for e in std.sys.Fs.list(folder) ?? [] {
+        if !e.name.ends_with(".json") { continue }
+        let file = "$folder/${e.name}"
+        let about = std.sys.Fs.stat(file) catch { _ => continue }
+        if std.sys.Clock.wall().ns - about.modified.ns > SILENT_AFTER * 1_000_000_000 { std.sys.Fs.remove(file) ?? (); continue }
+        let s = try { std.json.decode<Session>(std.sys.Fs.read_text(file)?)? } catch { _ => continue }
+        let w = Watched { s }
+        for x in had { if x.s == w.s { w = x.clone() } }
+        out.push(w)
+    }
+    out
+}
+
+/// Differs as soon as somebody has written one of these files, without reading any.
+fn stamp(files: Vec<str>) -> str needs { std.sys.Fs } {
+    let out: str = ""
+    for f in files { let s = std.sys.Fs.stat(f) catch { _ => { out.push("-;"); continue } }; out.push("${s.modified.ns} ${s.len};") }
+    out
+}
+/// The plans' files of a checkout, and what git says of them: see `is_committed`.
+fn files_stamp(s: Session) -> str needs { std.sys.Fs } {
+    let (all, names): (Vec<str>, Vec<str>) = (["${s.git}/index", "${s.git}/HEAD", "${s.git}/logs/HEAD"], [])
+    for e in std.sys.Fs.list("${s.at.top}/$PLANS") ?? [] { if e.name.ends_with(".md") { names.push(e.name.clone()) } }
+    names.sort()
+    for n in names { all.push("${s.at.top}/$PLANS/$n") }
+    "${garden.core.joined(names, "/")} ${stamp(all)}"
+}
+/// A change of the database is a change of its file, or of the one beside it that isn't written back yet.
+fn book_stamp(argv: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs } { let b = book_path(argv); stamp([b.clone(), "$b-wal", plan_book(argv)]) }
+
+/// Beside `garden mcp`, until that ends. All sessions on this computer need one watcher: whoever has the lock watches for
+/// all, and the others only say that they are there. The lock is free as soon as its holder ends, however that was.
 fn watch_beside(argv: Vec<str>, at: Here) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
-    let (said, turn): (str, u64) = ("", 0)
     let of = std.num.parse_u64(option(argv, "--of", "0")) ?? 0
+    let git = if at.top == "" { "" } else { last_line(git(["rev-parse", "--absolute-git-dir"], at.top).output) }
+    let (me, file) = (Session { of, at, git }, "${sessions_folder(argv)}/${std.sys.Process.pid()}.json")
+    let told: u64 = 0
+    loop {
+        told = say_here(me, file, told)
+        let held = std.sys.Fs.lock_path_within("${book_path(argv)}.watcher", std.time.seconds(0)) catch { _ => { if is_over(of) { break } else { continue } } }
+        defer held.release()
+        watch_all(argv, me, file)
+        break
+    }
+    std.sys.Fs.remove(file) ?? ()
+    // However it ended, also when it was cut off.
+    if of > 0 {
+        let (worked, held) = (stop_work(argv, of) catch { _ => false }, try { end_turns_of(argv, of)? } catch { garden.core.Invalid { .. } => false, garden.records.Error { .. } => false })
+        if worked || held { let _ = tell(argv) }
+    }
+    if me.at.top != "" { let _ = try plans_once(argv, me.at) }
+    0
+}
+/// Waits a second, and answers whether the session ended meanwhile.
+fn is_over(of: u64) -> bool needs { std.sys.Process, std.sys.Poll, std.sys.Clock } { if on_windows() { std.sys.Clock.sleep(std.time.seconds(1)); !alive(of) } else { ended(1_000_000_000) } }
+/// Says every now and then that this session is there, and answers when it last did.
+fn say_here(me: Session, file: str, told: u64) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if told != 0 && now - told < HERE_EVERY * 1_000_000_000 { return told }
+    std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".") ?? ()
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(me)).view_of()) ?? ()
+    now
+}
+
+/// For all sessions, until this one ends: keeps the plans the same, says that the agents there still work, and notices within
+/// seconds when somebody has signed in, so the link doesn't run out while an agent waits. The database is read only when it
+/// or a plan's file has changed, and then no more than a fifth of the time.
+fn watch_all(argv: Vec<str>, me: Session, file: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let (known, all, seen): (Looked, Vec<Watched>, str) = (Looked { board: garden.core.Board {} }, [], "")
+    let (turn, told, again): (u64, u64, u64) = (0, 0, 0)
     let beat = std.sys.Clock.now()
     loop {
-        if at.top != "" {
-            let now = try { if plans_once(argv, at)? { let _ = tell(argv) }; "" } catch { garden.core.Invalid { at, why } => "$at: $why" }
-            if now != said && now != "" { std.sys.Stdio.eprintln("garden: plans: $now") }
-            said = now
+        told = say_here(me, file, told)
+        all = sessions(argv, all)
+        let (at, trouble, fresh) = (book_stamp(argv), "", false)
+        if at != seen && std.sys.Clock.now() >= again {
+            let from = std.sys.Clock.now()
+            try { known = look_over(argv)?; seen = at; fresh = true } catch { garden.core.Invalid { at, why } => { trouble = "$at: $why" } }
+            again = std.sys.Clock.now() + (std.sys.Clock.now() - from) * 4
         }
+        if seen != "" { for i in 0..all.len() {
+            let w = all[i].clone()
+            if w.s.at.top == "" { continue }
+            let files = files_stamp(w.s)
+            if !fresh && files == w.files { continue }
+            let now = try { if plans_from(argv, w.s.at, known.board)? { let _ = tell(argv) }; w.files = files; "" } catch { garden.core.Invalid { at, why } => { w.files = ""; "$at: $why" } }
+            if now != w.said && now != "" { std.sys.Stdio.eprintln("garden: plans: $now") }
+            w.said = now
+            all[i] = w
+        } }
+        if trouble != "" && turn % 60 == 0 { std.sys.Stdio.eprintln("garden: plans: $trouble") }
         turn += 1
-        if turn % 5 == 0 {
+        if turn % 5 == 0 && known.signing_in != "" {
             let _ = try {
                 let book = open(argv)?
                 defer book.close()
                 if book.signing_in()? is .Some(l) { if go_on(argv, mut book, l.url)? { let _ = garden.team.meet(mut book, 10000, 0)? } }
             } catch { garden.core.Invalid { .. } => (), garden.records.Error { .. } => () }
         }
-        let over = if on_windows() { std.sys.Clock.sleep(std.time.seconds(1)); !alive(of) } else { ended(1_000_000_000) }
-        if over {
-            // However it ended, also when it was cut off.
-            if of > 0 {
-                let (worked, held) = (stop_work(argv, of) catch { _ => false }, try { end_turns_of(argv, of)? } catch { garden.core.Invalid { .. } => false, garden.records.Error { .. } => false })
-                if worked || held { let _ = tell(argv) }
-            }
-            if at.top != "" { let _ = try plans_once(argv, at) }
-            return 0
-        }
-        if of == 0 { continue }
+        if is_over(me.of) { return }
         let due = std.sys.Clock.now() - beat > garden.core.BEAT * 1_000_000_000
-        if due || turn % 3 == 0 {
-            if due { beat = std.sys.Clock.now() }
-            let worked = due && (still_work(argv, of) catch { _ => false })
-            let held = try { mind_turns(argv, of, due)? } catch { garden.core.Invalid { .. } => false, garden.records.Error { .. } => false }
-            if worked || held { let _ = tell(argv) }
+        if due { beat = std.sys.Clock.now() }
+        if !due && turn % 3 != 0 { continue }
+        let changed = false
+        for w in all {
+            if w.s.of == 0 { continue }
+            if due && among_numbers(known.working, w.s.of) && (still_work(argv, w.s.of) catch { _ => false }) { changed = true }
+            let any = false
+            for t in known.turns { if t.pid == w.s.of && minded(t, due) != t { any = true } }
+            if any && (try { mind_turns(argv, w.s.of, due)? } catch { garden.core.Invalid { .. } => false, garden.records.Error { .. } => false }) { changed = true }
         }
+        if changed { let _ = tell(argv) }
     }
 }
+fn among_numbers(all: Vec<u64>, n: u64) -> bool { for x in all { if x == n { return true } }; false }
 
 /// `plans`: once, with --watch until stopped, or with --beside until whoever started it ends,
 /// which closes its input. `--of` is the process that did.
