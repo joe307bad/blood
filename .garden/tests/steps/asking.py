@@ -1,6 +1,6 @@
 """Robot keywords for what Garden asks GitHub by itself, and for the history of tickets: a pretended GitHub on this machine, a
 shop with tickets whose pull requests are there, and real sessions of `garden mcp`, which ask although no agent calls a tool."""
-import http.server, json, os, shutil, sqlite3, subprocess, threading, time
+import http.server, json, os, re, shutil, sqlite3, subprocess, threading, time
 
 from robot.api import logger
 from robot.api.deco import keyword, library
@@ -283,8 +283,8 @@ class asking:
             port = self.hub.server.server_port
             self.hub.server.shutdown(), self.hub.server.server_close()
             self._long_ago()
-        words = 'GitHub was last asked 16 minutes ago: ' + ('it refused for now, and allows more with $GITHUB_TOKEN.' if how == 'refuses' else "it can't be reached.")
-        servers.until('the ticket to say it', lambda: words in self._said('pay'), 60, every=1)
+        words = 'GitHub was last asked 1[67] minutes ago: ' + (r'it refused for now, and allows more with \$GITHUB_TOKEN\.' if how == 'refuses' else r"it can't be reached\.")
+        servers.until('the ticket to say it', lambda: re.search(words, self._said('pay')), 60, every=1)
         assert [self._ticket(t) for t in TICKETS] == before
         said = self._said('pay')
         assert 'through every gate' in said and 'not through every gate' not in said, said

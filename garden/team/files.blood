@@ -150,6 +150,7 @@ pub fn go_on(db: str) -> Files needs { std.sys.Net, std.sys.Dns, std.sys.Poll, s
     defer held.release()
     try {
         let b = garden.records.Book.open(db)?
+        b.machine = device_name()
         defer b.close()
         let left = waiting(db)
         if left.is_empty() || b.team()? is .None { tidy_attachments(mut b, db); return nothing }

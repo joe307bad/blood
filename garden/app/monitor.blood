@@ -1,0 +1,152 @@
+/// The Monitor page: how many tickets come in and how many are merged, day by day. Its numbers are in garden/core/monitor.blood.
+namespace garden.app
+
+/// Shows it, or with `arg` 1 the merged tickets that are on no day, or else the day `arg`, in days since 1970.
+pub const MONITOR: u32 = 90
+/// Counts only one application, `arg` being its place on the board and one more, or with 0 all; and how many days.
+pub const FLOW_APP: u32 = 91
+pub const FLOW_DAYS: u32 = 92
+const PERIODS: [u64; 3] = [7, 30, 90]
+fn is_period(n: u64) -> bool { for x in PERIODS { if x == n { return true } }; false }
+const MONITOR_ROOT: str = "monitor"
+const UNCLEAR: str = "unknown"
+
+fn monitor_path(arg: u64) -> str { if arg == 0 { MONITOR_ROOT.clone() } else if arg == 1 { "$MONITOR_ROOT/$UNCLEAR" } else { "$MONITOR_ROOT/${garden.core.day_name(arg)}" } }
+fn monitor_msg(day: str) -> plasma.Msg { plasma.Msg { kind: MONITOR, arg: if day == UNCLEAR { 1 } else { garden.core.day_named(day) ?? 0 } } }
+/// Goes there if the path is of this page. An application that is called `monitor` keeps its own pages.
+fn to_monitor(mut m: Model, path: str) -> bool {
+    if path != MONITOR_ROOT && !path.starts_with("$MONITOR_ROOT/") { return false }
+    let day = if path == MONITOR_ROOT { "" } else { path[MONITOR_ROOT.len() + 1..].clone() }
+    if day != "" && day != UNCLEAR && garden.core.day_named(day) is .None { return false }
+    turn(mut m, TRACK)
+    m.monitor = .Some(day)
+    true
+}
+fn monitor_title(_m: Model, day: str) -> str { if day == "" { "Monitor" } else if day == UNCLEAR { "Merged, Not Known When" } else { garden.core.day_said(garden.core.day_named(day) ?? 0) } }
+
+fn flow_app(m: Model) -> str { if m.board.app(m.tracked.flow_app) is .Some(_) { m.tracked.flow_app.clone() } else { "" } }
+fn flow_of(m: Model, days: u64) -> garden.core.Flow { m.board.flow(m.gone, flow_app(m), days, m.now, m.zone) }
+fn period(m: Model) -> u64 { if is_period(m.tracked.flow_days) { m.tracked.flow_days } else { 30 } }
+fn came_in(n: u64) -> str { "$n came in" }
+
+fn monitor_page(m: Model, day: str, mut s: plasma.Screen) {
+    let apps = track_apps(m)
+    if day == UNCLEAR {
+        let f = flow_of(m, 1)
+        s.subtitle = count(f.unclear.len(), "ticket", "tickets")
+        s.body.push(plasma.note("Somebody marked these as merged, and GitHub didn't say when that was. They are counted on no day."))
+        if !f.unclear.is_empty() { s.body.push(.Group { title: "Merged", items: [ticket_row(m, i, "") for i in f.unclear] }) }
+        return
+    }
+    if day != "" { day_page(m, garden.core.day_named(day) ?? 0, mut s); return }
+    if m.board.tickets.is_empty() && m.gone.is_empty() {
+        s.body.push(plasma.text("No tickets yet", .Title2))
+        s.body.push(plasma.note("Once agents add tickets, this page shows how many come in and how many are merged each day."))
+        return
+    }
+    if apps.len() > 1 {
+        let chosen = flow_app(m)
+        let line: Vec<plasma.Toggle> = [plasma.Toggle { title: "All", on: chosen == "", message: plasma.Msg { kind: FLOW_APP } }]
+        for a in apps { if m.board.app(a) is .Some(i) { line.push(plasma.Toggle { title: app_name(m, a), on: chosen == a, message: plasma.Msg { kind: FLOW_APP, arg: i + 1 } }) } }
+        s.body.push(.Links { label: "Applications", items: line })
+    }
+    let days = period(m)
+    s.body.push(.Links { label: "Time", items: [plasma.Toggle { title: "$n Days", on: n == days, message: plasma.Msg { kind: FLOW_DAYS, arg: n } } for n in PERIODS] })
+    let f = flow_of(m, days)
+    s.body.push(.Group { title: "Last 24 Hours", items: [plasma.text("${f.last_merged} merged, ${came_in(f.last_came)}", .Title2)] })
+    let words: Vec<plasma.View> = []
+    for line in flow_words(f) { words.push(plasma.note(line)) }
+    let items: Vec<plasma.View> = [plasma.note("Left and grey: came in. Right and blue: merged."), .Drawing { shapes: flow_shapes(f), spoken: .Says { text: flow_text(f) } }]
+    for w in words { items.push(w.clone()) }
+    if !f.unclear.is_empty() { items.push(.Link { title: "Merged, Not Known When", note: "${f.unclear.len()}", symbol: .Circle, color: .Secondary, spoken: .Decorative, message: monitor_msg(UNCLEAR) }) }
+    s.body.push(.Group { title: "Merged and Came In", items })
+    let rows: Vec<plasma.View> = []
+    for n in 0..f.days.len() {
+        let d = f.days[f.days.len() - 1 - n]
+        // What was before anything was kept is one line, not a row of zeros.
+        if !d.known { rows.push(plasma.note("Before ${garden.core.day_short(f.since ?? d.day)} nothing was kept, so nobody knows.")); break }
+        rows.push(.Link { title: if n == 0 { "Today, So Far" } else { garden.core.day_said(d.day) }, note: "${came_in(d.came())}, ${d.merged.len()} merged", symbol: if d.merged.is_empty() { .Circle } else { .Check }, color: if d.merged.is_empty() { .Secondary } else { .Accent }, spoken: .Decorative, message: plasma.Msg { kind: MONITOR, arg: d.day } })
+    }
+    s.body.push(.Group { title: "Days", items: rows })
+}
+
+fn flow_words(f: garden.core.Flow) -> Vec<str> {
+    let out: Vec<str> = [if f.rate() is .Some(p) { "${f.merged} merged of ${f.came} that came in: $p%." } else { "None came in, so there is no rate. ${f.merged} merged." }]
+    let change = if f.open > f.before { "${f.open - f.before} more than" } else if f.open < f.before { "${f.before - f.open} fewer than" } else { "as many as" }
+    out.push("${f.open} ${if f.open == 1 { "is" } else { "are" }} open now, $change when these days began.")
+    if f.since is .Some(d) { if f.days.len() > 0 && d > f.days[0].day { out.push("The first ticket is from ${garden.core.day_short(d)}. What was before isn't known.") } }
+    out
+}
+/// What VoiceOver says of the chart. Each day's numbers are in the rows under it.
+fn flow_text(f: garden.core.Flow) -> str {
+    let (most, when): (u64, str) = (0, "")
+    for d in f.days { if d.merged.len() > most { most = d.merged.len(); when = garden.core.day_said(d.day) } }
+    "Tickets in the last ${f.days.len()} days: ${came_in(f.came)}, ${f.merged} merged.${if most > 0 { " The most were merged on $when: $most." } else { "" }} The days are below."
+}
+
+/// Where the days are in the drawing: the numbers stand right of them, and the dates below.
+const RIGHT: f64 = 0.93
+const TOP: f64 = 0.04
+const BOTTOM: f64 = 0.88
+fn up(n: u64, high: f64) -> f64 { BOTTOM - (BOTTOM - TOP) * n.to_f64() / high }
+fn flow_shapes(f: garden.core.Flow) -> Vec<plasma.Shape> {
+    let out: Vec<plasma.Shape> = []
+    let most: u64 = 0
+    for d in f.days { most = std.num.max(most, std.num.max(d.came(), d.merged.len())) }
+    // Whole numbers, as half a ticket isn't one.
+    let step: u64 = 1
+    while step * 4 < most { step = if step == 1 { 2 } else if step == 2 { 5 } else if step % 5 == 0 && (step / 5) % 2 == 1 { step * 2 } else { step * 5 / 2 } }
+    let lines = std.num.max(1, (most + step - 1) / step)
+    let high = (lines * step).to_f64()
+    let n = f.days.len()
+    if n == 0 { return out }
+    let wide = RIGHT / n.to_f64()
+    let unknown: u64 = 0
+    for d in f.days { if !d.known { unknown += 1 } }
+    if unknown > 0 {
+        let x = wide * unknown.to_f64()
+        out.push(.Area { points: [plasma.Point { x: 0.0, y: TOP }, plasma.Point { x, y: TOP }, plasma.Point { x, y: BOTTOM }, plasma.Point { x: 0.0, y: BOTTOM }], color: .Secondary })
+        if x > 0.25 { out.push(.Words { text: "Not known", at: plasma.Point { x: x / 2.0, y: (TOP + BOTTOM) / 2.0 }, color: .Secondary }) }
+    }
+    for i in 0..lines + 1 {
+        let y = up(i * step, high)
+        out.push(.Line { points: [plasma.Point { x: 0.0, y }, plasma.Point { x: RIGHT, y }], thick: 0.5, color: .Secondary })
+        out.push(.Words { text: "${i * step}", at: plasma.Point { x: (1.0 + RIGHT) / 2.0, y }, color: .Secondary })
+    }
+    for i in 0..n {
+        let (x, d) = (wide * i.to_f64(), f.days[i].clone())
+        // Side by side with a gap between them, so that they can be told apart without a colour.
+        if d.came() > 0 { let y = up(d.came(), high); out.push(.Box { at: plasma.Point { x: x + wide * 0.12, y }, wide: wide * 0.34, high: BOTTOM - y, color: .Pending }) }
+        if d.merged.len() > 0 { let y = up(d.merged.len(), high); out.push(.Box { at: plasma.Point { x: x + wide * 0.54, y }, wide: wide * 0.34, high: BOTTOM - y, color: .Accent }) }
+    }
+    // Today isn't over: a line sets it apart.
+    if n > 1 { let x = RIGHT - wide; out.push(.Line { points: [plasma.Point { x, y: TOP }, plasma.Point { x, y: BOTTOM }], thick: 1.0, color: .Secondary }) }
+    for i in [0u64, n / 2, n - 1] {
+        let x = wide * (i.to_f64() + 0.5)
+        out.push(.Words { text: if i == n - 1 { "Today" } else { garden.core.day_short(f.days[i].day) }, at: plasma.Point { x: if x < 0.08 { 0.08 } else if x > RIGHT - 0.02 { RIGHT - 0.02 } else { x }, y: 0.95 }, color: .Secondary })
+    }
+    out
+}
+
+/// What came in and what was merged on one day.
+fn day_page(m: Model, day: u64, mut s: plasma.Screen) {
+    let today = garden.core.day_at(garden.core.unix(m.now), m.zone)
+    if day > today { s.body.push(plasma.note("This day is yet to come.")); return }
+    let f = flow_of(m, today - day + 1)
+    let d = f.days[0]
+    let app = flow_app(m)
+    s.subtitle = "${came_in(d.came())}, ${d.merged.len()} merged${if app == "" { "" } else { ", in ${app_name(m, app)}" }}${if day == today { ", so far" } else { "" }}"
+    if !d.known { s.body.push(plasma.note("Nothing was kept on this day, so nobody knows.")); return }
+    if d.came() == 0 && d.merged.is_empty() { s.body.push(plasma.note("No ticket came in, and none was merged.")); return }
+    if !d.merged.is_empty() { s.body.push(.Group { title: "Merged", items: [ticket_row(m, i, m.board.tickets[i].merged) for i in d.merged] }) }
+    if d.came() > 0 {
+        let rows: Vec<plasma.View> = [ticket_row(m, i, m.board.tickets[i].created) for i in d.new]
+        if d.removed > 0 { rows.push(plasma.note("${count(d.removed, "more came in and was", "more came in and were")} taken out since.")) }
+        s.body.push(.Group { title: "Came In", items: rows })
+    }
+}
+fn ticket_row(m: Model, i: u64, at: str) -> plasma.View {
+    let t = m.board.tickets[i]
+    let when = if at == "" { "" } else { garden.core.clock_at(garden.core.unix(at), m.zone) }
+    .Link { title: titled(t.name), note: "${app_name(m, t.app)}${if when == "" { "" } else { ", $when" }}", symbol: if t.merged == "" { .Circle } else { .Check }, color: if t.merged == "" { .Secondary } else { .Accent }, spoken: .Says { text: if t.merged == "" { "Open" } else { "Merged" } }, message: plasma.Msg { kind: TICKET, arg: i } }
+}

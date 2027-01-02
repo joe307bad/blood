@@ -20,7 +20,9 @@ fn ListedPull.pulled(p: ListedPull) -> garden.core.Pulled {
 /// How many pull requests a list has, how many lists are read at most, and how many are asked about one by one in one go.
 const LISTED: u64 = 30
 const LISTS: u64 = 3
+/// Without a token GitHub answers 60 questions an hour, and the lists need a third of them.
 const SINGLE: u64 = 12
+const SINGLE_WITHOUT: u64 = 1
 /// How long one question may take, and all of them together, in milliseconds: whoever asks has other things to do too.
 const QUESTION_MS: u64 = 8000
 const QUESTIONS_MS: u64 = 25000
@@ -28,13 +30,15 @@ const QUESTIONS_MS: u64 = 25000
 /// What GitHub says about one repository: pull requests, where main is, and the mark of this answer.
 struct Heard { pulls: Vec<garden.core.Pulled>, main: str, tag: str, looked: bool = false }
 
-/// `prs` are the pull requests of tickets there, `last` when it last answered, and `tag` the mark of that.
+/// `prs` are the pull requests of open tickets there, `asked` is how it went the last time, and `never` are those of which
+/// GitHub has yet to tell.
 fn hear(repo: str, prs: Vec<str>, asked: garden.core.Asked, never: Vec<str>, token: str) -> Heard needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     if !is_repo(repo) { fail garden.records.Error { why: "`$repo` isn't a GitHub repository" } }
     let from = std.sys.Clock.now()
     let json = "application/vnd.github+json"
     let out = Heard { pulls: [], main: "", tag: asked.tag.clone() }
-    let still = false
+    let (still, whole): (bool, bool) = (false, false)
+    let first = asked.at == ""
     for page in 1..LISTS + 1 {
         let a = answer_of("/repos/$repo/pulls?state=all&sort=updated&direction=desc&per_page=$LISTED&page=$page", json, token, if page == 1 { asked.tag.clone() } else { "" }, QUESTION_MS)?
         // Nothing has changed since.
@@ -45,27 +49,38 @@ fn hear(repo: str, prs: Vec<str>, asked: garden.core.Asked, never: Vec<str>, tok
         let all = (std.json.decode<ListedPulls>("{\"all\":${a.text}}") catch { _ => fail garden.records.Error { why: "its answer can't be read" } }).all
         for p in all { out.pulls.push(p.pulled()) }
         // The rest is from before the last time. The first time the tickets' own are asked for one by one.
-        if all.len() < LISTED || asked.at == "" || all[all.len() - 1].updated_at < asked.at { break }
+        if all.len() < LISTED || first || all[all.len() - 1].updated_at < asked.at { whole = true; break }
     }
+    // More has happened than the lists go back: what they don't have is asked for as well.
+    let alone = never.clone()
+    if !still && !whole { for pr in prs { if !garden.core.among(alone, pr) { alone.push(pr.clone()) } } }
+    let most = if token == "" { SINGLE_WITHOUT } else { SINGLE }
     // Those it never told of, such as of tickets from before Garden asked by itself.
     let n: u64 = 0
-    for pr in never {
-        if n == SINGLE || (std.sys.Clock.now() - from) / 1_000_000 > QUESTIONS_MS { break }
+    for pr in alone {
+        if n == most || (std.sys.Clock.now() - from) / 1_000_000 > QUESTIONS_MS { break }
         let (_, number) = pull_of(pr) ?? continue
         if out.pulls.any(|p: garden.core.Pulled| -> bool { garden.core.same_pull(p.pr, pr) }) { continue }
         n += 1
-        let a = answer_of("/repos/$repo/pulls/$number", json, token, "", QUESTION_MS)?
+        // What was heard before this one counts all the same, and the rest is asked for the next time.
+        let a = answer_of("/repos/$repo/pulls/$number", json, token, "", QUESTION_MS) catch { _ => break }
         // One that isn't there is no reason to hear nothing about the others.
         if a.status != 200 { continue }
         out.pulls.push((std.json.decode<ListedPull>(a.text) catch { _ => continue }).pulled())
     }
     // A merge is in the list. Somebody can also push to main without a pull request, and that may be known a little later.
     if still && asked.main != "" && garden.core.since(asked.looked, time_now()) < garden.core.MAIN_EVERY && asked.looked != "" { return out }
-    let m = answer_of("/repos/$repo/commits/HEAD", "application/vnd.github.sha", token, "", QUESTION_MS)?
+    let m = answer_of("/repos/$repo/commits/HEAD", "application/vnd.github.sha", token, "", QUESTION_MS) catch { _ => return out }
     if m.status == 200 && m.text.trim().len() == 40 { out.main = m.text.trim().clone(); out.looked = true }
     out
 }
 
+/// Whether somebody on this computer is asking right now.
+pub fn asks_now(db: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let one = std.sys.Fs.lock_path_within("$db.github.lock", std.time.seconds(0)) catch { _ => return true }
+    one.release()
+    false
+}
 /// Asks about every repository that it is time for, and keeps what that changes. Answers whether anything did.
 pub fn ask_github_for_all(db: str, machine: str, token: str) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     // One on this computer. Another computer sees in the team's data that somebody has just begun.
@@ -76,41 +91,53 @@ pub fn ask_github_for_all(db: str, machine: str, token: str) -> bool needs { std
     b.by = "GitHub"
     b.machine = machine.clone()
     let any = false
+    let asks = token != ""
     let g = b.board()?
-    for (repo, prs) in g.due(garden.core.ask_every(g.questions().len(), token != ""), time_now()) {
-        let had = asked_of(g, repo)
+    if g.due(garden.core.ask_every(g.questions().len(), asks), time_now(), asks).is_empty() { return false }
+    // Another computer of the team may have asked just now, and somebody may have changed a ticket there.
+    let _ = meet(mut b, TEAM_MS, 0)?
+    g = b.board()?
+    for (repo, prs) in g.due(garden.core.ask_every(g.questions().len(), asks), time_now(), asks) {
+        let (before, had) = (g.clone(), asked_of(g, repo))
         {
             let held = change_lock(db)?
             defer held.release()
-            let was = b.board()?
-            had = asked_of(was, repo)
+            before = b.board()?
+            had = asked_of(before, repo)
             let begun = had.clone()
             begun.tried = time_now()
             begun.machine = machine.clone()
-            b.keep(was, was.asking(begun))?
+            begun.token = asks
+            b.keep(before, before.asking(begun))?
         }
-        let never: Vec<str> = []
-        for pr in prs { if !g.told.any(|x: garden.core.Told| -> bool { garden.core.same_pull(x.pr, pr) }) { never.push(pr.clone()) } }
+        let _ = meet(mut b, TEAM_MS, 0)?
         // Nothing of Garden's data is held while GitHub is asked.
-        let (said, why): (Option<Heard>, str) = try { (.Some(hear(repo, prs, had, never, token)?), "") } catch { garden.records.Error { why } => (.None, why) }
+        let (said, why): (Option<Heard>, str) = try { (.Some(hear(repo, prs, had, before.untold(repo), token)?), "") } catch { garden.records.Error { why } => (.None, why) }
+        // A ticket is one row, and the newest one counts for everybody: none may be written from how it was hours ago.
+        let met = meet(mut b, TEAM_MS, 0)?
+        if met.trouble != "" && said is .Some(_) { said = .None; why = "GitHub answered, and the team's server can't be reached" }
         let held = change_lock(db)?
         defer held.release()
         let was = b.board()?
         let done = asked_of(was, repo)
         let after = was.clone()
         if said is .Some(h) {
+            let (seen, newer) = was.still_so(before, h.pulls)
             done.at = time_now()
             done.why = ""
-            done.tag = h.tag.clone()
+            // The next answer says everything again if some of this one came too late.
+            done.tag = if newer { "" } else { h.tag.clone() }
             if h.looked { done.main = h.main.clone(); done.looked = time_now() }
-            after = was.heard(repo, h.pulls, h.main, b.known_tests()?, b.recordings()?, time_now())
-        } else { done.why = plainly(why, token != "") }
+            after = was.heard(repo, seen, h.main, b.known_tests()?, b.recordings()?, time_now())
+        } else { done.why = if met.trouble == "" { plainly(why, asks) } else { "the team's server can't be reached" } }
         after = after.asking(done)
         if after.tickets != was.tickets || after.told != was.told || done.why != had.why { any = true }
         b.keep(was, after)?
     }
     any
 }
+/// How long the team's server may take, in milliseconds.
+const TEAM_MS: u64 = 5000
 /// Why there is no answer, for people who read a ticket: no address, and nothing a program says to another.
 fn plainly(why: str, token: bool) -> str {
     if why.starts_with("GitHub refused") { return "it refused for now${if token { "" } else { ", and allows more with $$GITHUB_TOKEN" }}" }

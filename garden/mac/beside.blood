@@ -61,7 +61,7 @@ fn ask_github(path: str, asked: std.sync.Channel<bool>, news: std.sync.Channel<N
         let _ = asked.recv() catch { _ => return }
         if last != 0 && std.sys.Clock.now() - last < garden.core.LOOK_EVERY * 1_000_000_000 { continue }
         last = std.sys.Clock.now()
-        if garden.team.ask_github_for_all(path, "", "") catch { _ => false } { tell(news, News { kind: READ, done: garden.team.Done { changed: true, reached: true }, model: .Some(load(path)) }) }
+        if garden.team.ask_github_for_all(path, garden.team.device_name(), "") catch { _ => false } { tell(news, News { kind: garden.app.TICK, done: garden.team.Done { changed: true, reached: true }, model: .Some(load(path)) }) }
     }
 }
 

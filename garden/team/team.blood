@@ -120,6 +120,7 @@ fn filled(mut b: garden.records.Book, db: str, move g: garden.core.Board, known:
     for t in known { if t.missing { m.away.push(t.clone()) } }
     m.runs = runs
     m.numbers = m.board.follows(b.numbers()?)
+    m.gone = b.removed()?
     m.releases = b.releases()?
     m.now = std.time.format_rfc3339(std.sys.Clock.wall())
     m.turns = b.turns()?
@@ -197,6 +198,7 @@ pub fn fetch_shown(db: str, files: Vec<garden.core.File>) -> bool needs { std.sy
         r.close()
         if team is .None { return false }
         let b = garden.records.Book.open(db)?
+        b.machine = device_name()
         defer b.close()
         let got = came
         for f in hub { let _ = fetch_file(mut b, db, f)?; got = true }
@@ -231,6 +233,7 @@ fn read_waits(path: str) -> bool needs { std.sys.Fs } { for d in drafts(path) { 
 pub fn save(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
     try {
         let b = garden.records.Book.open(path)?
+        b.machine = device_name()
         defer b.close()
         if kind == garden.app.TAKE_OTHER { let (id, plan) = garden.app.edited(what); take_other(mut b, path, id, plan)?; return Done { changed: true, reached: true } }
         let held = std.sys.Fs.lock_path_within(look_lock(path), std.time.seconds(60)) catch { _ => return Done { changed: false, reached: true, why: "another look at the server takes long, so the text is saved at the next" } }
@@ -275,6 +278,7 @@ pub fn act(path: str, kind: u32, what: str, about: Named = Named {}) -> Done nee
 fn act_now(path: str, kind: u32, what: str, about: Named) -> Done needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
     try {
         let b = garden.records.Book.open(path)?
+        b.machine = device_name()
         defer b.close()
         do_it(mut b, path, kind, what, about)?
     } catch { garden.core.Invalid { at, why } => Done { changed: false, reached: true, why: "$at $why" }, garden.records.Error { why } => Done { changed: false, reached: true, why } }

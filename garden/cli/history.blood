@@ -19,25 +19,41 @@ fn show_history(g: garden.core.Board, kept: Vec<garden.core.Event>, x: AskHistor
     let all = g.history(kept)
     let ticket = if x.ticket == "" { "" } else if g.ticket(x.ticket) is .Some(i) { g.tickets[i].id.clone() } else { x.ticket.clone() }
     let ask = garden.core.Asking { since: x.since.clone(), until: x.until.clone(), app: x.app.clone(), ticket, event: x.event.clone(), from: x.from.clone(), most: std.num.max(1, std.num.min(1000, x.most)) }
-    if x.from != "" && !all.any(|e: garden.core.Event| -> bool { e.id() == x.from }) { fail garden.core.Invalid { at: "from", why: "isn't in the history: give `next` of the part before, or leave it out to begin anew" } }
+    if x.from != "" && !x.courses && !all.any(|e: garden.core.Event| -> bool { e.id() == x.from }) { fail garden.core.Invalid { at: "from", why: "isn't in the history: give `next` of the part before, or leave it out to begin anew" } }
+    if x.courses { return show_courses(g, all, x, ask)? }
     let (events, next) = g.part(all, ask)
     let since = garden.core.kept_since(all)
     let out: str = "Kept since ${if since == "" { "now: nothing has happened yet" } else { since }}. What is from before is only when tickets were added and merged, and its `noted` is empty.\n"
-    if x.courses {
-        // The whole history tells how each went, and what was asked for says which tickets.
-        let which: Set<str> = Set.new()
-        for e in events { which.insert(e.ticket.clone()) }
-        for c in garden.core.courses(all) { if which.contains(c.ticket) { out.push("${std.json.encode(c)}\n") } }
-    } else {
-        if x.from == "" {
-            out.push("Events:\n")
-            for (name, means) in garden.core.EVENTS { out.push("  $name: $means\n") }
-            out.push("Fields:\n")
-            for (name, means) in garden.core.FIELDS { out.push("  $name: $means\n") }
-        }
-        for e in events { out.push("${lean(e)}\n") }
+    if x.from == "" {
+        out.push("Events:\n")
+        for (name, means) in garden.core.EVENTS { out.push("  $name: $means\n") }
+        out.push("Fields:\n")
+        for (name, means) in garden.core.FIELDS { out.push("  $name: $means\n") }
     }
+    for e in events { out.push("${lean(e)}\n") }
     out.push(if next == "" { "That is all.\n" } else { "next: $next\n" })
+    out
+}
+/// One line for each ticket that has an event among what was asked for. The whole history tells how it went, and the parts are
+/// cut by ticket, so none comes twice.
+fn show_courses(g: garden.core.Board, all: Vec<garden.core.Event>, x: AskHistory, ask: garden.core.Asking) -> str fails { garden.core.Invalid } {
+    let wide = ask.clone()
+    wide.from = ""
+    wide.most = 0xffff_ffff
+    let which: Set<str> = Set.new()
+    for c in garden.core.courses(g.part(all, wide).0) { which.insert(c.ticket.clone()) }
+    let out = "One line for each ticket. A time that is empty didn't happen, or nobody knows it. `turned_back` is how often it was green and then wasn't.\n"
+    let (going, n, last): (bool, u64, str) = (x.from == "", 0, "")
+    for c in garden.core.courses(all) {
+        if !going { going = c.ticket == x.from; continue }
+        if !which.contains(c.ticket) { continue }
+        if n == ask.most { out.push("next: $last\n"); return out }
+        out.push("${std.json.encode(c)}\n")
+        last = c.ticket.clone()
+        n += 1
+    }
+    if !going { fail garden.core.Invalid { at: "from", why: "isn't in the history: give `next` of the part before, or leave it out to begin anew" } }
+    out.push("That is all.\n")
     out
 }
 /// An event as JSON without its empty fields.

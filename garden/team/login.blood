@@ -138,7 +138,7 @@ fn introduce(url: str, token: str, pem: str, name: str, system: str) -> str need
 pub struct Named { pub name: str = "", pub system: str = "" }
 
 /// What this device calls itself. An iPhone tells its app next to nothing, so the app says it.
-fn device_name() -> str needs { std.sys.Env } {
+pub fn device_name() -> str needs { std.sys.Env } {
     let given = std.os.env("GARDEN_MACHINE") ?? ""
     if given != "" { return given }
     let host = std.sys.Env.hostname() catch { _ => "" }

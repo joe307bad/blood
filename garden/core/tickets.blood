@@ -74,6 +74,14 @@ pub struct Ticket {
 
 /// A ticket's id is a random code and the words it was given, such as `k3f9a-cloud-mcp`. All of it
 /// finds the ticket, and so do the words or the code alone.
+/// The same for an id that somebody wrote down earlier: after a rename its words are others, and its code is the same.
+pub fn Board.ticket_once(g: Board, id: str) -> Option<u64> {
+    if g.ticket(id) is .Some(i) { return .Some(i) }
+    let code = parted(id).0
+    if code == "" { return .None }
+    for i in 0..g.tickets.len() { if parted(g.tickets[i].id).0 == code { return .Some(i) } }
+    .None
+}
 pub fn Board.ticket(g: Board, id: str) -> Option<u64> {
     for i in 0..g.tickets.len() { if g.tickets[i].id == id { return .Some(i) } }
     for i in 0..g.tickets.len() { let (code, words) = parted(g.tickets[i].id); if code != "" && (words == id || code == id) { return .Some(i) } }
@@ -300,7 +308,7 @@ pub fn Board.main_moved(g: Board, i: u64) -> str requires i < g.tickets.len() {
     let t = g.tickets[i]
     if t.merged != "" || t.main == "" { return "" }
     let last = i
-    for k in 0..g.tickets.len() { let x = g.tickets[k]; if x.app == t.app && x.main != "" && x.checked > g.tickets[last].checked { last = k } }
+    for k in 0..g.tickets.len() { let x = g.tickets[k]; if x.app == t.app && x.merged == "" && x.main != "" && x.checked > g.tickets[last].checked { last = k } }
     if t.behind || g.tickets[last].main != t.main { g.tickets[last].main.clone() } else { "" }
 }
 /// The same as a sentence, or "".

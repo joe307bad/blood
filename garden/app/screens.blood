@@ -43,6 +43,9 @@ pub struct Model {
     pub at_release: str = ""
     /// Which main view is showing: Track, until somebody turns to another.
     pub view: u64 = TRACK, pub ticket: Option<u64> = .None
+    /// The Monitor page, if it shows: empty for the page itself, and otherwise the name of one of its days or `UNCLEAR`. What
+    /// it counts besides the board's tickets are those that were taken out. `zone` is this device's clock.
+    pub monitor: Option<str> = .None, pub gone: Vec<garden.core.Event> = [], pub zone: Vec<garden.core.Shift> = []
     pub turns: Vec<garden.core.Turn> = [], pub machines: Vec<garden.core.Machine> = [], pub files: str = ""
     pub team: Team = Team {}, pub rest_until: u64 = 0
     /// Talking to the hub, or how it went: see `Model.syncing` and `Model.synced`.
@@ -98,7 +101,7 @@ pub fn Release.read(text: str) -> Release {
 /// either the tickets that aren't merged or, with `merged`, only those that are. `sort` is
 /// one of `SORTS`, and `rising` is oldest, A or least done first.
 @derive(Eq, Show, std.Json)
-pub struct Tracked { pub chosen: Vec<str> = [], pub folded: Vec<str> = [], pub unfinished: bool = false, pub sort: u64 = 0, pub rising: bool = false, pub merged: bool = false }
+pub struct Tracked { pub chosen: Vec<str> = [], pub folded: Vec<str> = [], pub unfinished: bool = false, pub sort: u64 = 0, pub rising: bool = false, pub merged: bool = false, pub flow_app: str = "", pub flow_days: u64 = 30 }
 
 /// What this device knows of its team. `hub` is empty without one; `offer` is a hub that a link
 /// leads to and that nobody has agreed to join yet.
@@ -155,7 +158,7 @@ pub const UNFINISHED: u32 = 27
 pub const TRACK_SORT: u32 = 28
 pub const TRACK_APP: u32 = 29
 pub const TRACK_FOLD: u32 = 30
-pub fn filters(kind: u32) -> bool { kind == UNFINISHED || kind == TRACK_SORT || kind == TRACK_APP || kind == TRACK_FOLD || kind == ONLY_MERGED }
+pub fn filters(kind: u32) -> bool { kind == UNFINISHED || kind == TRACK_SORT || kind == TRACK_APP || kind == TRACK_FOLD || kind == ONLY_MERGED || kind == FLOW_APP || kind == FLOW_DAYS }
 /// Shows only the merged tickets, or with `arg` 0 only the others.
 pub const ONLY_MERGED: u32 = 44
 /// Marks a ticket as merged, or takes that back; `arg` is twice the ticket, and one more to mark it.
@@ -280,6 +283,7 @@ pub fn Model.team_open(m: Model) -> bool { m.view == SETTINGS && m.settings == T
 /// The path of what is showing, to find it again after a refresh or by name.
 pub fn Model.path(m: Model) -> str {
     if m.view == SETTINGS { return "${SETTINGS_PAGES[m.settings].1}${if m.settings == TEAMS_PAGE || m.settings == POSTS_PAGE { m.sub } else { "" }}" }
+    if m.monitor is .Some(day) { return if day == "" { MONITOR_ROOT.clone() } else { "$MONITOR_ROOT/$day" } }
     if m.view == TRACK { return if attached_now(m) is .Some(_) { "track/${m.attached}" } else if m.ticket is .Some(i) { "track/${m.board.tickets[i].id}" } else { "track" } }
     if m.view == QUEUES { return "queues" }
     if m.view == RELEASES { return "$RELEASES_ROOT${m.at_release}" }
@@ -289,6 +293,7 @@ pub fn Model.path(m: Model) -> str {
     "${m.board.path_of(at)}${if m.all { "/*" } else { "" }}$part"
 }
 pub fn Model.go(mut m: Model, path: str) {
+    if to_monitor(mut m, path) { return }
     if path == "track" || path.starts_with("track/") {
         turn(mut m, TRACK)
         if path.len() > 6 {
@@ -346,10 +351,11 @@ fn place(mut m: Model, i: u64) {
     m.sheet = ""
     if at.scenario is .Some(_) { m.scenario = at.scenario } else if at.app != was { m.scenario = .None }
 }
-fn turn(mut m: Model, view: u64) { m.view = view; m.ticket = .None; m.attached = ""; m.unfit = ""; m.all = false; m.editing = false }
+fn turn(mut m: Model, view: u64) { m.view = view; m.monitor = .None; m.ticket = .None; m.attached = ""; m.unfit = ""; m.all = false; m.editing = false }
 
 /// The message that leads to what is showing.
 pub fn Model.here(m: Model) -> plasma.Msg {
+    if m.monitor is .Some(day) { return monitor_msg(day) }
     if attached_now(m) is .Some(n) { return plasma.Msg { kind: ATTACHED, arg: n } }
     if m.ticket is .Some(i) { return plasma.Msg { kind: TICKET, arg: i } }
     if m.view == SETTINGS && m.settings == TEAMS_PAGE { return to_page(m.sub) }
@@ -1007,6 +1013,7 @@ fn recorded(m: Model, name: str, video: Option<garden.core.File>, no_video: str,
 /// Every ticket in one list: a column for each gate any of them has, with a dot for how the ticket
 /// stands, then when it was added and when it turned all green.
 fn track_page(m: Model, mut s: plasma.Screen) {
+    s.body.push(.Link { title: "Monitor", note: "What came in and was merged", symbol: .Chart, color: .Accent, spoken: .Decorative, message: monitor_msg("") })
     if m.board.tickets.is_empty() {
         s.body.push(plasma.text("No tickets yet", .Title2))
         s.body.push(plasma.note("A ticket is a plan with acceptance criteria, its use cases, and the gates it must pass. An agent adds one with `save_ticket`."))
@@ -1234,6 +1241,7 @@ fn nothing(mut s: plasma.Screen) {
     s.body.push(plasma.note("Connect an agent to `garden mcp`: it adds applications with `save_app`, and the tests it runs show here. Then refresh."))
 }
 
+/// The main views. Plasma has room for five, so Track leads to the Monitor page.
 fn tabs() -> Vec<plasma.Tab> {
     [
         plasma.Tab { title: "Apps", symbol: .Checklist, message: plasma.Msg { kind: VIEW, arg: APPS } }
@@ -1436,6 +1444,7 @@ pub fn draw(m: Model) -> plasma.Screen {
 
 fn draw_view(m: Model) -> plasma.Screen {
     if m.view == SETTINGS { let s = screen(m, if m.settings == TEAMS_PAGE { teams_title(m) } else if m.settings == POSTS_PAGE { posts_title(m) } else { SETTINGS_PAGES[m.settings].0.clone() }); settings_page(m, mut s); return s }
+    if m.monitor is .Some(day) { let s = screen(m, monitor_title(m, day)); monitor_page(m, day, mut s); return s }
     if m.view == TRACK {
         let s = screen(m, if m.ticket is .Some(i) { m.board.tickets[i].name } else { "Track" })
         if attached_now(m) is .Some(n) { attachment_page(m, n, mut s) } else if m.ticket is .Some(i) { ticket_page(m, i, mut s) } else { track_page(m, mut s) }
@@ -1466,6 +1475,9 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
     match msg.kind {
         SHOW => if msg.arg < m.spots.len() { turn(mut m, APPS); place(mut m, msg.arg) }
         VIEW => if msg.arg < VIEWS { turn(mut m, msg.arg); if msg.arg == RELEASES { m.at_release = "" } }
+        MONITOR => m.go(monitor_path(msg.arg))
+        FLOW_APP => m.tracked.flow_app = if msg.arg > 0 && msg.arg <= m.board.apps.len() { m.board.apps[msg.arg - 1].id.clone() } else { "" }
+        FLOW_DAYS => if is_period(msg.arg) { m.tracked.flow_days = msg.arg }
         TICKET => if msg.arg < m.board.tickets.len() { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }
         ATTACHED => if msg.arg < m.board.attachments.len() { let id = m.board.attachments[msg.arg].id(); m.go("track/$id") }
         SETTING => if msg.arg < SETTINGS_PAGES.len() { turn(mut m, SETTINGS); m.settings = msg.arg; m.sub = "" }

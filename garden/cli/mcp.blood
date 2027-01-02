@@ -349,7 +349,7 @@ fn answer(argv: Vec<str>, mut given: Vec<Given>, call: mcp.Tool.Call, me: Begun)
 /// The tools that only look.
 fn read(argv: Vec<str>, call: mcp.Tool.Call) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { garden.core.Invalid, std.json.Bad } {
     // Whoever saves doesn't wait for all this to be read, and keeps nobody else waiting with it.
-    if !garden.core.among(["status", "show", "tickets", "show_ticket"], call.name) { return .None }
+    if !garden.core.among(["status", "show", "tickets", "show_ticket", "show_history"], call.name) { return .None }
     let book = open(argv)?
     defer book.close()
     let g = book.board() catch { e => fail sorry(e) }

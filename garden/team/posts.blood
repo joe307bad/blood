@@ -242,6 +242,7 @@ pub fn correct_post(db: str, id: str, agent: bool) -> garden.core.PreviewShown n
 pub fn act_on_posts(db: str, what: str) -> Done needs { Lens, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
     try {
         let b = garden.records.Book.open(db)?
+        b.machine = device_name()
         defer b.close()
         posts_deed(mut b, db, what)?
     } catch { garden.core.Invalid { at, why } => Done { changed: false, reached: true, why: "$at $why" }, garden.records.Error { why } => Done { changed: false, reached: true, why } }

@@ -212,6 +212,7 @@ fn watch_all(argv: Vec<str>, me: Session, file: str) needs { std.sys.Env, std.sy
     let (known, all, seen): (Looked, Vec<Watched>, str) = (Looked { board: garden.core.Board {} }, [], "")
     let (turn, told, again): (u64, u64, u64) = (0, 0, 0)
     let beat = std.sys.Clock.now()
+    let asker: Option<std.sys.PipeChild> = .None
     loop {
         told = say_here(me, file, told)
         all = sessions(argv, all)
@@ -242,10 +243,17 @@ fn watch_all(argv: Vec<str>, me: Session, file: str) needs { std.sys.Env, std.sy
             } catch { garden.core.Invalid { .. } => (), garden.records.Error { .. } => () }
         }
         // Mostly it isn't time yet: this asks for all sessions, and for other computers too.
-        if turn % garden.core.LOOK_EVERY == 5 && known.board.questions().len() > 0 {
-            if garden.team.ask_github_for_all(book_path(argv), machine_name(), token()) catch { _ => false } { let _ = tell(argv) }
+        // Another process does, as an answer can take long, and this has agents to speak for meanwhile.
+        if turn % garden.core.LOOK_EVERY == 5 && known.board.due(garden.core.ask_every(known.board.questions().len(), token() != ""), now(), token() != "").len() > 0 && !garden.team.asks_now(book_path(argv)) {
+            let next: Option<std.sys.PipeChild> = try {
+                let cmd = std.sys.command(std.sys.Process.self_path()?)
+                for a in ["plans", "--ask", "--db", book_path(argv), "--server", wanted(argv)] { cmd.args.push(a.clone()) }
+                .Some(std.sys.spawn_stdin(cmd)?)
+            } catch { _ => .None }
+            // The one before has ended: nobody asks.
+            match std.mem.replace(mut asker, next) { .Some(w) => w.abort(), .None => () }
         }
-        if is_over(me.of) { return }
+        if is_over(me.of) { break }
         let due = std.sys.Clock.now() - beat > garden.core.BEAT * 1_000_000_000
         if due { beat = std.sys.Clock.now() }
         if !due && turn % 3 != 0 { continue }
@@ -259,6 +267,7 @@ fn watch_all(argv: Vec<str>, me: Session, file: str) needs { std.sys.Env, std.sy
         }
         if changed { let _ = tell(argv) }
     }
+    match move asker { .Some(w) => w.abort(), .None => () }
 }
 fn among_numbers(all: Vec<u64>, n: u64) -> bool { for x in all { if x == n { return true } }; false }
 
@@ -268,6 +277,10 @@ fn plans(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
     let at = here()
     let (watch, beside) = (has(argv, "--watch"), has(argv, "--beside"))
     if beside { return watch_beside(argv, at) }
+    if has(argv, "--ask") {
+        if garden.team.ask_github_for_all(book_path(argv), machine_name(), token()) catch { _ => false } { let _ = tell(argv) }
+        return 0
+    }
     if at.top == "" { return complain("this folder isn't a git checkout") }
     let said = ""
     loop {

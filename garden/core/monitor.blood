@@ -1,0 +1,153 @@
+/// How work flows: for each day how many tickets came in and how many were merged, from the tickets themselves and what GitHub
+/// said of them. Another chart is another function beside this one; nothing that is kept changes for it.
+namespace garden.core
+
+/// From `from` on, in seconds since 1970, the reader's clock is `ahead` seconds ahead of UTC. In a list, the earliest is first.
+@derive(Copy, Eq, Show)
+pub struct Shift { pub from: u64, pub ahead: i64 }
+/// The day it is for the reader, as days since 1970. Without a zone it is UTC's.
+pub fn day_at(at: u64, zone: Vec<Shift>) -> u64 {
+    let ahead: i64 = 0
+    for i in 0..zone.len() { if i == 0 || zone[i].from <= at { ahead = zone[i].ahead } }
+    let here = at.to_i64() + ahead
+    if here < 0 { 0 } else { here.to_u64() / 86400 }
+}
+/// The hour and minute there, such as `09:05`.
+pub fn clock_at(at: u64, zone: Vec<Shift>) -> str {
+    let ahead: i64 = 0
+    for i in 0..zone.len() { if i == 0 || zone[i].from <= at { ahead = zone[i].ahead } }
+    let here = at.to_i64() + ahead
+    let m = (if here < 0 { 0 } else { here.to_u64() }) % 86400 / 60
+    "${two(m / 60)}:${two(m % 60)}"
+}
+fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// A day's year, month and day.
+pub fn date_of(day: u64) -> (u64, u64, u64) {
+    let z = day + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 }
+    (yoe + era * 400 + (if mo <= 2 { 1 } else { 0 }), mo, d)
+}
+/// As `2027-01-02`, which is also how a page is named after it.
+pub fn day_name(day: u64) -> str { let (y, m, d) = date_of(day); "$y-${two(m)}-${two(d)}" }
+pub fn day_named(name: str) -> Option<u64> { if name.len() != 10 { return .None }; let at = unix("${name}T00:00:00Z"); if at == 0 || day_name(at / 86400) != name { .None } else { .Some(at / 86400) } }
+const WEEK: [str; 7] = ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"]
+/// `Saturday, January 2`, and `Jan 2` where there is little room.
+pub fn day_said(day: u64) -> str { let (_, m, d) = date_of(day); "${WEEK[day % 7]}, ${MONTHS[m - 1]} $d" }
+pub fn day_short(day: u64) -> str { let (_, m, d) = date_of(day); "${MONTHS[m - 1][..3]} $d" }
+
+/// One day. `new` and `merged` are the tickets' places on the board, in the order things happened; `removed` of those that came
+/// in aren't there any more. Before anything was kept it isn't `known`, which is something else than a day without tickets.
+@derive(Eq, Show)
+pub struct Day { pub day: u64, pub new: Vec<u64> = [], pub removed: u64 = 0, pub merged: Vec<u64> = [], pub known: bool = true }
+pub fn Day.came(d: Day) -> u64 { d.new.len() + d.removed }
+
+/// What the first chart shows. `open` and `before` are how many tickets were open now and when the time began, and `unclear`
+/// the merged ones of which nobody knows when: they are on no day.
+@derive(Eq, Show)
+pub struct Flow {
+    pub days: Vec<Day> = [], pub came: u64 = 0, pub merged: u64 = 0, pub open: u64 = 0, pub before: u64 = 0
+    pub last_came: u64 = 0, pub last_merged: u64 = 0, pub unclear: Vec<u64> = [], pub since: Option<u64> = .None
+}
+/// Merged of what came in, in percent; none came in, so there is no such number.
+pub fn Flow.rate(f: Flow) -> Option<u64> { if f.came == 0 { .None } else { .Some((f.merged * 200 + f.came) / (f.came * 2)) } }
+
+/// The last `days` days up to `now`, for one application or, with "", for all. `gone` are the tickets that were taken out, as
+/// they were added. A merge counts when GitHub says that it was, and only one into the main branch.
+pub fn Board.flow(g: Board, gone: Vec<Event>, app: str, days: u64, now: str, zone: Vec<Shift>) -> Flow {
+    let (out, at) = (Flow {}, unix(now))
+    let today = day_at(at, zone)
+    let first = if today + 1 > days { today + 1 - days } else { 0 }
+    for d in first..today + 1 { out.days.push(Day { day: d }) }
+    let told = g.told_by_id()
+    let news: Vec<(u64, u64)> = []
+    let ends: Vec<(u64, u64)> = []
+    // Since when there is anything, over all applications: one that is new had no tickets before, and that is known.
+    let begun: Option<u64> = .None
+    for i in 0..g.tickets.len() {
+        let t = g.tickets[i]
+        let born = unix(t.created)
+        if born > 0 && (begun is .None || born < (begun ?? 0)) { begun = .Some(born) }
+        if app != "" && t.app != app { continue }
+        if born > 0 { news.push((born, i)) }
+        if t.merged == "" { out.open += 1; continue }
+        let when: u64 = 0
+        let said: Option<Told> = try { .Some(told.get(t.id)?) } catch { _ => .None }
+        if said is .Some(x) { if x.home && x.merge != "" && x.merged == t.merged && same_pull(x.pr, t.pr) { when = unix(x.merged) } }
+        if when == 0 { out.unclear.push(i) } else { ends.push((when, i)) }
+    }
+    for e in gone {
+        let born = unix(e.at)
+        if born == 0 { continue }
+        if begun is .None || born < (begun ?? 0) { begun = .Some(born) }
+        if app != "" && e.app != app { continue }
+        let d = day_at(born, zone)
+        if d >= first && d <= today { out.days[d - first].removed += 1; out.came += 1 }
+        if within_a_day(born, at) { out.last_came += 1 }
+    }
+    if begun is .Some(b) { out.since = .Some(day_at(b, zone)) }
+    let known = out.since ?? today
+    for i in 0..out.days.len() { out.days[i].known = out.days[i].day >= known }
+    let from = std.num.max(first, known)
+    news.sort_by(early)
+    ends.sort_by(early)
+    let unsure: Set<u64> = Set.new()
+    for i in out.unclear { unsure.insert(i) }
+    for n in news {
+        let d = day_at(n.0, zone)
+        if d < from && !unsure.contains(n.1) { out.before += 1 }
+        if d >= first && d <= today { out.days[d - first].new.push(n.1); out.came += 1 }
+        if within_a_day(n.0, at) { out.last_came += 1 }
+    }
+    for n in ends {
+        let d = day_at(n.0, zone)
+        if d < from && unix(g.tickets[n.1].created) > 0 && out.before > 0 { out.before -= 1 }
+        if d >= first && d <= today { out.days[d - first].merged.push(n.1); out.merged += 1 }
+        if within_a_day(n.0, at) { out.last_merged += 1 }
+    }
+    out
+}
+
+fn early(x: (u64, u64), y: (u64, u64)) -> Ordering { if x.0 < y.0 { .Less } else if x.0 > y.0 { .Greater } else if x.1 < y.1 { .Less } else if x.1 > y.1 { .Greater } else { .Equal } }
+fn within_a_day(x: u64, now: u64) -> bool { x <= now && now - x < 86400 }
+
+fn a_ticket(id: str, app: str, created: str, merged: str) -> Ticket { Ticket { id: id.clone(), app: app.clone(), created: created.clone(), merged: merged.clone(), pr: if merged == "" { "" } else { "https://github.com/a/b/pull/1" } } }
+test "a day is the reader's own, also when the clocks change, and has a name" {
+    let zone: Vec<Shift> = [Shift { from: 0, ahead: -14400 }, Shift { from: unix("2026-11-01T06:00:00Z"), ahead: -18000 }]
+    assert day_name(day_at(unix("2026-11-01T03:59:00Z"), zone)) == "2026-10-31" && day_name(day_at(unix("2026-11-01T04:00:00Z"), zone)) == "2026-11-01"
+    assert day_name(day_at(unix("2026-11-02T04:59:00Z"), zone)) == "2026-11-01" && day_name(day_at(unix("2026-11-02T05:00:00Z"), zone)) == "2026-11-02" && day_name(day_at(unix("2026-11-02T04:59:00Z"), [])) == "2026-11-02"
+    assert clock_at(unix("2026-11-02T04:59:00Z"), zone) == "23:59" && clock_at(unix("2026-11-02T04:59:00Z"), []) == "04:59"
+    let d = day_named("2027-01-02") ?? 0
+    assert day_said(d) == "Saturday, January 2" && day_short(d) == "Jan 2" && day_named("2027-02-30") == .None && day_named("x") == .None
+    assert day_name(day_named("2028-02-29") ?? 0) == "2028-02-29" && day_name(0) == "1970-01-01"
+}
+test "each day has what came in and what was merged, by GitHub's time, and what nobody knows is on no day" {
+    let g = Board { tickets: [
+        a_ticket("old", "shop", "2026-12-30T12:00:00Z", "2027-01-01T10:00:00Z"), a_ticket("open", "shop", "2026-12-30T13:00:00Z", "")
+        a_ticket("new", "shop", "2027-01-01T09:00:00Z", "2027-01-02T08:00:00Z"), a_ticket("hand", "shop", "2026-12-30T12:00:00Z", "2027-01-01T11:00:00Z")
+        a_ticket("site", "site", "2027-01-02T01:00:00Z", "")
+    ], told: [
+        Told { github: "old", pr: "https://github.com/a/b/pull/1", merged: "2027-01-01T10:00:00Z", merge: "m", into: "main", home: true }
+        Told { github: "new", pr: "https://github.com/a/b/pull/1", merged: "2027-01-02T08:00:00Z", merge: "n", into: "main", home: true }
+    ] }
+    let gone: Vec<Event> = [Event { event: "ticket-created", at: "2027-01-01T20:00:00Z", ticket: "x", app: "shop" }]
+    let f = g.flow(gone, "", 7, "2027-01-02T09:30:00Z", [])
+    let came: Vec<u64> = []
+    let done: Vec<u64> = []
+    let known: Vec<bool> = []
+    for d in f.days { came.push(d.came()); done.push(d.merged.len()); known.push(d.known) }
+    assert came == [0, 0, 0, 3, 0, 2, 1] && done == [0, 0, 0, 0, 0, 1, 1] && known == [false, false, false, true, true, true, true]
+    // Last 24 hours: what was added at 20:00 and 01:00, and both merges since half past nine yesterday.
+    assert f.last_came == 2 && f.last_merged == 2 && f.open == 2 && f.unclear == [3] && f.rate() == .Some(33) && f.before == 0
+    // Two days: those from before that were open then, without the one that nobody knows of.
+    let two_ = g.flow(gone, "shop", 2, "2027-01-02T09:30:00Z", [])
+    assert two_.before == 2 && two_.open == 1 && two_.came == 2 && two_.merged == 2 && two_.rate() == .Some(100)
+    assert g.flow([], "site", 7, "2027-01-02T09:30:00Z", []).days[3].known && g.flow([], "none", 7, "2027-01-02T09:30:00Z", []).rate() == .None
+    assert Board {}.flow([], "", 7, "2027-01-02T09:30:00Z", []).since == .None
+}

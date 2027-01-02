@@ -12,9 +12,10 @@ pub fn Told.id(t: Told) -> str { "github-${t.github}" }
 
 /// When a repository was last asked about, and where its main branch was. `why` is what kept it from answering since, and
 /// `tag` GitHub's mark of that answer: with it, an answer that says nothing new costs nothing. `tried` is when a computer
-/// last began to ask, so that no other one does at the same time, and `looked` when main was last asked for.
+/// last began to ask, so that no other one does at the same time, and `token` whether it had one. `looked` is when main was last
+/// asked for.
 @derive(Eq, Show, std.Json)
-pub struct Asked { pub asked: str, pub at: str = "", pub main: str = "", pub why: str = "", pub tag: str = "", pub tried: str = "", pub machine: str = "", pub looked: str = "" }
+pub struct Asked { pub asked: str, pub at: str = "", pub main: str = "", pub why: str = "", pub tag: str = "", pub tried: str = "", pub machine: str = "", pub looked: str = "", pub token: bool = false }
 pub fn Asked.id(a: Asked) -> str { "asked-${a.asked}" }
 
 /// One pull request as GitHub lists it.
@@ -44,31 +45,61 @@ pub fn Board.told_of(g: Board, id: str) -> Option<Told> { for x in g.told { if x
 
 /// Whether GitHub has to be asked about a ticket: it has a pull request, and isn't merged yet, or was marked by hand and
 /// GitHub never said when it was merged. What was merged is asked once.
-fn Board.open_question(g: Board, t: Ticket) -> bool {
+fn Board.open_question(g: Board, t: Ticket) -> bool { is_open_question(t, g.told_of(t.id)) }
+fn is_open_question(t: Ticket, told: Option<Told>) -> bool {
     if repo_in(t.pr) == "" || number_in(t.pr) == 0 { return false }
-    if g.told_of(t.id) is .Some(x) { if same_pull(x.pr, t.pr) { return x.merge == "" } }
+    if told is .Some(x) { if same_pull(x.pr, t.pr) { return x.merge == "" } }
     true
 }
+/// What GitHub said of each ticket, by its id: for looking through all of them.
+fn Board.told_by_id(g: Board) -> Map<str, Told> { let out: Map<str, Told> = Map.new(); for x in g.told { out.insert(x.github.clone(), x.clone()) }; out }
 /// The repositories to ask about now, and which pull requests of each. While no ticket is open there is none.
 pub fn Board.questions(g: Board) -> Vec<(str, Vec<str>)> {
     let out: Vec<(str, Vec<str>)> = []
+    let told = g.told_by_id()
     for t in g.tickets {
-        if !g.open_question(t) { continue }
+        let said: Option<Told> = try { .Some(told.get(t.id)?) } catch { _ => .None }
+        if !is_open_question(t, said) { continue }
         let (repo, found) = (repo_in(t.pr), false)
         for i in 0..out.len() { if out[i].0 == repo { out[i].1.push(t.pr.clone()); found = true } }
         if !found { out.push((repo, [t.pr.clone()])) }
     }
     out
 }
-/// Of those, the ones that it is time for. Another computer that has just asked did it for all.
-pub fn Board.due(g: Board, every: u64, now: str) -> Vec<(str, Vec<str>)> {
+/// Of those, the ones that it is time for. Another computer that has just asked did it for all, but one without a token that
+/// got no answer holds up none that has a `token`.
+pub fn Board.due(g: Board, every: u64, now: str, token: bool = false) -> Vec<(str, Vec<str>)> {
     let out: Vec<(str, Vec<str>)> = []
     for q in g.questions() {
         let wait = false
-        for a in g.asked { if a.asked == q.0 { let last = if a.tried > a.at { a.tried.clone() } else { a.at.clone() }; if last != "" && unix(now) < unix(last) + every { wait = true } } }
+        for a in g.asked { if a.asked == q.0 && !(token && !a.token && a.why != "") { let last = if a.tried > a.at { a.tried.clone() } else { a.at.clone() }; if last != "" && unix(now) < unix(last) + every { wait = true } } }
         if !wait { out.push(q.clone()) }
     }
     out
+}
+
+/// The pull requests of a repository that GitHub has yet to tell some ticket of, those of open tickets first.
+pub fn Board.untold(g: Board, repo: str) -> Vec<str> {
+    let (out, later): (Vec<str>, Vec<str>) = ([], [])
+    let told = g.told_by_id()
+    for t in g.tickets {
+        if repo_in(t.pr) != repo || number_in(t.pr) == 0 { continue }
+        let said: Option<Told> = try { .Some(told.get(t.id)?) } catch { _ => .None }
+        if said is .Some(x) { if same_pull(x.pr, t.pr) { continue } }
+        if t.merged == "" { if !among(out, t.pr) { out.push(t.pr.clone()) } } else if !among(later, t.pr) { later.push(t.pr.clone()) }
+    }
+    for pr in later { if !among(out, pr) { out.push(pr.clone()) } }
+    out
+}
+/// What GitHub said without the pull requests that a ticket has got a new commit of since `asked`: that is newer than the
+/// answer. Says too whether there were any, as they have to be asked about again.
+pub fn Board.still_so(g: Board, asked: Board, seen: Vec<Pulled>) -> (Vec<Pulled>, bool) {
+    let (heads, changed): (Map<str, str>, Vec<str>) = (Map.new(), [])
+    for t in asked.tickets { heads.insert(t.id.clone(), t.head.clone()) }
+    for t in g.tickets { let was: str = heads.get(t.id) ?? t.head.clone(); if was != t.head { changed.push(t.pr.clone()) } }
+    let out: Vec<Pulled> = []
+    for s in seen { if !changed.any(|pr: str| -> bool { same_pull(pr, s.pr) }) { out.push(s.clone()) } }
+    (out, out.len() < seen.len())
 }
 
 /// Everything after GitHub answered about `repo`: a new commit has its gates worked out at it, what was merged into the main
@@ -127,7 +158,7 @@ pub fn Board.github_text(g: Board, i: u64, now: str) -> str requires i < g.ticke
     let repo = repo_in(t.pr)
     if repo == "" { return "" }
     if g.told_of(t.id) is .Some(x) { if same_pull(x.pr, t.pr) && x.merge != "" {
-        if !x.home { out.push("Its pull request was merged into ${x.into}, which isn't the main branch, so the ticket isn't merged.") }
+        if !x.home { out.push("Its pull request was merged into ${x.into}, which isn't the main branch${if t.merged == "" { ", so the ticket isn't merged" } else { "" }}.") }
         if x.home && x.back == x.merge && t.merged == "" { out.push("GitHub says it is merged, and somebody took that back here.") }
     } }
     if !g.open_question(t) { return joined(out, " ") }
@@ -165,6 +196,21 @@ test "GitHub's answer marks merges with their time, judges new commits, and says
     assert g.heard("shop/till", [], "", [], [], "3") == g && g.heard("other/one", seen, "m2", [], [], "3") == g
 }
 
+test "each ticket is told for itself, an older answer undoes nothing, and no token holds up nobody who has one" {
+    let g = Board { tickets: [Ticket { id: "old", pr: at(7), merged: "x" }, Ticket { id: "a", pr: at(7), head: "aaa" }, Ticket { id: "b", pr: at(8), head: "bbb" }], told: [Told { github: "a", pr: at(7) }] }
+    assert g.untold("shop/till") == [at(8), at(7)]
+    // Two tickets, one pull request: GitHub's word on one isn't yet its word on the other.
+    g.tickets[0].merged = ""
+    assert g.untold("shop/till") == [at(7), at(8)]
+    let later = g.clone()
+    later.tickets[2].head = "ccc"
+    let (so, newer) = later.still_so(g, [Pulled { pr: at(7), head: "ddd" }, Pulled { pr: at(8), head: "bbb" }])
+    assert so.len() == 1 && so[0].head == "ddd" && newer && !g.still_so(g, [Pulled { pr: at(8), head: "bbb" }]).1
+    g.asked = [Asked { asked: "shop/till", tried: "2027-01-02T10:00:00Z", why: "it is private" }]
+    assert g.due(ASK_EVERY, "2027-01-02T10:00:30Z").is_empty() && g.due(ASK_EVERY, "2027-01-02T10:00:30Z", true).len() == 1
+    g.asked[0].token = true
+    assert g.due(ASK_EVERY, "2027-01-02T10:00:30Z", true).is_empty()
+}
 test "one computer asks for all, every few minutes, and not at all while nothing is open" {
     let g = Board { tickets: [Ticket { id: "a", pr: "https://github.com/shop/till/pull/1" }] }
     assert g.due(ASK_EVERY, "2027-01-02T10:00:00Z").len() == 1
