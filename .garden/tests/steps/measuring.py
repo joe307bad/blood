@@ -154,9 +154,9 @@ class measuring(posting):
                 assert time.time() < end, 'the database of the app stays busy'
                 time.sleep(1)
 
-    def _do(self, kind, page, kind_of, arg, typed=''):
+    def _do(self, kind, page, kind_of, arg, typed='', then=''):
         d = self._shop_on(kind)
-        d.start(page, '%d %d %d' % (d.least + 2000, kind_of, arg), typed)
+        d.start(page, '%d %d %d%s' % (d.least + 2000, kind_of, arg, then), typed)
         d.wait_for(1)
         return d
 
@@ -191,9 +191,11 @@ class measuring(posting):
         return self._marked()
 
     @keyword
-    def a_person_presses_on_the_ticket(self, kind, verb, says):
-        d = self._do(kind, 'track/' + self.ticket, MARK, mark_of('%s\n%s\n%s' % (verb, self.ticket, QUICK)))
-        self._shot(d, 'benchmark-%s-%s' % (kind, verb), says)
+    def a_person_presses_on_the_ticket(self, kind, verb, *says):
+        """Then the page goes down in steps, as the benchmarks come after the gates, until they show."""
+        down = ''.join(', 2500 %s %d' % ('scroll' if kind == 'phone' else '0', y) for y in range(300, 1501, 300))
+        d = self._do(kind, 'track/' + self.ticket, MARK, mark_of('%s\n%s\n%s' % (verb, self.ticket, QUICK)), then=down)
+        self._shot(d, 'benchmark-%s-%s' % (kind, verb), *says)
         self._bring_back(d)
 
     @keyword

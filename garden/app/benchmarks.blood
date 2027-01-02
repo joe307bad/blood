@@ -178,7 +178,7 @@ fn benchmark_views(m: Model, c: garden.core.Case, path: str, mut body: Vec<plasm
     if b.by_hand {
         last.push(limit_row("Measures", b.measure, to_sheet(at, 1)))
         last.push(limit_row("Unit", if b.unit == "" { "none" } else { b.unit }, to_sheet(at, 2)))
-    } else { last.push(plasma.text("Measures ${b.measure}${if b.unit == "" { "" } else { ", in ${b.unit}" }}", .Body)) }
+    } else { last.push(plasma.text("Measures ${b.measure}${if b.unit == "" { "" } else { ", in ${b.unit}" }}", .Body)); last.push(plasma.note("The application's garden.toml says what it measures. Its range is set here.")) }
     body.push(.Group { title: "Benchmark", items: last })
 
     // The range, set against everything that was measured.
@@ -220,7 +220,7 @@ fn benchmark_views(m: Model, c: garden.core.Case, path: str, mut body: Vec<plasm
         if mine.len() > some.len() { items.push(plasma.note("And ${mine.len() - some.len()} before these.")) }
         body.push(.Group { title: "On $name", items })
     }
-    if b.by_hand { body.push(.Press { button: plasma.Button.new("No Benchmark Any More", to_sheet(at, 5)) }) } else { body.push(plasma.note("The application's garden.toml says what it measures. Its range is set here.")) }
+    if b.by_hand { body.push(.Press { button: plasma.Button.new("No Benchmark Any More", to_sheet(at, 5)) }) }
 }
 
 /// A ticket's benchmarks: each is there to see, and keeps the ticket from being all green only if it is required.

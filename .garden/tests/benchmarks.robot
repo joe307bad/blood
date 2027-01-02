@@ -13,7 +13,7 @@ ${WORK}           ${ROOT}/target/benchmarks
 ${OPEN}           ${ROOT}/target/open/Garden.app
 ${PHONE_APP}      ${ROOT}/target/phone/Garden.app
 # A commit of Garden's own garden.toml with benchmarks in it.
-${TOML_COMMIT}    19226484236e98c6237f10d60dc7ec31010783a4
+${TOML_COMMIT}    b0affad0d88069ef0aaa7e8c782bd54c92cbfcbd
 
 *** Test Cases ***
 A use case becomes a benchmark in garden.toml, and keeps its range from the app
@@ -37,19 +37,19 @@ A benchmark is optional: a ticket is done without it, and shows it
     An Agent Marks It    most=100
     The Shop Is Measured    joes-mac    250    benchmarks=with
     Gates Say    1 of 1 passed    optional    250 ms
-    A Person Presses On The Ticket    mac    spare    Optional
+    A Person Presses On The Ticket    mac    spare    Optional    Require It
 
 A ticket can require a benchmark, and waits for a number in its range
     [Tags]    case:garden/benchmarks/required    AC-3
     Begin With    bare
     An Agent Marks It    most=100
     The Shop Is Measured    joes-mac    250    benchmarks=with
-    A Person Presses On The Ticket    mac    require    Required
+    A Person Presses On The Ticket    mac    require    Required    Make It Optional    250 ms, out of range
     Gates Say    required    out of range
     A Commit    Quicker
     The Shop Is Measured    joes-mac    80    benchmarks=with
     Gates Say    80 ms    not out of range
-    A Person Presses On The Ticket    phone    spare    Optional
+    A Person Presses On The Ticket    phone    spare    Optional    Require It
 
 A full run leaves benchmarks out, and they can run by themselves
     [Tags]    case:garden/benchmarks/runs    AC-4
@@ -80,9 +80,9 @@ A limit is set beside the chart, and either one may be left out
     The Shop Is Measured    joes-mac    240    benchmarks=only
     ${b}=    A Person Sets A Limit Beside The Chart    mac    most    50    150 ms
     Should Be True    $b['most'] == 150 and $b.get('least') is None
-    ${b}=    A Person Sets A Limit Beside The Chart    phone    least    20    60 ms
+    ${b}=    A Person Sets A Limit Beside The Chart    phone    least    20    60 to 150 ms
     Should Be True    $b['most'] == 150 and $b['least'] == 60
-    ${b}=    A Person Sets A Limit Beside The Chart    mac    most    100    no upper limit
+    ${b}=    A Person Sets A Limit Beside The Chart    mac    most    100    at least 60 ms
     Should Be True    $b.get('most') is None and $b['least'] == 60
 
 On a Mac, the charts show each machine's numbers over time, and which are in range without colour

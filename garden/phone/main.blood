@@ -472,7 +472,8 @@ fn writing(this: plasma.phone.Obj) -> bool needs { std.sys.Fs, std.sys.Clock, st
                 if !done.changed { redraw(this, at, toast, typed, done.why); return }
                 // A page with a line to type is done with; the one below it shows what was set.
                 if at != done.go { plasma.phone.back(this) }
-                redraw(this, done.go, toast)
+                // Opened straight at that page, another one lies below it.
+                if place(this) == done.go { redraw(this, done.go, toast) } else { lead_to(this, done.go, toast) }
                 plasma.phone.beside(this, plasma.Msg { kind: garden.app.TICK }, done.go)
             }
             // The app waits for this one: whoever could press again meanwhile would do it twice.
