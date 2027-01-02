@@ -3,6 +3,8 @@ Documentation     Where the minutes of a ticket's last run went, so that whoever
 ...               ticket that doesn't wait for a full run.
 Resource          steps/garden.resource
 Library           steps/screen.py
+Library           steps/dots.py
+Library           steps/teamwork.py
 Library           steps/minutes.py
 Suite Setup       Prepare
 Suite Teardown    Delete iPhone
