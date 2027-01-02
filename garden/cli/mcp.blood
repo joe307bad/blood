@@ -660,7 +660,7 @@ fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std
         // A command without a list would run everything, which is for a release.
         if whole_ == 0 { return "${lines}No test here is tagged with a use case of ${k.id}: ${if k.cases.is_empty() { "it has none yet" } else { garden.core.joined(k.cases, ", ") }}. So there is no command: without a list it would run everything, which is for a release. Tag the ticket's tests, commit, and call start_run again; call end_run until then." }
         if left.is_empty() {
-            lines.push("All $whole_ tests of ${k.id} have passed at ${short(commit)}: nothing is left to run for it, and it needs no full run. Call end_run. The command would run only those $whole_ again.\n")
+            lines.push("${if whole_ == 1 { "The one test of ${k.id} has" } else { "All $whole_ tests of ${k.id} have" }} passed at ${short(commit)}: nothing is left to run for it, and it needs no full run. Call end_run. The command would run only ${if whole_ == 1 { "that one" } else { "those" }} again.\n")
             listed = "$out/tests.txt"
             try { std.sys.Fs.make_dir_all(out)?; std.sys.Fs.write_atomic(listed, options_of(asked.listing(found)))? } catch { e => fail garden.core.Invalid { at: listed.clone(), why: "$e" } }
         }
