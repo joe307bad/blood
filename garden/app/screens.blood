@@ -165,7 +165,7 @@ pub fn filters(kind: u32) -> bool { kind == UNFINISHED || kind == TRACK_SORT || 
 /// Other words are in Track's filter, whose name is `FILTER`; or it is to be empty again. Reading the field is the work of
 /// where the app is drawn, which puts the words in `looked_for` first.
 pub const FIND: u32 = 84
-pub const FIND_NOTHING: u32 = 85
+pub const FIND_NOTHING: u32 = 86
 pub const FILTER: str = "Filter by Name or ID"
 pub fn Model.looking_for(mut m: Model, typed: str) { if typed != m.tracked.find { m.tracked.find = typed.clone(); m.tracked.shut = [] } }
 /// Shows only the merged tickets, or with `arg` 0 only the others.
@@ -923,7 +923,7 @@ fn queues(m: Model, mut s: plasma.Screen) {
         if holds { testing += 1 } else { waiting += 1 }
         let step: str = if !holds { "Waiting" } else if !runs(m, t) { "–" } else { match t.live.test() { .Some(i) => "${t.live.tests[i].step + 1} of ${t.live.tests[i].steps.len()}", .None => "–" } }
         let at: str = if !runs(m, t) { "–" } else { match t.live.test() { .Some(i) => "${i + 1} of ${t.live.tests.len()}", .None => "–" } }
-        lines.push(plasma.Line { title: "${if t.agent == "" { "An agent" } else { t.agent.clone() }}, ${app_name(m, t.app)}", note: "${if t.ticket == "" { "" } else { "${t.ticket} · " }}${if t.branch == "" { "" } else { "${t.branch} · " }}${t.machine}", cells: [plasma.Cell.Words { text: at }, plasma.Cell.Words { text: step }, plasma.Cell.Words { text: ago(m.now, if holds { t.started } else { t.asked }) }], message: run_at(m, t) })
+        lines.push(plasma.Line { title: "${if t.agent == "" { "An agent" } else { t.agent.clone() }}, ${app_name(m, t.app)}", note: "${if t.ticket == "" { "" } else { "${t.ticket} · " }}${if t.branch == "" { "" } else { "${t.branch} · " }}${t.machine}${if t.aside(m.now) { " · stands still for a ticket's run" } else { "" }}", cells: [plasma.Cell.Words { text: at }, plasma.Cell.Words { text: step }, plasma.Cell.Words { text: ago(m.now, if holds { t.started } else { t.asked }) }], message: run_at(m, t) })
     } }
     if lines.is_empty() { s.body.push(plasma.note("No agent is testing.")); return }
     s.subtitle = "${count(testing, "agent", "agents")} testing${if waiting == 0 { "" } else { ", $waiting waiting" }}"
