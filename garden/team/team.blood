@@ -47,6 +47,7 @@ pub fn wipe(db: str) needs { std.sys.Fs, std.sys.Clock } {
     std.sys.Fs.remove(view_file(db)) ?? ()
     std.sys.Fs.remove("$db.plans.json") ?? ()
     forget_drafts(db)
+    std.sys.Fs.remove_tree(films_folder(db)) ?? ()
     forget_agreed(db)
     // Pictures and texts of tickets that somebody was about to publish: each draft is a folder, named by its code.
     for e in std.sys.Fs.list(site_drafts(db)) ?? [] { if e.name.starts_with("making-") || e.name.len() == 12 && garden.core.is_plain(e.name, "") { std.sys.Fs.remove_tree("${site_drafts(db)}/${e.name}") ?? () } }
@@ -371,6 +372,7 @@ fn begins(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option
         garden.app.TAKE_OTHER => { let (id, plan) = garden.app.edited(what); take_other(mut b, path, id, plan)?; .None }
         garden.app.MERGE => to_merge(mut b, what)?
         garden.app.GIVEN => attach(mut b, path, what)?
+        garden.app.RECORDED => attach_film(mut b, path, what)?
         garden.app.SAVE_NOTE | garden.app.DETACH => to_attachment(mut b, path, kind, what)?
         _ => .None
     }
@@ -460,6 +462,14 @@ fn attach(mut b: garden.records.Book, path: str, what: str) -> Option<Done> need
     }
     b.keep(g, after)?
     if bad.is_empty() { .None } else { .Some(Done { changed: true, reached: true, why: garden.core.joined(bad, "; ") }) }
+}
+/// Puts a film on its ticket, and takes it from where it was recorded once it is there.
+fn attach_film(mut b: garden.records.Book, path: str, file: str) -> Option<Done> needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+    // Another Garden on this device may have been quicker.
+    if !(std.sys.Fs.exists(file) ?? false) { return .Some(Done { changed: true, reached: true }) }
+    if attach(mut b, path, "${film_ticket(file)}\n$file")? is .Some(bad) { return .Some(bad) }
+    drop_film(file)
+    .Some(Done { changed: true, reached: true })
 }
 /// `what` is an attachment's id, and for its note what was typed after a line's end.
 fn to_attachment(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option<Done> needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {

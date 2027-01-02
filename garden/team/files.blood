@@ -87,13 +87,14 @@ pub fn keep_attachment(db: str, path: str) -> garden.core.File needs { std.sys.F
     let folder = files_folder(db)
     std.sys.Fs.make_dir_all(folder) ?? ()
     let here = "$folder/$name"
+    // Both first, so that it isn't tidied away while it is on its way to its ticket.
+    std.sys.write_text("$here$ATTACHED", "") ?? ()
+    std.sys.Fs.remove("$here$GONE") ?? ()
     if !(std.sys.Fs.exists(here) ?? false) {
         std.sys.Fs.write("$here.new", all) catch { _ => fail garden.core.Invalid { at: called, why: "can't be kept on this device: is it full?" } }
         std.sys.Fs.rename("$here.new", here) catch { _ => fail garden.core.Invalid { at: called, why: "can't be kept on this device" } }
         std.sys.write_text("$here$WAITS", "") ?? ()
     }
-    std.sys.write_text("$here$ATTACHED", "") ?? ()
-    std.sys.Fs.remove("$here$GONE") ?? ()
     garden.core.File { name, size, about: called.clone() }
 }
 
@@ -112,6 +113,10 @@ fn needs_file(g: garden.core.Board, runs: Vec<garden.core.Recording>, n: str) ->
     false
 }
 
+/// How long a file may be on its way to its ticket: several long recordings at once take a while to copy.
+const COMING: i64 = 600
+fn is_new(path: str) -> bool needs { std.sys.Fs, std.sys.Clock } { let s = std.sys.Fs.stat(path) catch { _ => return false }; std.sys.Clock.wall().ns - s.modified.ns < COMING * 1_000_000_000 }
+
 /// Takes away what no attachment has any more: from this device, and, if somebody removed it here, from the server.
 /// `shows` says whether anything still needs a file. A server that is away hears of it later.
 /// With `most`, in seconds, it stops then.
@@ -126,7 +131,8 @@ pub fn tidy_attachments(mut b: garden.records.Book, db: str, most: u64 = 0) need
     let g = b.board() catch { _ => return }
     let runs = b.recordings() catch { _ => return }
     for n in attached {
-        if needs_file(g, runs, n) { continue }
+        // One that has just come gets its row in a moment, and until then nothing seems to need it.
+        if needs_file(g, runs, n) || !garden.core.among(gone, n) && is_new("$folder/$n$ATTACHED") { continue }
         for tail in ["", WAITS, ATTACHED] { std.sys.Fs.remove("$folder/$n$tail") ?? () }
     }
     let joined = (b.team() catch { _ => .None }) is .Some(_)
@@ -182,6 +188,8 @@ fn unsent_attachments(rows: Vec<(str, str)>, db: str, g: garden.core.Board) -> V
     let (ids, out): (Vec<str>, Vec<garden.core.Attachment>) = ([], [])
     for (kind, id) in rows { if kind == ATTACHMENT { ids.push(id.clone()) } }
     for a in g.attachments { if garden.core.among(ids, a.id()) || sending(db, a.file.name) is .Some(_) { out.push(a.clone()) } }
+    // A recording of the screen that isn't on its ticket yet, or still goes on, is nowhere but here.
+    for f in films_here(db) { out.push(f.clone()) }
     out
 }
 /// Attachments that are on this device alone, by id. A person agrees to lose those a page named, and no others.

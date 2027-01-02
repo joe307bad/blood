@@ -1,0 +1,134 @@
+/// Part of the Mac's screen, recorded onto a ticket. The app drags, records and stops with Plasma; here is what its pages say
+/// meanwhile. An iPhone has none of this.
+namespace garden.app
+
+/// Records part of the screen for the ticket that shows, hears how that goes, ends it, and opens where macOS allows it.
+pub const RECORD: u32 = 75
+pub const RECORDS: u32 = 76
+pub const END: u32 = 77
+pub const ALLOW: u32 = 78
+/// Puts a film that is whole on its ticket.
+pub const RECORDED: u32 = 79
+
+/// A recording that somebody began: its file, its ticket's id, and how far it is. `on` once it goes on.
+@derive(Eq, Show)
+pub struct Film { pub file: str, pub ticket: str, pub seconds: u64 = 0, pub bytes: u64 = 0, pub on: bool = false }
+
+/// What a Mac's window knows of recording: the one that somebody began, a ticket for which macOS has to allow it first, what
+/// has to be said on which ticket's page, and the films that were put on their tickets already.
+@derive(Eq, Show)
+pub struct Films { pub now: Option<Film> = .None, pub shut: str = "", pub told_of: str = "", pub told: str = "", pub given: Vec<str> = [] }
+
+pub fn Model.is_filming(m: Model) -> bool { if m.films is .Some(f) { if f.now is .Some(x) { return x.on } }; false }
+
+/// Somebody wants to record for the ticket that shows. Answers its id, unless a recording goes on or macOS has to allow it first.
+pub fn Model.films_for(mut m: Model, allowed: bool) -> Option<str> {
+    let f = (m.films ?? return .None).clone()
+    if f.now is .Some(_) { return .None }
+    let id = m.takes_files() ?? return .None
+    f.told = ""
+    f.shut = if allowed { "" } else { id.clone() }
+    m.films = .Some(f)
+    if allowed { .Some(id) } else { .None }
+}
+
+/// How the recording goes.
+pub fn Model.filming(mut m: Model, now: Option<Film>) { let f = (m.films ?? return).clone(); f.now = now.clone(); m.films = .Some(f) }
+
+/// The recording is over. What has to be said of it stays on its ticket's page until the next; the toast says it everywhere.
+pub fn Model.filmed(mut m: Model, ticket: str, full: bool, why: str, kept: bool) {
+    let f = (m.films ?? return).clone()
+    f.now = .None
+    let end = if why == "" || why.ends_with(".") { why.clone() } else { "$why." }
+    let said = if !kept { "Nothing was recorded: $end" } else if full { "The recording was stopped near ${garden.core.MOST_BYTES / 1_000_000} MB, the most a file on a ticket can have. All of it until then is here." } else if why != "" { "The recording ended early, and what there is of it is here: $end" } else { "" }
+    f.told_of = ticket.clone()
+    f.told = said
+    m.films = .Some(f)
+    let hide = plasma.Msg { kind: HIDE }
+    if !kept { m.toast = .Some(.Failed { text: "Nothing was recorded: see the ticket", dismiss: hide }) } else if full { m.toast = .Some(.Failed { text: "Stopped near ${garden.core.MOST_BYTES / 1_000_000} MB: the recording is on its ticket", dismiss: hide }) } else if why != "" { m.toast = .Some(.Failed { text: "The recording ended early: see the ticket", dismiss: hide }) }
+}
+
+/// A film was put on its ticket, or couldn't be.
+pub fn Model.film_arrived(mut m: Model, ticket: str, why: str) {
+    let hide = plasma.Msg { kind: HIDE }
+    if why == "" { if !(m.toast is .Some(.Failed { .. })) { m.toast = .Some(.Done { text: "The recording is on its ticket", hide }) }; return }
+    let f = (m.films ?? return).clone()
+    f.told_of = ticket.clone()
+    f.told = "The recording isn't on the ticket: $why. It is kept, and Garden tries again when it is opened the next time."
+    m.films = .Some(f)
+    m.toast = .Some(.Failed { text: "The recording isn't on its ticket yet: see there", dismiss: hide })
+}
+
+/// "1:05", and how much there is of what a file may have.
+fn so_far(f: Film) -> str { "${f.seconds / 60}:${if f.seconds % 60 < 10 { "0" } else { "" }}${f.seconds % 60}  ·  ${f.bytes / 1_000_000} of ${garden.core.MOST_BYTES / 1_000_000} MB" }
+
+/// Recording, on the page of ticket `i`.
+fn filming(m: Model, i: u64, mut items: Vec<plasma.View>) requires i < m.board.tickets.len() {
+    let f = (m.films ?? return).clone()
+    let id = m.board.tickets[i].id.clone()
+    if f.now is .Some(x) { if x.on {
+        if x.ticket == id { items.push(.Progress { label: "Recording part of the screen", part: .None, reads: so_far(x) }) } else { items.push(plasma.note("Part of the screen is being recorded for ${x.ticket}.")) }
+        items.push(.Press { button: plasma.Button.new("Stop Recording", plasma.Msg { kind: END }) })
+    } }
+    if f.told_of == id && f.told != "" { items.push(.Text { text: f.told.clone(), style: .Callout, color: .Bad }) }
+    if f.shut == id {
+        items.push(plasma.text("macOS has to let $NAME record the screen", .Headline))
+        items.push(plasma.text("Turn on $NAME in System Settings, under Privacy & Security, Screen & System Audio Recording. It records only the part you drag over, without sound, until you stop it. macOS may ask you to quit and reopen $NAME.", .Body))
+        items.push(plasma.note("If $NAME is turned on there already, turn it off and on again: macOS can want that after an update."))
+        items.push(.Press { button: plasma.Button.new("Open System Settings", plasma.Msg { kind: ALLOW }) })
+    }
+}
+
+/// Whether the toolbar has Stop: wherever somebody went while it records.
+fn stops(m: Model) -> Option<plasma.Button> { if m.is_filming() { .Some(plasma.Button.new("Stop Recording", plasma.Msg { kind: END })) } else { .None } }
+
+test "only a Mac records, and only once macOS lets it" {
+    let m = sample_open()
+    assert !shown_text(m).contains("Record Part") && m.films_for(true) is .None
+    m.films = .Some(Films {})
+    assert shown_text(m).contains("Record Part of Screen") && plasma.audit(draw(m)) == []
+    assert m.films_for(false) is .None
+    assert shown_text(m).contains("Open System Settings") && plasma.audit(draw(m)) == []
+    assert m.films_for(true) == .Some(m.board.tickets[0].id.clone()) && !shown_text(m).contains("Open System Settings")
+}
+
+test "a recording shows on its ticket, and can be stopped from every page" {
+    let m = sample_open()
+    let id = m.board.tickets[0].id.clone()
+    m.films = .Some(Films {})
+    // While it is being chosen nothing goes on yet.
+    m.filming(.Some(Film { file: "/f.mov", ticket: id.clone() }))
+    assert !m.is_filming() && draw(m).tools.is_empty() && m.films_for(true) is .None
+    m.filming(.Some(Film { file: "/f.mov", ticket: id.clone(), seconds: 65, bytes: 3_200_000, on: true }))
+    assert shown_text(m).contains("1:05  ·  3 of 100 MB")
+    for x in m.everywhere() {
+        on(mut m, x)
+        assert plasma.audit(draw(m)) == []
+        let there = false
+        for b in draw(m).tools { if "$b".contains("Stop Recording") { there = true } }
+        assert there
+    }
+    // It outlives the database being read again.
+    let new = sample_open()
+    new.stay(m)
+    assert new.is_filming()
+}
+
+test "what has to be said of a recording is on its ticket" {
+    let m = sample_open()
+    let id = m.board.tickets[0].id.clone()
+    m.films = .Some(Films {})
+    m.filmed(id, false, "the display is gone", true)
+    assert shown_text(m).contains("ended early") && shown_text(m).contains("the display is gone.")
+    m.filmed(id, true, "", true)
+    assert shown_text(m).contains("stopped near 100 MB") && plasma.audit(draw(m)) == []
+    m.filmed(id, false, "no picture of the screen came", false)
+    assert shown_text(m).contains("Nothing was recorded: no picture of the screen came.") && plasma.audit(draw(m)) == []
+    m.toast = .None
+    m.filmed(id, false, "", true)
+    assert m.toast is .None && !shown_text(m).contains("recorded:")
+    m.film_arrived(id, "")
+    assert m.toast is .Some(.Done { .. })
+    m.film_arrived(id, "the disk is full")
+    assert shown_text(m).contains("isn't on the ticket: the disk is full") && plasma.audit(draw(m)) == []
+}

@@ -43,6 +43,7 @@ pub fn main() {
         // Making a preview takes minutes, and nothing else waits for that.
         let posts = std.sync.Channel.new<Job>(0)
         let news = std.sync.Channel.new<News>(0)
+        first.films = .Some(garden.app.Films {})
         fetch(mut first, path, files)
         // Only these threads ask servers anything, so only they need to know which certificates count.
         // They read the environment from a copy: reading it itself isn't safe on several threads.
@@ -72,9 +73,19 @@ pub fn main() {
                     }
                     garden.app.ATTACH => if m.takes_files() is .Some(id) { give(asks, id, plasma.mac.choose_files(garden.app.FILE_KINDS)) }
                     garden.app.GIVEN => { let all = plasma.mac.given_files(); if m.takes_files() is .Some(id) { give(asks, id, all) } }
+                    garden.app.RECORD => if m.films_for(plasma.mac.may_record()) is .Some(id) {
+                        let file = garden.team.film_for(path, id)
+                        m.filming(.Some(garden.app.Film { file: file.clone(), ticket: id }))
+                        // A test has no time for 100 MB.
+                        plasma.mac.record_area(file, std.num.parse_u64(std.os.env("GARDEN_FILM") ?? "") ?? garden.core.MOST_BYTES)
+                    }
+                    garden.app.RECORDS => film(mut m, asks)
+                    garden.app.END => plasma.mac.stop_recording()
+                    garden.app.ALLOW => plasma.mac.ask_to_record()
                     garden.app.SAVE_NOTE => if msg.arg < m.board.attachments.len() { let _ = asks.try_send(Job { kind: msg.kind, what: "${m.board.attachments[msg.arg].id()}\n${plasma.mac.typed()}" }) }
                     garden.app.DETACH => if msg.arg < m.board.attachments.len() { let _ = asks.try_send(Job { kind: msg.kind, what: m.board.attachments[msg.arg].id() }) }
                     garden.app.TICK => {
+                        left(mut m, path, asks)
                         // While agents are at work, the queues are worth asking about often; otherwise news can wait,
                         // and a server that didn't answer gets a minute's peace. It goes on while somebody writes, so
                         // that saving doesn't put back what the team has changed since: `hear` leaves the page alone.
@@ -142,7 +153,9 @@ pub fn main() {
                         if msg.kind == garden.app.CANCEL { let _ = asks.try_send(Job { kind: READ, what: "" }) }
                     }
                 }
-            }, .Some(plasma.Msg { kind: garden.app.LINK }), .None, .Some(plasma.Msg { kind: garden.app.NEWS }), .Some(plasma.Msg { kind: garden.app.GIVEN }))
+            }, .Some(plasma.Msg { kind: garden.app.LINK }), .None, .Some(plasma.Msg { kind: garden.app.NEWS }), .Some(plasma.Msg { kind: garden.app.GIVEN }), .Some(plasma.Msg { kind: garden.app.RECORDS }))
+            // It was still recording when its window was closed. What can't be put on the ticket now is when Garden opens again.
+            if plasma.mac.recording() is .Kept { file, .. } { let _ = garden.team.act(path, garden.app.RECORDED, file) }
             // The window is closed: nobody waits for a slow server now.
             std.sync.Channel.close(looks); std.sync.Channel.close(asks); std.sync.Channel.close(files); std.sync.Channel.close(sends)
             std.tasks.scope_token().cancel()
@@ -155,6 +168,30 @@ pub fn main() {
 /// Has files put on ticket `id`, beside the window: a recording takes a while to copy.
 fn give(asks: std.sync.Channel<Job>, id: str, paths: Vec<str>) needs { std.tasks.Tasks } {
     if !paths.is_empty() { let _ = asks.try_send(Job { kind: garden.app.GIVEN, what: "$id\n${std.text.join(paths, "\n")}" }) }
+}
+
+/// Hears how a recording goes. Its film goes on the ticket it was begun from, whatever shows by now.
+fn film(mut m: garden.app.Model, asks: std.sync.Channel<Job>) needs { std.sys.Fs, std.tasks.Tasks, plasma.mac.Kit } {
+    let f = ((m.films ?? return).now ?? return).clone()
+    match plasma.mac.recording() {
+        .Choosing => {}
+        .Going { seconds, bytes } => { f.seconds = seconds; f.bytes = bytes; f.on = true; m.filming(.Some(f)) }
+        .None => { m.filming(.None); garden.team.drop_film(f.file) }
+        .Failed { why } => { m.filmed(f.ticket, false, why, false); garden.team.drop_film(f.file) }
+        .Kept { file, full, why } => { m.filmed(f.ticket, full, why, true); give_film(mut m, asks, file) }
+    }
+}
+fn give_film(mut m: garden.app.Model, asks: std.sync.Channel<Job>, file: str) needs { std.tasks.Tasks } {
+    let f = (m.films ?? return).clone()
+    f.given.push(file.clone())
+    m.films = .Some(f)
+    let _ = asks.try_send(Job { kind: garden.app.RECORDED, what: file.clone() })
+}
+/// Films that an app left behind when it ended go on their tickets, each tried once as long as this one is open.
+fn left(mut m: garden.app.Model, path: str, asks: std.sync.Channel<Job>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let f = (m.films ?? return).clone()
+    let own = if f.now is .Some(x) { x.file.clone() } else { "" }
+    for file in garden.team.left_films(path, m.board) { if file != own && !garden.core.among(f.given, file) { give_film(mut m, asks, file) } }
 }
 
 /// Asks for the pictures and videos of the page that is showing, the first time it opens.
@@ -173,7 +210,7 @@ fn in_rooms(at: str) -> bool { at.starts_with("settings/teams") || at.starts_wit
 fn hear(mut m: garden.app.Model, path: str, move n: News) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, plasma.mac.Kit } {
     // Only which files are there has changed: `fetch` looks.
     if n.kind == FETCHED { m.sending = garden.team.on_their_way(path, m.board); return }
-    let News { kind, done, model } = n
+    let News { kind, done, model, about } = n
     let looked = kind == garden.app.TICK
     if looked { m.looking = false }
     let deed = kind == garden.app.DEED || garden.app.is_mark(kind)
@@ -224,6 +261,7 @@ fn hear(mut m: garden.app.Model, path: str, move n: News) needs { std.sys.Fs, st
     }
     // A file can still have been on its way to the server when it was asked for: `fetch` asks once more.
     if looked { m.missing = [] }
+    if kind == garden.app.RECORDED { m.film_arrived(about, done.why) }
     // Those that did work are on the page too.
     if kind == garden.app.GIVEN || kind == garden.app.SAVE_NOTE || kind == garden.app.DETACH { m.not_attached(done.why) }
     if kind == garden.app.SYNC || looked && m.team.hub != "" { m.synced(kind == garden.app.SYNC, was_ok, done.reached && done.why == "", done.why, done.sent, done.received) }

@@ -78,7 +78,7 @@ fn at_stake(mut b: garden.records.Book, db: str, all: bool = false) -> Vec<At> n
     let waiting: Vec<str> = []
     let (rows, g) = (b.waiting_rows()?, b.board()?)
     for (kind, id) in rows { if kind == "ticket" { waiting.push(id.clone()) } }
-    for a in if all { g.attachments.clone() } else { unsent_attachments(rows, db, g) } { out.push(At { kind: GIVEN, name: a.id(), text: a.note.clone() }) }
+    for a in if all { let every = g.attachments.clone(); for f in films_here(db) { every.push(f.clone()) }; every } else { unsent_attachments(rows, db, g) } { out.push(At { kind: GIVEN, name: a.id(), text: a.note.clone() }) }
     for t in g.tickets {
         if !all && !garden.core.among(waiting, t.id) { continue }
         for plan in [false, true] { out.push(At { kind: SAVED, name: garden.app.editor_name(t.id, plan), text: garden.app.written(t, plan) }) }
@@ -582,6 +582,30 @@ test "an attachment that isn't sent is named before the server changes, and one 
         // Once the server has it all, nothing is lost with it.
         for x in [one, two] { std.sys.Fs.remove("${files_folder(db)}/$x$WAITS")? }
         assert !lost_unasked(mut b, db)? && !alone_here(mut b, db)? && unsent(mut b, db, b.board()?)? == ""
+    } }
+}
+
+test "a recording of the screen on its way to a ticket is named as well, and one that came later isn't agreed to" {
+    provide { std.sys.Host } { provide { Trust("") } {
+        let folder = own_folder("film")
+        defer { std.sys.Fs.remove_tree(folder) ?? () }
+        let db = "$folder/garden.db"
+        let b = garden.records.Book.open(db)?
+        defer b.close()
+        writing_in_a_team(mut b, db)?
+        assert keep_drafts(db, []) && !alone_here(mut b, db)?
+        let id = b.board()?.tickets[0].id.clone()
+        let first = film_for(db, id)
+        std.sys.write_text(first, "x")?
+        assert unsent(mut b, db, b.board()?)? == "attachment Screen recording.mov on Go Faster" && alone_here(mut b, db)? && lost_unasked(mut b, db)?
+        assert missed(mut b, db, b.board()?, [], true)? != "" && missed(mut b, db, b.board()?, alone(mut b, db, b.board()?)?, true)? == ""
+        agree(mut b, db)?
+        assert !lost_unasked(mut b, db)?
+        let second = film_for(db, id)
+        std.sys.write_text(second, "x")?
+        assert lost_unasked(mut b, db)? && alone(mut b, db, b.board()?)?.len() == 2
+        for f in [first, second] { drop_film(f) }
+        assert !alone_here(mut b, db)? && unsent(mut b, db, b.board()?)? == ""
     } }
 }
 

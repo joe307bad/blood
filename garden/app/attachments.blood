@@ -50,7 +50,10 @@ fn attachments(m: Model, i: u64, mut to: Vec<plasma.View>) requires i < m.board.
     }
     if items.is_empty() { items.push(plasma.note("A screenshot or a recording shows what this is about.")) }
     if m.unfit != "" { items.push(.Text { text: m.unfit.clone(), style: .Callout, color: .Bad }) }
-    items.push(.Press { button: plasma.Button.new("Add a File", plasma.Msg { kind: ATTACH, arg: i }) })
+    filming(m, i, mut items)
+    let ways: Vec<plasma.View> = [.Press { button: plasma.Button.new("Add a File", plasma.Msg { kind: ATTACH, arg: i }) }]
+    if m.films is .Some(f) { ways.push(.Press { button: plasma.Button.new("Record Part of Screen", plasma.Msg { kind: RECORD, arg: i }).enabled_if(f.now is .None) }) }
+    items.push(.Row { space: .Regular, items: ways })
     to.push(.Group { title: "Attachments", items })
 }
 

@@ -43,6 +43,26 @@ An attachment waits for the network, shows how far it is, and goes from everywhe
     [Tags]    case:garden/attachments/team    AC-9    AC-10    AC-11    AC-12
     They Reach The Team When They Can
 
+Part of the Mac's screen is dragged over and recorded onto the ticket, until Stop is pressed
+    [Documentation]    Only that part, without sound. The ticket it was begun from gets it, whichever page shows by then.
+    ...                The pointer and the pictures of the screen are stand-ins, so nobody's screen is taken or recorded.
+    [Tags]    case:garden/attachments/record    AC-1    AC-2    AC-3
+    A Part Of The Screen Goes On The Ticket
+
+Nothing of the screen is recorded after Escape or a click, or without macOS's leave, which Garden explains
+    [Tags]    case:garden/attachments/record    AC-1    AC-5
+    Nothing Is Recorded That Nobody Wants
+
+A recording of the screen that stops by itself, or whose app ends, is still on the ticket
+    [Documentation]    Near 100 MB, when macOS ends it, when Garden is closed, and when it is killed.
+    ...                Nor is a file tidied away while it is on its way to a ticket.
+    [Tags]    case:garden/attachments/record    AC-4    AC-6
+    What Was Recorded Is Never Lost
+
+A recording of the screen that isn't on its ticket yet is named before changing the server or signing out deletes it
+    [Tags]    case:garden/attachments/unsent    AC-1    AC-2
+    A Recording On Its Way Does Not Go Unasked
+
 On a Mac, an attachment that isn't sent is named before changing the server, signing out or another team deletes it
     [Documentation]    One that is attached after somebody agreed is asked about again.
     [Tags]    case:garden/attachments/unsent    AC-1    AC-2    AC-3    AC-4

@@ -1,0 +1,72 @@
+/// Films of part of the screen, on their way to their ticket. Each is written as it is recorded, in a folder named after its
+/// ticket, so that one whose app ended early is found again and nothing has to be remembered elsewhere.
+namespace garden.team
+
+fn films_folder(db: str) -> str { "${std.path.parent(db) ?? "."}/recordings" }
+
+/// Where the next film for ticket `id` is written, with its folder made.
+pub fn film_for(db: str, id: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let folder = "${films_folder(db)}/$id/${std.sys.Clock.wall().ns}"
+    std.sys.Fs.make_dir_all(folder) ?? ()
+    "$folder/Screen recording.mov"
+}
+/// The ticket of a film, by where it is.
+pub fn film_ticket(file: str) -> str { std.path.file_name(std.path.parent(std.path.parent(file) ?? "") ?? "") ?? "" }
+
+/// Takes a film away with the folder that was made for it, and its ticket's once no other film is there.
+pub fn drop_film(file: str) needs { std.sys.Fs } {
+    let at = std.path.parent(file) ?? return
+    std.sys.Fs.remove_tree(at) ?? ()
+    let all = std.path.parent(at) ?? return
+    if (std.sys.Fs.list(all) ?? return).is_empty() { std.sys.Fs.remove_tree(all) ?? () }
+}
+
+/// How many seconds a film hasn't grown before nobody can be recording it: one that goes on has a picture each second, which
+/// is in the file two seconds later.
+const QUIET: i64 = 30
+
+/// Films that an app left behind when it ended, for the tickets on this device. One without a picture is taken away.
+pub fn left_films(db: str, g: garden.core.Board) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } {
+    let out: Vec<str> = []
+    let top = films_folder(db)
+    for t in std.sys.Fs.list(top) ?? [] { for e in std.sys.Fs.list("$top/${t.name}") ?? [] { for f in std.sys.Fs.list("$top/${t.name}/${e.name}") ?? [] {
+        let file = "$top/${t.name}/${e.name}/${f.name}"
+        let s = std.sys.Fs.stat(file) catch { _ => continue }
+        if !f.name.ends_with(".mov") || std.sys.Clock.wall().ns - s.modified.ns < QUIET * 1_000_000_000 { continue }
+        if !plays(file, s.len) { drop_film(file); continue }
+        if g.ticket(t.name) is .Some(i) { if g.tickets[i].id == t.name { out.push(file) } }
+    } } }
+    out
+}
+
+/// Every film on its way to a ticket, also one that is being recorded now, as the attachment that it will be.
+fn films_here(db: str) -> Vec<garden.core.Attachment> needs { std.sys.Fs } {
+    let out: Vec<garden.core.Attachment> = []
+    let top = films_folder(db)
+    for t in std.sys.Fs.list(top) ?? [] { for e in std.sys.Fs.list("$top/${t.name}") ?? [] { for f in std.sys.Fs.list("$top/${t.name}/${e.name}") ?? [] {
+        if !f.name.ends_with(".mov") { continue }
+        // Its id has the first twelve letters of this: the end of the time it was begun differs for each.
+        out.push(garden.core.Attachment { ticket: t.name.clone(), file: garden.core.File { name: "f${e.name[e.name.len() - std.num.min(11, e.name.len())..]}", about: f.name.clone() } })
+    } } }
+    out
+}
+
+/// Whether a film says what is in it, which it does from its first pictures on: its `moov`.
+fn plays(file: str, size: u64) -> bool needs { std.sys.Fs } {
+    let at: u64 = 0
+    while at + 16 <= size {
+        let head = part_of(file, at, 16) catch { _ => return false }
+        let n: u64 = 0
+        for i in 0..4 { n = n * 256 + head[i].to_u64() }
+        if std.text.from_utf8_lossy(head[4..8]) == "moov" { return true }
+        // A long one's size follows its name.
+        if n == 1 { n = 0; for i in 8..16 { n = n * 256 + head[i].to_u64() } }
+        if n < 8 || n > size { return false }
+        at += n
+    }
+    false
+}
+
+test "a film belongs to the ticket whose folder it is in" {
+    assert film_ticket("/Users/ann/.garden/recordings/k3f9a-pay/17/Screen recording.mov") == "k3f9a-pay" && film_ticket("x.mov") == ""
+}
